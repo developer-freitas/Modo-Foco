@@ -14,7 +14,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-VERSION = "1.7.4"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
+VERSION = "1.8.0.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases?per_page=20"
 
 if getattr(sys, "frozen", False):
@@ -75,21 +75,56 @@ CLOSEABLE = {
     "ts3client_win64.exe", "ts3client_win32.exe", "teamspeak.exe",
     "mumble.exe", "guilded.exe", "wire.exe", "ferdium.exe",
     "rambox.exe", "franz.exe", "pidgin.exe", "trillian.exe",
-    "dialpad.exe", "ringcentral.exe", "chime.exe", "ms-teamsupdate.exe",
-    "msteams_autostarter.exe",
-    # Limpeza ampla e segura: componentes que o Windows reabre sozinho quando
-    # precisar. Fechar nao quebra nada, so libera memoria. "widgetboard.exe", "widgetservice.exe", "backgroundtaskhost.exe",
-    "microsoftstartfeedprovider.exe", "crossdeviceservice.exe",
-    "crossdeviceresume.exe", "phoneexperiencehost.exe", "yourphoneapp.exe",
-    "copilot.exe", "gamebar.exe", "gamebarftserver.exe",
-    "xboxgameoverlay.exe", "gamingservices.exe", "gamingservicesnet.exe",
+    "dialpad.exe", "ringcentral.exe", "chime.exe", 
+    
+    # Componente do Windows que renasce sozinho nao entra: fechar nao
+    # adianta, ele volta. So aplicativo de verdade, que fica fechado.
+    
+    
+    
+    
+    
     "adobe desktop service.exe", "ccxprocess.exe", "coresync.exe",
-    "creative cloud.exe", "mvserver.exe", "smartscreen.exe", "browser_broker.exe",
+    "creative cloud.exe", "mvserver.exe", 
 }
 
+# Dependencias conhecidas: marcar o aplicativo marca junto o que ele
+# precisa para rodar. So entra relacao certa, nao palpite.
+DEPENDENCIES = {
+    "bf4.exe": ["eadesktop.exe", "ea app.exe", "steam.exe",
+                "steamwebhelper.exe"],
+    "bf4x86.exe": ["eadesktop.exe", "ea app.exe", "steam.exe",
+                   "steamwebhelper.exe"],
+    "steam.exe": ["steamwebhelper.exe"],
+    "genshinimpact.exe": ["launcher.exe"],
+    "leagueclient.exe": ["leagueclientux.exe", "leagueclientuxrender.exe",
+                         "riotclientservices.exe"],
+    "league of legends.exe": ["leagueclient.exe", "leagueclientux.exe",
+                              "riotclientservices.exe"],
+    "valorant.exe": ["riotclientservices.exe", "valorant-win64-shipping.exe"],
+    "epicgameslauncher.exe": ["epicwebhelper.exe"],
+    "battle.net.exe": ["battle.net helper.exe"],
+    "discord.exe": ["discord.exe"],
+    "whatsapp.root.exe": ["whatsapp.exe"],
+}
+
+
+def with_dependencies(names):
+    """Nomes mais tudo que eles precisam para rodar, em cadeia."""
+    result = {str(n).lower() for n in names}
+    fila = list(result)
+    while fila:
+        atual = fila.pop()
+        for dep in DEPENDENCIES.get(atual, []):
+            if dep not in result:
+                result.add(dep)
+                fila.append(dep)
+    return result
+
+
 DEFAULT_PROFILES = {
-    "Battlefield solo": ["bf4.exe", "bf4x86.exe", "eadesktop.exe", "ea app.exe"],
-    "Battlefield + WhatsApp": ["bf4.exe", "bf4x86.exe", "eadesktop.exe", "ea app.exe", "whatsapp.exe", "whatsapp.root.exe"],
+    "Battlefield solo": ["bf4.exe", "bf4x86.exe", "eadesktop.exe", "ea app.exe", "steam.exe", "steamwebhelper.exe"],
+    "Battlefield + WhatsApp": ["bf4.exe", "bf4x86.exe", "eadesktop.exe", "ea app.exe", "steam.exe", "steamwebhelper.exe", "whatsapp.exe", "whatsapp.root.exe"],
     "Estudo": ["code.exe", "chrome.exe"],
 }
 
@@ -181,7 +216,8 @@ def list_processes():
             name = entry.szExeFile
             if pid > 4:
                 result.append({
-                    "pid": pid, "name": name, "lower": name.lower(),
+                    "pid": pid, "parent": entry.th32ParentProcessID,
+                    "name": name, "lower": name.lower(),
                     "path": process_path(pid), "memory": process_memory(pid),
                 })
             ok = kernel32.Process32NextW(snap, ctypes.byref(entry))
@@ -320,14 +356,58 @@ def group_apps(processes, windows):
         group = groups.setdefault(proc["lower"], {
             "name": proc["name"], "lower": proc["lower"], "pids": [],
             "memory": 0, "path": proc["path"], "has_window": False,
+            "parents": [],
         })
         group["pids"].append(proc["pid"])
+        group["parents"].append(proc.get("parent", 0))
         group["memory"] += proc["memory"]
         if proc["pid"] in windows:
             group["has_window"] = True
         if not group["path"] and proc["path"]:
             group["path"] = proc["path"]
     return sorted(groups.values(), key=lambda g: -g["memory"])
+
+
+GENERIC_FOLDERS = {"windows", "system32", "syswow64", "program files",
+                   "program files (x86)", "programdata", "users", "appdata",
+                   "local", "roaming", "temp", "microsoft", "common files"}
+
+
+def _folder(path):
+    import ntpath
+    return ntpath.dirname(path or "").lower().replace("/", "\\")
+
+
+def related_apps(lower, groups):
+    """Familia de um aplicativo, descoberta sozinha:
+    - quem ele abriu e quem abriu ele (pai e filho);
+    - quem mora na mesma pasta de instalacao;
+    - ajudante com nome derivado (steam -> steamwebhelper).
+    Pasta generica do Windows nao conta, para nao juntar o que nao e familia.
+    """
+    by_lower = {g["lower"]: g for g in groups}
+    if lower not in by_lower:
+        return set()
+    me = by_lower[lower]
+    result = set()
+    my_pids, my_parents = set(me.get("pids", [])), set(me.get("parents", []))
+    my_folder = _folder(me.get("path", ""))
+    folder_ok = bool(my_folder) and \
+        my_folder.rsplit("\\", 1)[-1] not in GENERIC_FOLDERS
+    stem = lower[:-4] if lower.endswith(".exe") else lower
+    for group in groups:
+        other = group["lower"]
+        if other == lower:
+            continue
+        if set(group.get("parents", [])) & my_pids:
+            result.add(other)
+        elif set(group.get("pids", [])) & my_parents:
+            result.add(other)
+        elif folder_ok and _folder(group.get("path", "")) == my_folder:
+            result.add(other)
+        elif len(stem) >= 4 and other.startswith(stem):
+            result.add(other)
+    return result
 
 
 def terminate(pid):
@@ -406,7 +486,7 @@ Exemplo: perfil "Battlefield + Discord", marcando o jogo e o Discord.
 
 Perfis que ja vem embutidos:
 
-- Battlefield solo: so o Battlefield 4 e o EA app rodam. Todo o
+- Battlefield solo: so o Battlefield 4, o EA app e a Steam rodam. Todo o
   resto fecha. Para jogar sem nada disputando memoria e processador.
 - Battlefield + WhatsApp: o mesmo do solo, mas o WhatsApp fica
   aberto junto, para nao perder mensagem enquanto joga.
@@ -1580,7 +1660,7 @@ class ModoFoco(tk.Tk):
                 for g in groups))
         self.groups = groups
         self._signature = signature
-        allowed = {name.lower() for name in self.profiles.get(self.profile_var.get(), [])}
+        allowed = with_dependencies(self.profiles.get(self.profile_var.get(), []))
         for group in self.groups:
             lower = group["lower"]
             value = previous[lower] if lower in previous else lower in allowed
@@ -1593,7 +1673,7 @@ class ModoFoco(tk.Tk):
             label = (f"{group['name']}{who}  -  {mb:.0f} MB  -  {kind}  "
                      f"({len(group['pids'])} processo(s))")
             ttk.Checkbutton(self.list_frame, text=label, variable=var,
-                            command=self._update_status).pack(anchor="w", pady=1)
+                            command=lambda n=lower: self._check_toggled(n)).pack(anchor="w", pady=1)
         self.canvas.yview_moveto(scroll)
         self._update_status()
 
@@ -1604,8 +1684,27 @@ class ModoFoco(tk.Tk):
             f"{len(self.groups)} aplicativos fechaveis  -  {total_mb:.0f} MB "
             f"somados  -  ativar libera ~{free_mb:.0f} MB")
 
+    def _check_toggled(self, lower):
+        # Marcou um aplicativo: marca junto o que ele precisa para rodar.
+        if self.check_vars[lower].get():
+            fila = [lower]
+            vistos = set()
+            while fila:
+                atual = fila.pop()
+                if atual in vistos:
+                    continue
+                vistos.add(atual)
+                for dep in with_dependencies([atual]) | \
+                        related_apps(atual, self.groups):
+                    if dep in self.check_vars and \
+                            not self.check_vars[dep].get():
+                        self.check_vars[dep].set(True)
+                        fila.append(dep)
+        self._update_status()
+
     def apply_profile_checks(self):
-        allowed = {name.lower() for name in self.profiles.get(self.profile_var.get(), [])}
+        allowed = with_dependencies(
+            self.profiles.get(self.profile_var.get(), []))
         for lower, var in self.check_vars.items():
             var.set(lower in allowed)
 
@@ -1617,7 +1716,7 @@ class ModoFoco(tk.Tk):
                 allowed.add(lower)
             else:
                 allowed.discard(lower)
-        return allowed
+        return with_dependencies(allowed)
 
     def save_current_profile(self):
         self.profiles[self.profile_var.get()] = sorted(self.selected_allowed())

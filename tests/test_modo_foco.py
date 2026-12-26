@@ -196,3 +196,35 @@ class TestPrioridade(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestDependencias(unittest.TestCase):
+    def test_bf4_marca_ea_e_steam(self):
+        deps = mf.with_dependencies(["bf4.exe"])
+        self.assertIn("eadesktop.exe", deps)
+        self.assertIn("steam.exe", deps)
+        self.assertIn("steamwebhelper.exe", deps)
+
+    def test_sem_dependencia_fica_so_ele(self):
+        self.assertEqual(mf.with_dependencies(["msedge.exe"]), {"msedge.exe"})
+
+
+class TestFamiliaAutomatica(unittest.TestCase):
+    def grupos(self):
+        return [
+            {"lower": "jogo.exe", "pids": [10], "parents": [20],
+             "path": r"C:\Jogos\MeuJogo\jogo.exe"},
+            {"lower": "launcher.exe", "pids": [20], "parents": [1],
+             "path": r"C:\Outro\launcher.exe"},
+            {"lower": "ajudante.exe", "pids": [30], "parents": [10],
+             "path": r"C:\Outro\ajudante.exe"},
+            {"lower": "vizinho.exe", "pids": [40], "parents": [1],
+             "path": r"C:\Jogos\MeuJogo\vizinho.exe"},
+            {"lower": "estranho.exe", "pids": [50], "parents": [1],
+             "path": r"C:\Windows\System32\estranho.exe"},
+        ]
+
+    def test_descobre_pai_filho_e_mesma_pasta(self):
+        familia = mf.related_apps("jogo.exe", self.grupos())
+        self.assertEqual(familia,
+                         {"launcher.exe", "ajudante.exe", "vizinho.exe"})

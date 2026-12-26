@@ -13,7 +13,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-VERSION = "1.3.2.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
+VERSION = "1.4.0.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases?per_page=20"
 
 if getattr(sys, "frozen", False):
@@ -507,18 +507,8 @@ class ModoFoco(tk.Tk):
         pinned = os.path.join(
             os.environ.get("APPDATA", ""), "Microsoft", "Internet Explorer",
             "Quick Launch", "User Pinned", "TaskBar", "Modo Foco.lnk")
-        # So na primeira abertura de cada versao: depois de atualizar,
-        # confere o atalho uma vez e nao incomoda mais.
-        marker_dir = os.path.join(os.environ.get("APPDATA", APP_DIR), "ModoFoco")
-        marker = os.path.join(marker_dir, f"atalho_verificado_{VERSION}")
-        if os.path.exists(marker):
-            return
-        try:
-            os.makedirs(marker_dir, exist_ok=True)
-            with open(marker, "w", encoding="utf-8") as fh:
-                fh.write("1")
-        except OSError:
-            pass
+        # Toda abertura confere: se nao tem atalho, pergunta. Quem
+        # escolheu "Nao perguntar novamente" nao e incomodado mais.
         if getattr(sys, "frozen", False):
             for path in (shortcut, pinned):
                 if os.path.exists(path):
@@ -531,9 +521,20 @@ class ModoFoco(tk.Tk):
                         pass
         if os.path.exists(shortcut) or os.path.exists(pinned):
             return
-        if not messagebox.askyesno(
-                "Modo Foco",
-                "Quer criar um atalho do Modo Foco na Area de Trabalho?"):
+        config = getattr(self, "config", None) or self.load_config()
+        if config.get("nao_perguntar_atalho"):
+            return
+        resposta = self.ask_shortcut()
+        if resposta == "nunca":
+            config["nao_perguntar_atalho"] = True
+            self.config = config
+            try:
+                with open(CONFIG_FILE, "w", encoding="utf-8") as fh:
+                    json.dump(config, fh, ensure_ascii=False, indent=2)
+            except OSError:
+                pass
+            return
+        if resposta != "sim":
             return
         if getattr(sys, "frozen", False):
             target, arguments = sys.executable, ""
@@ -546,6 +547,34 @@ class ModoFoco(tk.Tk):
                 self.write_log("Atalho criado na Area de Trabalho.")
         except Exception:
             pass
+
+    def ask_shortcut(self):
+        # Pop-up classico de tres opcoes: Sim, Nao e Nao perguntar novamente.
+        dialog = tk.Toplevel(self)
+        dialog.title("Modo Foco")
+        dialog.configure(bg="#0d1117")
+        dialog.resizable(False, False)
+        dialog.transient(self)
+        dialog.grab_set()
+        ttk.Label(dialog, padding=(16, 14),
+                  text="Quer criar um atalho do Modo Foco na Área de Trabalho?"
+                  ).pack()
+        result = {"value": "nao"}
+        def choose(value):
+            result["value"] = value
+            dialog.destroy()
+        row = ttk.Frame(dialog)
+        row.pack(pady=(0, 14))
+        ttk.Button(row, text="Sim", command=lambda: choose("sim")).pack(
+            side="left", padx=4)
+        ttk.Button(row, text="Não", command=lambda: choose("nao")).pack(
+            side="left", padx=4)
+        ttk.Button(row, text="Não perguntar novamente",
+                   command=lambda: choose("nunca")).pack(side="left", padx=4)
+        dialog.protocol("WM_DELETE_WINDOW", lambda: choose("nao"))
+        self.wait_window(dialog)
+        return result["value"]
+
 
     def load_profiles(self):
         try:

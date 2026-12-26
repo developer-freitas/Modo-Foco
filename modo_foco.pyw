@@ -324,6 +324,45 @@ class ModoFoco(tk.Tk):
         self.refresh()
         self.update_ram()
         self.auto_refresh()
+        self.after(600, self.offer_desktop_shortcut)
+
+    def offer_desktop_shortcut(self):
+        # Primeira abertura: oferece atalho na Area de Trabalho, uma vez so.
+        marker_dir = os.path.join(os.environ.get("APPDATA", APP_DIR), "ModoFoco")
+        marker = os.path.join(marker_dir, "atalho_perguntado")
+        desktop = os.path.join(os.path.expanduser("~"), "Desktop")
+        shortcut = os.path.join(desktop, "Modo Foco.lnk")
+        if os.path.exists(marker) or os.path.exists(shortcut):
+            return
+        try:
+            os.makedirs(marker_dir, exist_ok=True)
+            with open(marker, "w", encoding="utf-8") as fh:
+                fh.write("1")
+        except OSError:
+            pass
+        if not messagebox.askyesno(
+                "Modo Foco",
+                "Quer criar um atalho do Modo Foco na Area de Trabalho?"):
+            return
+        if getattr(sys, "frozen", False):
+            target, arguments = sys.executable, ""
+        else:
+            target = sys.executable.replace("python.exe", "pythonw.exe")
+            arguments = f'"{os.path.abspath(__file__)}"'
+        script = (
+            "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:MF_LNK); "
+            "$s.TargetPath = $env:MF_TARGET; $s.Arguments = $env:MF_ARGS; "
+            "$s.WorkingDirectory = $env:MF_DIR; $s.Save()"
+        )
+        env = dict(os.environ, MF_LNK=shortcut, MF_TARGET=target,
+                   MF_ARGS=arguments, MF_DIR=APP_DIR)
+        try:
+            subprocess.run(["powershell", "-NoProfile", "-Command", script],
+                           env=env, creationflags=0x08000000, timeout=20)
+            if os.path.exists(shortcut):
+                self.write_log("Atalho criado na Area de Trabalho.")
+        except Exception:
+            pass
 
     def load_profiles(self):
         try:

@@ -4,6 +4,8 @@ Aplicativo para Windows que deixa rodando só o que você deixar. Feito para jog
 
 Você escolhe um perfil, marca o que **pode** rodar e clica no botão azul **ATIVAR FOCO**. O resto fecha. Para voltar ao normal, clica no mesmo botão, agora vermelho: **DESATIVAR FOCO**. Ele restaura o plano de energia e reabre o que tinha fechado.
 
+**[Baixar o Modo Foco](https://developer-freitas.github.io/Modo-Foco/)** — página com o executável pronto para Windows, sem instalar nada.
+
 ## O que ele faz
 
 - **Perfis** prontos (Battlefield solo, Battlefield + WhatsApp, Estudo) e perfis próprios salvos.
@@ -26,7 +28,7 @@ O risco que sobra é fechar aplicativo com trabalho não salvo. Por isso há con
 
 ### Executável
 
-Baixe o `ModoFoco.exe` e abra. Não precisa instalar Python. Se o Windows mostrar "aplicativo não reconhecido", clique em **Mais informações → Executar assim mesmo**. O executável não tem assinatura digital.
+Baixe pela [página do Modo Foco](https://developer-freitas.github.io/Modo-Foco/) ou direto da [última release](https://github.com/developer-freitas/Modo-Foco/releases/latest/download/ModoFoco.exe) e abra. Não precisa instalar Python. Se o Windows mostrar "aplicativo não reconhecido", clique em **Mais informações → Executar assim mesmo**. O executável não tem assinatura digital.
 
 ### Pelo código
 

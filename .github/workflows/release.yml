@@ -1,0 +1,60 @@
+name: Publicar release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - modo_foco.pyw
+      - .github/workflows/release.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ler versao
+        id: versao
+        shell: pwsh
+        run: |
+          $texto = Get-Content modo_foco.pyw -Raw
+          if ($texto -match 'VERSION\s*=\s*"([^"]+)"') {
+            "versao=$($Matches[1])" >> $env:GITHUB_OUTPUT
+          } else {
+            throw "VERSION nao encontrada"
+          }
+
+      - name: Release ja existe?
+        id: existe
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "v${{ steps.versao.outputs.versao }}" 2>$null
+          if ($LASTEXITCODE -eq 0) { "existe=sim" >> $env:GITHUB_OUTPUT }
+          else { "existe=nao" >> $env:GITHUB_OUTPUT }
+
+      - uses: actions/setup-python@v5
+        if: steps.existe.outputs.existe == 'nao'
+        with:
+          python-version: "3.13"
+
+      - name: Gerar executavel
+        if: steps.existe.outputs.existe == 'nao'
+        shell: pwsh
+        run: |
+          pip install pyinstaller
+          [IO.File]::WriteAllBytes("modo_foco.ico", [Convert]::FromBase64String((Get-Content modo_foco.ico.b64 -Raw)))
+          pyinstaller --onefile --windowed --icon=modo_foco.ico --name ModoFoco modo_foco.pyw
+
+      - name: Publicar release
+        if: steps.existe.outputs.existe == 'nao'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v${{ steps.versao.outputs.versao }}" dist/ModoFoco.exe --title "Modo Foco v${{ steps.versao.outputs.versao }}" --notes "Baixe o ModoFoco.exe abaixo ou pela pagina do projeto. Quem ja tem o Modo Foco recebe a oferta de atualizar ao abrir, com os perfis preservados."

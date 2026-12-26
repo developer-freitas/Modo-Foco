@@ -13,7 +13,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-VERSION = "1.5.1.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
+VERSION = "1.5.2.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases?per_page=20"
 
 if getattr(sys, "frozen", False):
@@ -65,16 +65,13 @@ CLOSEABLE = {
     "muse.exe", "muse.chromehost.exe", "codex.exe",
     "codex-computer-use-swift.exe", "eacefsubprocess.exe", "modbusdrv.exe",
     # Limpeza ampla e segura: componentes que o Windows reabre sozinho quando
-    # precisar. Fechar nao quebra nada, so libera memoria.
-    "msedgewebview2.exe", "widgetboard.exe", "widgetservice.exe",
-    "textinputhost.exe", "backgroundtaskhost.exe",
+    # precisar. Fechar nao quebra nada, so libera memoria. "widgetboard.exe", "widgetservice.exe", "backgroundtaskhost.exe",
     "microsoftstartfeedprovider.exe", "crossdeviceservice.exe",
     "crossdeviceresume.exe", "phoneexperiencehost.exe", "yourphoneapp.exe",
     "copilot.exe", "gamebar.exe", "gamebarftserver.exe",
     "xboxgameoverlay.exe", "gamingservices.exe", "gamingservicesnet.exe",
     "adobe desktop service.exe", "ccxprocess.exe", "coresync.exe",
-    "creative cloud.exe", "mvserver.exe", "searchprotocolhost.exe",
-    "searchfilterhost.exe", "smartscreen.exe", "browser_broker.exe",
+    "creative cloud.exe", "mvserver.exe", "smartscreen.exe", "browser_broker.exe",
 }
 
 DEFAULT_PROFILES = {

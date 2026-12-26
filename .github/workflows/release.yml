@@ -51,7 +51,7 @@ jobs:
         run: |
           pip install pyinstaller
           [IO.File]::WriteAllBytes("modo_foco.ico", [Convert]::FromBase64String((Get-Content modo_foco.ico.b64 -Raw)))
-          pyinstaller --onefile --windowed --icon=modo_foco.ico --name ModoFoco modo_foco.pyw
+          pyinstaller --onefile --windowed --icon=modo_foco.ico --add-data "modo_foco.ico;." --name ModoFoco modo_foco.pyw
 
       - name: Publicar release
         if: steps.existe.outputs.existe == 'nao'

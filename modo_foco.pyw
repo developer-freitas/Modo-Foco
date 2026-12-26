@@ -13,7 +13,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-VERSION = "1.2.1.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
+VERSION = "1.3.0.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases?per_page=20"
 
 if getattr(sys, "frozen", False):
@@ -23,6 +23,7 @@ else:
 PROFILES_FILE = os.path.join(APP_DIR, "perfis.json")
 STATE_FILE = os.path.join(APP_DIR, "estado.json")
 PRIORITY_FILE = os.path.join(APP_DIR, "prioridades.json")
+CONFIG_FILE = os.path.join(APP_DIR, "configuracoes.json")
 
 # Nunca fechar: Windows, audio, video, antivirus, Muse e dependencias de jogo.
 PROTECTED = {
@@ -585,8 +586,11 @@ class ModoFoco(tk.Tk):
         notebook.add(tab, text="Foco")
         prio_tab = ttk.Frame(notebook)
         notebook.add(prio_tab, text="Prioridade")
+        config_tab = ttk.Frame(notebook)
+        notebook.add(config_tab, text="Configurações")
         help_tab = ttk.Frame(notebook)
         notebook.add(help_tab, text="Ajuda")
+        self.build_config_tab(config_tab)
         self.build_priority_tab(prio_tab)
         help_text = tk.Text(help_tab, wrap="word", bg="#0d1117", fg="#e6edf3",
                             font=("Segoe UI", 11), borderwidth=0, padx=14, pady=12)
@@ -641,6 +645,45 @@ class ModoFoco(tk.Tk):
                            bg="#161b22", fg="#8b949e", font=("Consolas", 9),
                            borderwidth=0, padx=8, pady=6)
         self.log.pack(fill="x", padx=10, pady=(0, 10))
+
+    def load_config(self):
+        try:
+            with open(CONFIG_FILE, encoding="utf-8") as fh:
+                data = json.load(fh)
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+        return {}
+
+    def build_config_tab(self, tab):
+        self.config = self.load_config()
+        ttk.Label(tab, text="Configurações", font=("Segoe UI", 14, "bold"),
+                  padding=(12, 12)).pack(anchor="w")
+        self.reopen_var = tk.BooleanVar(
+            value=bool(self.config.get("reabrir_fechadas", True)))
+        ttk.Checkbutton(
+            tab, variable=self.reopen_var,
+            text="Reabrir aplicações fechadas ao desativar o modo foco",
+            command=self.save_config).pack(anchor="w", padx=12, pady=(6, 2))
+        ttk.Label(
+            tab, foreground="#8b949e", padding=(12, 0),
+            text="Esta funcionalidade só funciona se for ativada/desativada "
+                 "antes de ativar o modo foco.\n"
+                 "Desligada, o Modo Foco nem registra o que estava aberto, "
+                 "então não há o que reabrir depois.").pack(anchor="w")
+
+    def save_config(self):
+        self.config["reabrir_fechadas"] = bool(self.reopen_var.get())
+        try:
+            with open(CONFIG_FILE, "w", encoding="utf-8") as fh:
+                json.dump(self.config, fh, ensure_ascii=False, indent=2)
+        except OSError:
+            pass
+        self.write_log(
+            "Reabrir aplicações fechadas: "
+            + ("ligado." if self.reopen_var.get() else "desligado."))
+
 
     def build_priority_tab(self, tab):
         ttk.Label(tab, text="Aplicativos rodando agora. Marque os que quer ajustar,\n"
@@ -977,8 +1020,9 @@ class ModoFoco(tk.Tk):
         if previous_scheme:
             set_power_scheme(HIGH_PERFORMANCE)
 
+        reopen = bool(getattr(self, "config", {}).get("reabrir_fechadas", True))
         with open(STATE_FILE, "w", encoding="utf-8") as fh:
-            json.dump({"closed_paths": sorted(set(closed_paths)),
+            json.dump({"closed_paths": sorted(set(closed_paths)) if reopen else [],
                         "previous_scheme": previous_scheme,
                         "allowed": sorted(allowed)}, fh, ensure_ascii=False, indent=2)
 

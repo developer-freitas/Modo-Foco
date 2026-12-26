@@ -57,13 +57,11 @@
   function mostrarAviso() {
     const tag = seletor.options[seletor.selectedIndex]?.dataset.tag || "";
     const partes = tag.replace(/^v/, "").split(".").map(Number);
-    const antiga = partes.length < 3 || partes[0] < 1 ||
-      (partes[0] === 1 && (partes[1] < 1 || (partes[1] === 1 && partes[2] < 1)));
+    const antiga = partes.length < 3;
     aviso.textContent = antiga
-      ? "Aviso: esta versão é anterior ao pacote em pasta e não tem suporte " +
-        "completo à atualização própria. Ao atualizar por ela, pode aparecer " +
-        "o erro de DLL uma vez. Para voltar, baixe a versão mais nova aqui " +
-        "e extraia por cima da pasta."
+      ? "Aviso: esta versão não tem atualização própria, aquela caixinha " +
+        "avisando que saiu versão nova. Para atualizar, baixe a versão mais " +
+        "nova aqui e extraia por cima da pasta."
       : "";
   }
   seletor.addEventListener("change", () => { baixar.href = seletor.value; mostrarAviso(); });
@@ -82,8 +80,7 @@
         const el = document.createElement("option");
         el.value = op.url;
         const partes = op.tag.replace(/^v/, "").split(".").map(Number);
-        const antiga = partes.length < 3 || partes[0] < 1 ||
-          (partes[0] === 1 && (partes[1] < 1 || (partes[1] === 1 && partes[2] < 1)));
+        const antiga = partes.length < 3;
         el.textContent = op.tag + (i === 0 ? " (mais nova)" : "") +
           (antiga ? " (sem atualização própria completa)" : "");
         el.dataset.tag = op.tag;

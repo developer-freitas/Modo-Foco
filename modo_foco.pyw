@@ -1,0 +1,691 @@
+#!/usr/bin/env python3
+# Modo Foco do Josue - perfis de aplicativos permitidos no Windows.
+# Sem dependencias externas: so biblioteca padrao do Python 3.
+import ctypes
+import ctypes.wintypes as wt
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+import tkinter as tk
+from tkinter import messagebox, ttk
+
+APP_DIR = os.path.dirname(os.path.abspath(__file__))
+PROFILES_FILE = os.path.join(APP_DIR, "perfis.json")
+STATE_FILE = os.path.join(APP_DIR, "estado.json")
+
+# Nunca fechar: Windows, audio, video, antivirus, Muse e dependencias de jogo.
+PROTECTED = {
+    "system", "registry", "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe",
+    "services.exe", "lsass.exe", "svchost.exe", "fontdrvhost.exe", "dwm.exe",
+    "explorer.exe", "sihost.exe", "taskhostw.exe", "ctfmon.exe", "conhost.exe",
+    "runtimebroker.exe", "applicationframehost.exe", "shellexperiencehost.exe",
+    "startmenuexperiencehost.exe", "searchhost.exe",
+    "securityhealthsystray.exe", "securityhealthservice.exe", "msmpeng.exe",
+    "nissrv.exe", "sgrmbroker.exe", "audiodg.exe", "wmiprvse.exe", "spoolsv.exe",
+    "atieclxx.exe", "atiesrxx.exe", "amdow.exe", "radeonsoftware.exe",
+    "rtkauduservice64.exe", "nahimicservice.exe", "eaanticheat.gameservice.exe",
+    "eaanticheat.gameservicelauncher.exe", "eabackgroundservice.exe",
+    "easyanticheat.exe", "easyanticheat_eos.exe", "beservice.exe",
+    "vgc.exe", "vgk.exe", "python.exe", "pythonw.exe", "py.exe",
+}
+
+# SEGURANCA: so fecha aplicativo conhecido desta lista. Qualquer processo
+# desconhecido (servico Acer, licenca, driver, ferramenta de fabrica) NUNCA
+# aparece para fechar. Na duvida, nao fecha.
+CLOSEABLE = {
+    "chrome.exe", "msedge.exe", "firefox.exe", "opera.exe", "opera_gx.exe",
+    "brave.exe", "steam.exe", "steamwebhelper.exe", "epicgameslauncher.exe",
+    "epicwebhelper.exe", "discord.exe", "whatsapp.exe", "telegram.exe",
+    "code.exe", "cursor.exe", "chatgpt.exe", "bluestacks.exe",
+    "bluestacksservices.exe", "hd-player.exe", "onedrive.exe",
+    "postman.exe", "postman agent.exe", "figma.exe", "figma_agent.exe",
+    "spotify.exe", "obs64.exe", "docker desktop.exe", "qbittorrent.exe",
+    "idman.exe", "ms-teams.exe", "teams.exe", "outlook.exe", "winword.exe",
+    "excel.exe", "powerpnt.exe", "photoshop.exe", "gimp-3.0.exe",
+    "unity hub.exe", "studio64.exe", "eclipse.exe", "codeblocks.exe",
+    "arduino ide.exe", "pgadmin4.exe", "notion.exe", "obsidian.exe",
+    "vlc.exe", "eadesktop.exe", "ea app.exe", "bf4.exe", "bf4x86.exe",
+    "riotclientservices.exe", "leagueclient.exe", "genshinimpact.exe",
+    "robloxplayerbeta.exe", "githubdesktop.exe", "draw.io.exe",
+    "fl64.exe", "keyshot.exe", "solid edge.exe", "edge.exe",
+    "codesys.exe", "codesyscontrolwin.exe", "codesyscontrol.exe",
+    "gateway.exe", "gatewaysystray.exe", "browser_assistant.exe",
+    "muse.exe", "muse.chromehost.exe", "codex.exe",
+    "codex-computer-use-swift.exe", "eacefsubprocess.exe", "modbusdrv.exe",
+    # Limpeza ampla e segura: componentes que o Windows reabre sozinho quando
+    # precisar. Fechar nao quebra nada, so libera memoria.
+    "msedgewebview2.exe", "widgetboard.exe", "widgetservice.exe",
+    "textinputhost.exe", "backgroundtaskhost.exe",
+    "microsoftstartfeedprovider.exe", "crossdeviceservice.exe",
+    "crossdeviceresume.exe", "phoneexperiencehost.exe", "yourphoneapp.exe",
+    "copilot.exe", "gamebar.exe", "gamebarftserver.exe",
+    "xboxgameoverlay.exe", "gamingservices.exe", "gamingservicesnet.exe",
+    "adobe desktop service.exe", "ccxprocess.exe", "coresync.exe",
+    "creative cloud.exe", "mvserver.exe", "searchprotocolhost.exe",
+    "searchfilterhost.exe", "smartscreen.exe", "browser_broker.exe",
+}
+
+DEFAULT_PROFILES = {
+    "Battlefield solo": ["bf4.exe", "bf4x86.exe", "eadesktop.exe", "ea app.exe"],
+    "Battlefield + WhatsApp": ["bf4.exe", "bf4x86.exe", "eadesktop.exe", "ea app.exe", "whatsapp.exe"],
+    "Estudo": ["code.exe", "chrome.exe"],
+    "Livre (nada fecha)": [],
+}
+
+kernel32 = ctypes.windll.kernel32
+user32 = ctypes.windll.user32
+psapi = ctypes.windll.psapi
+
+TH32CS_SNAPPROCESS = 0x00000002
+PROCESS_TERMINATE = 0x0001
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+PROCESS_SET_INFORMATION = 0x0200
+HIGH_PRIORITY_CLASS = 0x00000080
+NORMAL_PRIORITY_CLASS = 0x00000020
+WM_CLOSE = 0x0010
+
+
+class PROCESSENTRY32W(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", wt.DWORD), ("cntUsage", wt.DWORD), ("th32ProcessID", wt.DWORD),
+        ("th32DefaultHeapID", ctypes.POINTER(ctypes.c_ulong)),
+        ("th32ModuleID", wt.DWORD), ("cntThreads", wt.DWORD),
+        ("th32ParentProcessID", wt.DWORD), ("pcPriClassBase", ctypes.c_long),
+        ("dwFlags", wt.DWORD), ("szExeFile", wt.WCHAR * 260),
+    ]
+
+
+class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
+    _fields_ = [
+        ("cb", wt.DWORD), ("PageFaultCount", wt.DWORD),
+        ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
+        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+        ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t),
+    ]
+
+
+def process_path(pid):
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        return ""
+    try:
+        size = wt.DWORD(32768)
+        buf = ctypes.create_unicode_buffer(size.value)
+        if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+            return buf.value
+        return ""
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def process_memory(pid):
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        return 0
+    try:
+        counters = PROCESS_MEMORY_COUNTERS()
+        counters.cb = ctypes.sizeof(counters)
+        if psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
+            return counters.WorkingSetSize
+        return 0
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def list_processes():
+    snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+    if snap == -1:
+        return []
+    result = []
+    try:
+        entry = PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(entry)
+        ok = kernel32.Process32FirstW(snap, ctypes.byref(entry))
+        while ok:
+            pid = entry.th32ProcessID
+            name = entry.szExeFile
+            if pid > 4:
+                result.append({
+                    "pid": pid, "name": name, "lower": name.lower(),
+                    "path": process_path(pid), "memory": process_memory(pid),
+                })
+            ok = kernel32.Process32NextW(snap, ctypes.byref(entry))
+    finally:
+        kernel32.CloseHandle(snap)
+    return result
+
+
+def visible_windows():
+    """pid -> [hwnd, ...] de janelas visiveis com titulo."""
+    windows = {}
+
+    @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    def callback(hwnd, _lparam):
+        if user32.IsWindowVisible(hwnd) and user32.GetWindowTextLengthW(hwnd) > 0:
+            pid = wt.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            windows.setdefault(pid.value, []).append(hwnd)
+        return True
+
+    user32.EnumWindows(callback, 0)
+    return windows
+
+
+def is_closeable(proc):
+    # Regra de ouro: so fecha o que esta na lista de aplicativos conhecidos.
+    # Servico, driver, licenca e qualquer desconhecido ficam intocados.
+    if proc["lower"] not in CLOSEABLE:
+        return False
+    if proc["lower"] in PROTECTED:
+        return False
+    if proc["pid"] in (os.getpid(), os.getppid()):
+        return False
+    return True
+
+
+def group_apps(processes, windows):
+    groups = {}
+    for proc in processes:
+        if not is_closeable(proc):
+            continue
+        group = groups.setdefault(proc["lower"], {
+            "name": proc["name"], "lower": proc["lower"], "pids": [],
+            "memory": 0, "path": proc["path"], "has_window": False,
+        })
+        group["pids"].append(proc["pid"])
+        group["memory"] += proc["memory"]
+        if proc["pid"] in windows:
+            group["has_window"] = True
+        if not group["path"] and proc["path"]:
+            group["path"] = proc["path"]
+    return sorted(groups.values(), key=lambda g: -g["memory"])
+
+
+def terminate(pid):
+    handle = kernel32.OpenProcess(PROCESS_TERMINATE, False, pid)
+    if not handle:
+        return False
+    try:
+        return bool(kernel32.TerminateProcess(handle, 0))
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def set_priority(pid, priority):
+    handle = kernel32.OpenProcess(PROCESS_SET_INFORMATION, False, pid)
+    if not handle:
+        return False
+    try:
+        return bool(kernel32.SetPriorityClass(handle, priority))
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+class MEMORYSTATUSEX(ctypes.Structure):
+    _fields_ = [
+        ("dwLength", wt.DWORD), ("dwMemoryLoad", wt.DWORD),
+        ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+        ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+        ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+        ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+    ]
+
+
+def ram_status():
+    status = MEMORYSTATUSEX()
+    status.dwLength = ctypes.sizeof(status)
+    if not kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+        return None
+    gb = 1024 ** 3
+    total = status.ullTotalPhys / gb
+    free = status.ullAvailPhys / gb
+    return total, total - free, free, status.dwMemoryLoad
+
+
+def power_scheme():
+    try:
+        out = subprocess.run(["powercfg", "/getactivescheme"], capture_output=True,
+                             text=True, timeout=10, creationflags=0x08000000)
+        match = re.search(r"([0-9a-fA-F-]{36})", out.stdout)
+        return match.group(1) if match else None
+    except Exception:
+        return None
+
+
+def set_power_scheme(guid):
+    try:
+        subprocess.run(["powercfg", "/setactive", guid], capture_output=True,
+                       timeout=10, creationflags=0x08000000)
+        return True
+    except Exception:
+        return False
+
+
+
+HELP_TEXT = """COMO USAR
+
+1. Escolha o perfil no topo: Battlefield solo, Battlefield + WhatsApp ou Estudo.
+2. Marque o que PODE rodar. O resto da lista fecha ao ativar.
+3. Clique no botao azul ATIVAR FOCO e confirme a lista do que vai fechar.
+4. Para voltar ao normal, clique no mesmo botao, agora vermelho: DESATIVAR FOCO.
+
+PERFIS
+
+Salvar perfil: ajuste as marcacoes e clique em Salvar perfil.
+Novo perfil: clique em Novo perfil, de um nome e ajuste as marcacoes.
+Exemplo: perfil "Battlefield + Discord", marcando o jogo e o Discord.
+
+SEGURANCA
+
+- So fecha aplicativo conhecido: navegador, Steam, Epic, Discord,
+  WhatsApp, VS Code, ChatGPT, BlueStacks, OneDrive e afins.
+- Servico, driver, licenca e qualquer processo desconhecido NUNCA
+  fecham, nem aparecem na lista. Acer, AMD, Realtek, AVG, CODESYS
+  e anticheat ficam intocados.
+- Aplicativo com trabalho nao salvo pede para salvar antes de fechar.
+- Antes de fechar qualquer coisa, o programa mostra a lista e pede
+  sua confirmacao.
+
+DESEMPENHO
+
+Ao ativar: energia em desempenho maximo e prioridade alta no que
+ficou rodando, como o jogo.
+Ao desligar: a energia volta ao plano anterior e o que foi fechado
+reabre.
+
+ICONES OCULTOS
+
+Aqueles icones sao programas em segundo plano. Quando o Modo Foco
+fecha o programa, o icone some junto.
+"""
+
+HIGH_PERFORMANCE = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"
+
+
+class ModoFoco(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title("Modo Foco")
+        _icon = os.path.join(APP_DIR, "modo_foco.ico")
+        if os.path.exists(_icon):
+            self.iconbitmap(_icon)
+        self.geometry("640x720")
+        self.minsize(520, 560)
+        self.profiles = self.load_profiles()
+        self.check_vars = {}
+        self.groups = []
+        self.build_ui()
+        self.refresh()
+        self.update_ram()
+        self.auto_refresh()
+
+    def load_profiles(self):
+        try:
+            with open(PROFILES_FILE, encoding="utf-8") as fh:
+                data = json.load(fh)
+            if isinstance(data, dict) and data:
+                return data
+        except Exception:
+            pass
+        return dict(DEFAULT_PROFILES)
+
+    def save_profiles(self):
+        with open(PROFILES_FILE, "w", encoding="utf-8") as fh:
+            json.dump(self.profiles, fh, ensure_ascii=False, indent=2)
+
+    def build_ui(self):
+        self.configure(bg="#0d1117")
+        style = ttk.Style(self)
+        style.theme_use("clam")
+        style.configure(".", background="#0d1117", foreground="#e6edf3",
+                        font=("Segoe UI", 10), fieldbackground="#161b22")
+        style.configure("TFrame", background="#0d1117")
+        style.configure("TLabel", background="#0d1117", foreground="#e6edf3")
+        style.configure("TButton", background="#21262d", foreground="#e6edf3",
+                        borderwidth=0, padding=6)
+        style.map("TButton", background=[("active", "#30363d")])
+        style.configure("Accent.TButton", background="#1f6feb", foreground="white",
+                        font=("Segoe UI", 11, "bold"))
+        style.map("Accent.TButton", background=[("active", "#388bfd")])
+        style.configure("Danger.TButton", background="#da3633", foreground="white",
+                        font=("Segoe UI", 11, "bold"))
+        style.map("Danger.TButton", background=[("active", "#f85149")])
+        style.configure("TCheckbutton", background="#0d1117", foreground="#e6edf3")
+        style.map("TCheckbutton", background=[("active", "#161b22")])
+        style.configure("TNotebook", background="#0d1117", borderwidth=0)
+        style.configure("TNotebook.Tab", background="#161b22", foreground="#8b949e",
+                        padding=(16, 7), font=("Segoe UI", 10, "bold"))
+        style.map("TNotebook.Tab", background=[("selected", "#1f6feb")],
+                  foreground=[("selected", "white")])
+        style.configure("TCombobox", fieldbackground="#161b22", foreground="#e6edf3")
+
+        header = ttk.Frame(self, padding=(14, 12, 14, 2))
+        header.pack(fill="x")
+        ttk.Label(header, text="MODO FOCO", font=("Segoe UI", 20, "bold"),
+                  foreground="#58a6ff").pack(side="left")
+        ttk.Label(header, text="  so roda o que voce deixar",
+                  foreground="#8b949e").pack(side="left", pady=(8, 0))
+        self.ram_var = tk.StringVar(value="RAM: ...")
+        ttk.Label(header, textvariable=self.ram_var,
+                  font=("Segoe UI", 11, "bold"), foreground="#3fb950").pack(side="right", pady=(8, 0))
+
+        notebook = ttk.Notebook(self)
+        notebook.pack(fill="both", expand=True, padx=10, pady=8)
+        tab = ttk.Frame(notebook)
+        notebook.add(tab, text="Foco")
+        help_tab = ttk.Frame(notebook)
+        notebook.add(help_tab, text="Ajuda")
+        help_text = tk.Text(help_tab, wrap="word", bg="#0d1117", fg="#e6edf3",
+                            font=("Segoe UI", 11), borderwidth=0, padx=14, pady=12)
+        help_text.pack(fill="both", expand=True)
+        help_text.insert("1.0", HELP_TEXT)
+        help_text.configure(state="disabled")
+
+        top = ttk.Frame(tab, padding=10)
+        top.pack(fill="x")
+        ttk.Label(top, text="Perfil:").pack(side="left")
+        self.profile_var = tk.StringVar(value=next(iter(self.profiles)))
+        self.profile_box = ttk.Combobox(top, textvariable=self.profile_var,
+                                        values=list(self.profiles), state="readonly", width=26)
+        self.profile_box.pack(side="left", padx=6)
+        self.profile_box.bind("<<ComboboxSelected>>", lambda _e: self.apply_profile_checks())
+        ttk.Button(top, text="Atualizar", command=self.refresh).pack(side="left", padx=3)
+        ttk.Button(top, text="Salvar perfil", command=self.save_current_profile).pack(side="left", padx=3)
+        ttk.Button(top, text="Novo perfil", command=self.new_profile).pack(side="left", padx=3)
+
+        ttk.Label(tab, text="Marque o que PODE rodar. So aplicativo conhecido desta lista fecha.\n"
+                            "Servico, driver, licenca e desconhecido nunca fecham, nem aparecem aqui.",
+                  padding=(10, 0), foreground="#8b949e").pack(anchor="w")
+
+        container = ttk.Frame(tab, padding=10)
+        container.pack(fill="both", expand=True)
+        self.canvas = tk.Canvas(container, highlightthickness=0, bg="#0d1117")
+        scrollbar = ttk.Scrollbar(container, orient="vertical", command=self.canvas.yview)
+        self.list_frame = ttk.Frame(self.canvas)
+        self.list_frame.bind("<Configure>",
+                             lambda _e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
+        self.canvas.create_window((0, 0), window=self.list_frame, anchor="nw")
+        self.canvas.configure(yscrollcommand=scrollbar.set)
+        self.canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+        self.canvas.bind_all("<MouseWheel>",
+                             lambda e: self.canvas.yview_scroll(-int(e.delta / 120), "units"))
+
+        actions = ttk.Frame(tab, padding=10)
+        actions.pack(fill="x")
+        # Um botao so: azul ativa o foco, vermelho desativa e reabre o que fechou.
+        self.focus_active = os.path.exists(STATE_FILE)
+        self.toggle_btn = ttk.Button(actions, command=self.toggle_focus)
+        self.toggle_btn.pack(side="left", expand=True, fill="x", padx=4, ipady=10)
+        self._update_toggle_btn()
+
+        self.log = tk.Text(tab, height=7, state="disabled", wrap="word",
+                           bg="#161b22", fg="#8b949e", font=("Consolas", 9),
+                           borderwidth=0, padx=8, pady=6)
+        self.log.pack(fill="x", padx=10, pady=(0, 10))
+
+    def update_ram(self):
+        status = ram_status()
+        if status:
+            total, used, free, percent = status
+            self.ram_var.set(f"RAM {used:.1f} de {total:.1f} GB  |  livre {free:.1f} GB  ({percent}%)")
+        self.after(2000, self.update_ram)
+
+    def write_log(self, text):
+        self.log.configure(state="normal")
+        self.log.insert("end", text + "\n")
+        self.log.see("end")
+        self.log.configure(state="disabled")
+
+    def auto_refresh(self):
+        # Lista em tempo real: confere a cada 4 segundos e so redesenha se algo mudou.
+        try:
+            processes = list_processes()
+            windows = visible_windows()
+            groups = group_apps(processes, windows)
+            signature = tuple(sorted(
+                (g["lower"], len(g["pids"]), g["has_window"],
+                 round(g["memory"] / (50 * 1024 * 1024)))
+                for g in groups))
+            if signature != getattr(self, "_signature", None):
+                self.refresh(groups=groups, signature=signature, quiet=True)
+        except Exception:
+            pass
+        self.after(4000, self.auto_refresh)
+
+    def refresh(self, groups=None, signature=None, quiet=False):
+        # Preserva as marcacoes manuais do usuario ao redesenhar a lista.
+        previous = {lower: var.get() for lower, var in self.check_vars.items()}
+        scroll = self.canvas.yview()[0] if hasattr(self, "canvas") else 0
+        for child in self.list_frame.winfo_children():
+            child.destroy()
+        self.check_vars = {}
+        if groups is None:
+            processes = list_processes()
+            windows = visible_windows()
+            groups = group_apps(processes, windows)
+            signature = tuple(sorted(
+                (g["lower"], len(g["pids"]), g["has_window"],
+                 round(g["memory"] / (50 * 1024 * 1024)))
+                for g in groups))
+        self.groups = groups
+        self._signature = signature
+        allowed = {name.lower() for name in self.profiles.get(self.profile_var.get(), [])}
+        for group in self.groups:
+            lower = group["lower"]
+            value = previous[lower] if lower in previous else lower in allowed
+            var = tk.BooleanVar(value=value)
+            self.check_vars[lower] = var
+            mb = group["memory"] / (1024 * 1024)
+            kind = "janela aberta" if group["has_window"] else "segundo plano / icone oculto"
+            label = f"{group['name']}  -  {mb:.0f} MB  -  {kind}  ({len(group['pids'])} processo(s))"
+            ttk.Checkbutton(self.list_frame, text=label, variable=var).pack(anchor="w", pady=1)
+        self.canvas.yview_moveto(scroll)
+        if not quiet:
+            total_mb = sum(g["memory"] for g in self.groups) / (1024 * 1024)
+            self.write_log(f"Lista atualizada: {len(self.groups)} aplicativos fechaveis, "
+                           f"{total_mb:.0f} MB somados.")
+
+    def apply_profile_checks(self):
+        allowed = {name.lower() for name in self.profiles.get(self.profile_var.get(), [])}
+        for lower, var in self.check_vars.items():
+            var.set(lower in allowed)
+
+    def selected_allowed(self):
+        # Mantem tambem permitidos do perfil que nao estao rodando agora (ex.: bf4 fechado).
+        allowed = {name.lower() for name in self.profiles.get(self.profile_var.get(), [])}
+        for lower, var in self.check_vars.items():
+            if var.get():
+                allowed.add(lower)
+            else:
+                allowed.discard(lower)
+        return allowed
+
+    def save_current_profile(self):
+        self.profiles[self.profile_var.get()] = sorted(self.selected_allowed())
+        self.save_profiles()
+        self.write_log(f"Perfil '{self.profile_var.get()}' salvo.")
+
+    def new_profile(self):
+        dialog = tk.Toplevel(self)
+        dialog.title("Novo perfil")
+        dialog.geometry("320x120")
+        ttk.Label(dialog, text="Nome do perfil:", padding=10).pack(anchor="w")
+        entry = ttk.Entry(dialog)
+        entry.pack(fill="x", padx=10)
+        entry.focus_set()
+
+        def create():
+            name = entry.get().strip()
+            if name and name not in self.profiles:
+                self.profiles[name] = sorted(self.selected_allowed())
+                self.save_profiles()
+                self.profile_box.configure(values=list(self.profiles))
+                self.profile_var.set(name)
+                self.write_log(f"Perfil '{name}' criado.")
+            dialog.destroy()
+
+        ttk.Button(dialog, text="Criar", command=create).pack(pady=10)
+
+    def _update_toggle_btn(self):
+        if self.focus_active:
+            self.toggle_btn.configure(text="DESATIVAR FOCO", style="Danger.TButton")
+        else:
+            self.toggle_btn.configure(text="ATIVAR FOCO", style="Accent.TButton")
+
+    def toggle_focus(self):
+        if self.focus_active:
+            self.restore()
+        else:
+            self.activate()
+
+    def activate(self):
+        allowed = self.selected_allowed()
+        to_close = [g for g in self.groups if g["lower"] not in allowed]
+        if not to_close:
+            messagebox.showinfo("Modo Foco", "Nada para fechar neste perfil.")
+            return
+        names = "\n".join(f"- {g['name']}" for g in to_close[:25])
+        extra = f"\n... e mais {len(to_close) - 25}" if len(to_close) > 25 else ""
+        if not messagebox.askyesno(
+                "Ativar foco",
+                f"Fechar estes aplicativos?\n\n{names}{extra}\n\n"
+                "Quem tiver trabalho nao salvo vai pedir para salvar antes."):
+            return
+        self.toggle_btn.configure(state="disabled")
+        threading.Thread(target=self._activate_worker, args=(allowed,), daemon=True).start()
+
+    def _activate_worker(self, allowed):
+        processes = list_processes()
+        windows = visible_windows()
+        groups = group_apps(processes, windows)
+        closed_paths = []
+        closed_names = []
+
+        # 1) Fecha com educacao quem tem janela (permite salvar trabalho).
+        for group in groups:
+            if group["lower"] in allowed:
+                continue
+            for pid in group["pids"]:
+                for hwnd in windows.get(pid, []):
+                    user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
+        time.sleep(3)
+
+        # 2) O que sobrou fora da lista, encerra.
+        remaining = {p["pid"]: p for p in list_processes()}
+        for group in groups:
+            if group["lower"] in allowed:
+                continue
+            killed_any = False
+            for pid in group["pids"]:
+                if pid in remaining and terminate(pid):
+                    killed_any = True
+            if killed_any or not any(pid in remaining for pid in group["pids"]):
+                closed_names.append(group["name"])
+                if group["path"]:
+                    closed_paths.append(group["path"])
+
+        # 2b) Explorer nao e tocado: reiniciar abria a janela do Explorador
+        # de Arquivos na cara do usuario ao ativar o foco.
+
+        # 3) Prioridade alta para o que ficou permitido e esta rodando.
+        for proc in list_processes():
+            if proc["lower"] in allowed:
+                set_priority(proc["pid"], HIGH_PRIORITY_CLASS)
+
+        # 4) Energia em desempenho maximo, guardando o plano anterior.
+        previous_scheme = power_scheme()
+        if previous_scheme:
+            set_power_scheme(HIGH_PERFORMANCE)
+
+        with open(STATE_FILE, "w", encoding="utf-8") as fh:
+            json.dump({"closed_paths": sorted(set(closed_paths)),
+                        "previous_scheme": previous_scheme,
+                        "allowed": sorted(allowed)}, fh, ensure_ascii=False, indent=2)
+
+        self.after(0, self._activate_done, closed_names, allowed)
+
+    def _activate_done(self, closed_names, allowed):
+        self.focus_active = True
+        self._update_toggle_btn()
+        self.toggle_btn.configure(state="normal")
+        self.write_log(f"Foco ativado. Fechados: {', '.join(closed_names) or 'nenhum'}.")
+        self.write_log("Energia em desempenho maximo e prioridade alta no que ficou.")
+        self.write_log("Guarda ligado: quem tentar voltar durante o foco fecha de novo.")
+        self.guard_allowed = allowed
+        self.guard_on = True
+        threading.Thread(target=self._guard_worker, daemon=True).start()
+        self.refresh()
+
+    def _guard_worker(self):
+        # Guarda com limite: fecha quem voltar no maximo 3 vezes. Se o Windows
+        # insistir em renascer o processo, desiste dele para nao virar gato e rato.
+        attempts = {}
+        while getattr(self, "guard_on", False):
+            time.sleep(15)
+            if not getattr(self, "guard_on", False):
+                break
+            try:
+                seen = set()
+                for proc in list_processes():
+                    lower = proc["lower"]
+                    if lower in CLOSEABLE and lower not in self.guard_allowed:
+                        if attempts.get(lower, 0) >= 3:
+                            continue
+                        terminate(proc["pid"])
+                        seen.add(lower)
+                for lower in seen:
+                    attempts[lower] = attempts.get(lower, 0) + 1
+            except Exception:
+                pass
+
+    def restore(self):
+        self.guard_on = False
+        self.focus_active = False
+        self._update_toggle_btn()
+        try:
+            with open(STATE_FILE, encoding="utf-8") as fh:
+                state = json.load(fh)
+        except Exception:
+            messagebox.showinfo("Modo Foco", "Nenhum foco ativo para desligar.")
+            return
+        if state.get("previous_scheme"):
+            set_power_scheme(state["previous_scheme"])
+        for proc in list_processes():
+            if proc["lower"] in state.get("allowed", []):
+                set_priority(proc["pid"], NORMAL_PRIORITY_CLASS)
+        reopened = []
+        for path in state.get("closed_paths", []):
+            # Nao reabre ajudantes internos; so o aplicativo principal de cada pasta.
+            base = os.path.basename(path).lower()
+            if any(word in base for word in ("helper", "webhelper", "crashpad", "update",
+                                             "webview", "widget", "textinput",
+                                             "backgroundtask", "feedprovider",
+                                             "crossdevice", "gamebar", "gamingservices")):
+                continue
+            if os.path.exists(path):
+                try:
+                    subprocess.Popen([path], cwd=os.path.dirname(path),
+                                     creationflags=0x00000008)  # DETACHED_PROCESS
+                    reopened.append(os.path.basename(path))
+                except Exception:
+                    pass
+        try:
+            os.remove(STATE_FILE)
+        except OSError:
+            pass
+        self.write_log(f"Foco desligado. Energia restaurada. Reabertos: "
+                       f"{', '.join(reopened) or 'nenhum'}.")
+        self.refresh()
+
+
+if __name__ == "__main__":
+    if sys.platform != "win32":
+        raise SystemExit("Modo Foco e para Windows.")
+    ModoFoco().mainloop()

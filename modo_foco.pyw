@@ -13,7 +13,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-VERSION = "1.0.5"
+VERSION = "1.0.6"
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases/latest"
 
 if getattr(sys, "frozen", False):
@@ -344,8 +344,6 @@ class ModoFoco(tk.Tk):
     def check_update(self):
         # Confere a ultima release no GitHub. Atualizar troca so o .exe:
         # perfis.json fica intacto, ninguem perde as listas que fez.
-        if not getattr(sys, "frozen", False):
-            return
         try:
             import urllib.request
             req = urllib.request.Request(
@@ -389,7 +387,9 @@ class ModoFoco(tk.Tk):
                     if not chunk:
                         break
                     fh.write(chunk)
-            current = os.path.abspath(sys.executable)
+            current = (os.path.abspath(sys.executable)
+                       if getattr(sys, "frozen", False)
+                       else os.path.join(APP_DIR, "ModoFoco.exe"))
             bat = os.path.join(tempfile.gettempdir(), "modofoco-atualizar.bat")
             with open(bat, "w", encoding="ascii") as fh:
                 fh.write("@echo off\r\n"

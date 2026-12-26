@@ -4,7 +4,7 @@ Aplicativo para Windows que deixa rodando só o que você deixar. Feito para jog
 
 Você escolhe um perfil, marca o que **pode** rodar e clica no botão azul **ATIVAR FOCO**. O resto fecha. Para voltar ao normal, clica no mesmo botão, agora vermelho: **DESATIVAR FOCO**. Ele restaura o plano de energia e reabre o que tinha fechado.
 
-**[Baixar o Modo Foco](https://developer-freitas.github.io/Modo-Foco/)** — página com o executável pronto para Windows, sem instalar nada.
+**[Baixar o Modo Foco](https://developer-freitas.github.io/Modo-Foco/)** — página de download com seletor de versão, avisos e o histórico completo de cada versão. Pacote pronto para Windows, sem instalar nada.
 
 ## O que ele faz
 
@@ -15,6 +15,10 @@ Você escolhe um perfil, marca o que **pode** rodar e clica no botão azul **ATI
 - **Prioridade alta** para os aplicativos permitidos que estão rodando.
 - **Plano de energia em desempenho máximo** durante o foco, restaurando o plano anterior ao desativar.
 - **Medidor de RAM** no topo: usada, total, livre e porcentagem.
+- **Aba Prioridade**: aplicativos rodando agora, com nível de prioridade por aplicativo (Tempo real, Alta, Acima do normal, Normal, Abaixo do normal e Baixa, igual ao Gerenciador de Tarefas). O **Perfil de Prioridade** salva suas escolhas e aplica sozinho sempre que o aplicativo abrir.
+- **Aba Configurações**: opções do aplicativo, como reabrir ou não as aplicações fechadas ao desativar o foco.
+- **Atualização própria**: ao abrir, e a cada 30 minutos com o aplicativo aberto, ele avisa se saiu versão nova e atualiza sozinho, preservando perfis e configurações.
+- **Atalho na Área de Trabalho**: se não tiver atalho, ele pergunta se quer criar, com opção de não perguntar novamente.
 
 ## Segurança
 
@@ -28,7 +32,7 @@ O risco que sobra é fechar aplicativo com trabalho não salvo. Por isso há con
 
 ### Executável
 
-Baixe pela [página do Modo Foco](https://developer-freitas.github.io/Modo-Foco/) ou direto da [última release](https://github.com/developer-freitas/Modo-Foco/releases/latest/download/ModoFoco.exe) e abra. Não precisa instalar Python. Se o Windows mostrar "aplicativo não reconhecido", clique em **Mais informações → Executar assim mesmo**. O executável não tem assinatura digital.
+Baixe pela [página do Modo Foco](https://developer-freitas.github.io/Modo-Foco/), escolhendo a versão no seletor, ou direto da [última release](https://github.com/developer-freitas/Modo-Foco/releases/latest/download/ModoFoco.zip). Extraia o pacote numa pasta e abra o `ModoFoco.exe`. Para trocar de versão, extraia por cima da pasta atual: substitui por completo e seus perfis ficam como estão. Não precisa instalar Python. Se o Windows mostrar "aplicativo não reconhecido", clique em **Mais informações → Executar assim mesmo**. O executável não tem assinatura digital.
 
 ### Pelo código
 
@@ -41,14 +45,18 @@ pythonw modo_foco.pyw
 ## Gerar o executável
 
 ```text
-py -m PyInstaller --onefile --windowed --icon=modo_foco.ico --name ModoFoco modo_foco.pyw
+py -m PyInstaller --windowed --icon=modo_foco.ico --add-data "modo_foco.ico;." --name ModoFoco modo_foco.pyw
 ```
 
 ## Estrutura
 
 - `modo_foco.pyw` — aplicativo inteiro, interface tkinter e chamadas Win32 via ctypes.
 - `perfis.json` — perfis salvos.
-- `modo_foco.ico` — ícone do aplicativo e do executável.
+- `prioridades.json` — Perfil de Prioridade salvo.
+- `configuracoes.json` — opções da aba Configurações.
+- `modo_foco.ico` — ícone do aplicativo e do executável (no repositório, como `modo_foco.ico.b64`).
+- `docs/index.html` — página de download com seletor de versão e histórico.
+- `.github/workflows/release.yml` — robô que monta o pacote e publica a release a cada versão nova, com versionamento de quatro números e notas geradas da mensagem de commit.
 
 ## Notas
 

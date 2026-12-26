@@ -13,7 +13,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-VERSION = "1.0.8"
+VERSION = "1.0.9"
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases/latest"
 
 if getattr(sys, "frozen", False):
@@ -441,6 +441,14 @@ class ModoFoco(tk.Tk):
         # executavel em outra pasta) e corrigido para este executavel.
         # Vale para Area de Trabalho e atalho fixado na barra de tarefas.
         desktop = os.path.join(os.path.expanduser("~"), "Desktop")
+        try:
+            import winreg
+            with winreg.OpenKey(
+                    winreg.HKEY_CURRENT_USER,
+                    r"Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders") as key:
+                desktop = winreg.QueryValueEx(key, "Desktop")[0]
+        except Exception:
+            pass
         shortcut = os.path.join(desktop, "Modo Foco.lnk")
         pinned = os.path.join(
             os.environ.get("APPDATA", ""), "Microsoft", "Internet Explorer",

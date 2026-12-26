@@ -4,6 +4,7 @@
 import ctypes
 import ctypes.wintypes as wt
 import json
+import queue
 import os
 import re
 import subprocess
@@ -13,7 +14,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-VERSION = "1.5.3.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
+VERSION = "1.6.0.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases?per_page=20"
 
 if getattr(sys, "frozen", False):
@@ -198,6 +199,33 @@ def version_parts(version):
     return tuple(int(x) for x in re.findall(r"\d+", str(version))[:4])
 
 
+def update_silenced(config, latest):
+    """True se a pessoa mandou nao perguntar mais desta versao.
+
+    A escolha fica salva nas configuracoes e persiste entre aberturas
+    e atualizacoes: so volta a perguntar quando sair versao mais nova
+    que a silenciada.
+    """
+    silenced = str(config.get("atualizacao_silenciada_ate", ""))
+    return bool(silenced) and version_parts(silenced) >= version_parts(latest)
+
+
+UPDATE_INTERVALS = [5, 10, 15, 30, 60, 120]  # minutos, escolhiveis
+
+
+def update_interval_minutes(config):
+    """Intervalo escolhido, com 30 de padrao e trava nos valores da lista."""
+    try:
+        minutes = int(config.get("intervalo_atualizacao_minutos", 30))
+    except (TypeError, ValueError):
+        return 30
+    return max(1, min(1440, minutes))
+
+
+def update_due(last_check, now, minutes):
+    return now - last_check >= minutes * 60
+
+
 def is_closeable(proc):
     # Regra de ouro: so fecha o que esta na lista de aplicativos conhecidos.
     # Servico, driver, licenca e qualquer desconhecido ficam intocados.
@@ -345,6 +373,124 @@ fecha o programa, o icone some junto.
 HIGH_PERFORMANCE = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"
 
 
+# --- Icones ocultos (bandeja do sistema), so com ctypes, sem dependencia ---
+TRAY_CALLBACK = 0x8001  # WM_APP + 1
+TRAY_OPEN, TRAY_EXIT, TRAY_CONFIG, TRAY_TOGGLE = 1001, 1002, 1003, 1004
+
+
+class NOTIFYICONDATAW(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wt.DWORD), ("hWnd", wt.HWND), ("uID", wt.UINT),
+        ("uFlags", wt.UINT), ("uCallbackMessage", wt.UINT),
+        ("hIcon", wt.HICON), ("szTip", wt.WCHAR * 128),
+        ("dwState", wt.DWORD), ("dwStateMask", wt.DWORD),
+        ("szInfo", wt.WCHAR * 256), ("uTimeoutOrVersion", wt.UINT),
+        ("szInfoTitle", wt.WCHAR * 64), ("dwInfoFlags", wt.DWORD),
+        ("guidItem", ctypes.c_byte * 16), ("hBalloonIcon", wt.HICON),
+    ]
+
+
+class TrayIcon:
+    """Icone nos icones ocultos: duplo clique abre, botao direito tem
+    Abrir e Sair. Roda numa thread com janela escondida propria e
+    avisa a interface pela fila, sem tocar no tkinter de fora."""
+
+    def __init__(self, events, icon_path, state=None):
+        self.events = events
+        self.state = state if state is not None else {}
+        self.icon_path = icon_path
+        self.hwnd = None
+        self.nid = None
+        self._wndproc = None
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self):
+        if user32 is None:
+            return
+        shell32 = ctypes.windll.shell32
+        WNDPROC = ctypes.WINFUNCTYPE(
+            ctypes.c_ssize_t, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
+
+        def proc(hwnd, msg, wparam, lparam):
+            if msg == TRAY_CALLBACK:
+                if lparam == 0x0203:  # WM_LBUTTONDBLCLK
+                    self.events.put("open")
+                elif lparam == 0x0205:  # WM_RBUTTONUP
+                    self._menu(hwnd)
+                return 0
+            if msg == 0x0111:  # WM_COMMAND
+                cmd = wparam & 0xFFFF
+                if cmd == TRAY_OPEN:
+                    self.events.put("open")
+                elif cmd == TRAY_CONFIG:
+                    self.events.put("config")
+                elif cmd == TRAY_TOGGLE:
+                    self.events.put("toggle")
+                elif cmd == TRAY_EXIT:
+                    self.events.put("exit")
+                return 0
+            return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+        self._wndproc = WNDPROC(proc)
+
+        class WNDCLASSW(ctypes.Structure):
+            _fields_ = [
+                ("style", wt.UINT), ("lpfnWndProc", WNDPROC),
+                ("cbClsExtra", ctypes.c_int), ("cbWndExtra", ctypes.c_int),
+                ("hInstance", wt.HINSTANCE), ("hIcon", wt.HICON),
+                ("hCursor", wt.HANDLE), ("hbrBackground", wt.HANDLE),
+                ("lpszMenuName", wt.LPCWSTR), ("lpszClassName", wt.LPCWSTR),
+            ]
+
+        wc = WNDCLASSW()
+        wc.lpfnWndProc = self._wndproc
+        wc.hInstance = kernel32.GetModuleHandleW(None)
+        wc.lpszClassName = "ModoFocoTray"
+        user32.RegisterClassW(ctypes.byref(wc))
+        self.hwnd = user32.CreateWindowExW(
+            0, "ModoFocoTray", "Modo Foco", 0, 0, 0, 0, 0,
+            None, None, wc.hInstance, None)
+        icon = user32.LoadImageW(None, self.icon_path, 1, 16, 16, 0x0010)
+        if not icon:
+            icon = user32.LoadIconW(None, ctypes.cast(32512, wt.LPCWSTR))
+        nid = NOTIFYICONDATAW()
+        nid.cbSize = ctypes.sizeof(nid)
+        nid.hWnd = self.hwnd
+        nid.uID = 1
+        nid.uFlags = 0x0001 | 0x0002 | 0x0004  # mensagem, icone, dica
+        nid.uCallbackMessage = TRAY_CALLBACK
+        nid.hIcon = icon
+        nid.szTip = "Modo Foco"
+        self.nid = nid
+        shell32.Shell_NotifyIconW(0, ctypes.byref(nid))  # NIM_ADD
+        msg = wt.MSG()
+        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            user32.TranslateMessage(ctypes.byref(msg))
+            user32.DispatchMessageW(ctypes.byref(msg))
+
+    def _menu(self, hwnd):
+        menu = user32.CreatePopupMenu()
+        user32.AppendMenuW(menu, 0, TRAY_OPEN, "Abrir o Modo Foco")
+        user32.AppendMenuW(menu, 0, TRAY_CONFIG, "Configurações")
+        user32.AppendMenuW(menu, 0x0800, 0, None)  # separador
+        label = ("Desativar foco" if self.state.get("active")
+                 else "Ativar foco")
+        user32.AppendMenuW(menu, 0, TRAY_TOGGLE, label)
+        user32.AppendMenuW(menu, 0x0800, 0, None)
+        user32.AppendMenuW(menu, 0, TRAY_EXIT, "Fechar")
+        point = wt.POINT()
+        user32.GetCursorPos(ctypes.byref(point))
+        user32.SetForegroundWindow(hwnd)
+        user32.TrackPopupMenu(menu, 0x0002, point.x, point.y, 0, hwnd, None)
+        user32.DestroyMenu(menu)
+
+    def remove(self):
+        if self.nid is not None and user32 is not None:
+            ctypes.windll.shell32.Shell_NotifyIconW(
+                2, ctypes.byref(self.nid))  # NIM_DELETE
+            self.nid = None
+
+
 class ModoFoco(tk.Tk):
     def __init__(self):
         super().__init__()
@@ -373,8 +519,45 @@ class ModoFoco(tk.Tk):
         threading.Thread(target=self.check_update, daemon=True).start()
         # Com o aplicativo aberto tambem confere, a cada 30 minutos:
         # lancou versao nova, a caixinha aparece na hora, sem reabrir.
-        self.after(30 * 60 * 1000, self._periodic_update_check)
+        self._last_update_check = time.time()
+        self.after(60 * 1000, self._periodic_update_check)
         self.after(30 * 1000, self._apply_priority_profile)
+        self.tray_events = queue.Queue()
+        self.tray_state = {"active": bool(getattr(self, "focus_active", False))}
+        self.tray = None
+        self.bind("<Unmap>", self._on_minimize)
+        self.after(300, self._poll_tray)
+
+    def _on_minimize(self, _event=None):
+        # Minimizar manda para os icones ocultos, se a opcao estiver
+        # ligada nas Configuracoes. Fechar no X continua fechando.
+        config = getattr(self, "config", None) or self.load_config()
+        if self.state() == "iconic" and config.get("minimizar_ocultos"):
+            self.withdraw()
+            if self.tray is None:
+                icon = os.path.join(APP_DIR, "modo_foco.ico")
+                self.tray = TrayIcon(self.tray_events, icon, self.tray_state)
+
+    def _poll_tray(self):
+        try:
+            while True:
+                event = self.tray_events.get_nowait()
+                if event in ("open", "config", "toggle"):
+                    self.deiconify()
+                    self.lift()
+                    self.focus_force()
+                    if event == "config":
+                        self.notebook.select(self.config_tab)
+                    elif event == "toggle":
+                        self.toggle_focus()
+                elif event == "exit":
+                    if self.tray is not None:
+                        self.tray.remove()
+                    self.destroy()
+                    return
+        except queue.Empty:
+            pass
+        self.after(300, self._poll_tray)
 
     def _apply_priority_profile(self):
         # Perfil de Prioridade reaplicado a cada 30 segundos: pega
@@ -389,10 +572,50 @@ class ModoFoco(tk.Tk):
         except Exception:
             pass
         self.after(30 * 1000, self._apply_priority_profile)
+        self.tray_events = queue.Queue()
+        self.tray_state = {"active": bool(getattr(self, "focus_active", False))}
+        self.tray = None
+        self.bind("<Unmap>", self._on_minimize)
+        self.after(300, self._poll_tray)
+
+    def _on_minimize(self, _event=None):
+        # Minimizar manda para os icones ocultos, se a opcao estiver
+        # ligada nas Configuracoes. Fechar no X continua fechando.
+        config = getattr(self, "config", None) or self.load_config()
+        if self.state() == "iconic" and config.get("minimizar_ocultos"):
+            self.withdraw()
+            if self.tray is None:
+                icon = os.path.join(APP_DIR, "modo_foco.ico")
+                self.tray = TrayIcon(self.tray_events, icon, self.tray_state)
+
+    def _poll_tray(self):
+        try:
+            while True:
+                event = self.tray_events.get_nowait()
+                if event in ("open", "config", "toggle"):
+                    self.deiconify()
+                    self.lift()
+                    self.focus_force()
+                    if event == "config":
+                        self.notebook.select(self.config_tab)
+                    elif event == "toggle":
+                        self.toggle_focus()
+                elif event == "exit":
+                    if self.tray is not None:
+                        self.tray.remove()
+                    self.destroy()
+                    return
+        except queue.Empty:
+            pass
+        self.after(300, self._poll_tray)
 
     def _periodic_update_check(self):
-        threading.Thread(target=self.check_update, args=(True,), daemon=True).start()
-        self.after(30 * 60 * 1000, self._periodic_update_check)
+        config = getattr(self, "config", None) or self.load_config()
+        if config.get("perguntar_atualizacao_aberto", True):
+            threading.Thread(target=self.check_update, args=(True,),
+                             daemon=True).start()
+        self._last_update_check = time.time()
+        self.after(60 * 1000, self._periodic_update_check)
 
     def check_update(self, periodic=False):
         # Confere a ultima release no GitHub. Atualizar troca so o .exe:
@@ -439,10 +662,13 @@ class ModoFoco(tk.Tk):
 
     def offer_update(self, latest, url, periodic=False):
         # Abrindo: sempre pergunta, sem "nao perguntar mais".
-        # Ja aberto: a caixinha ganha "Nao perguntar mais enquanto
-        # estiver aberto", que vale so para esta versao e so nesta
-        # sessao. Fechou e abriu, ou atualizou, volta a perguntar.
-        if periodic and getattr(self, "_update_silenced", None) == latest:
+        # Ja aberto: a caixinha ganha "Nao perguntar mais desta
+        # versao", e a escolha fica salva nas configuracoes,
+        # persistindo entre aberturas e atualizacoes. So volta a
+        # perguntar quando sair versao mais nova que a silenciada.
+        config = getattr(self, "config", None) or self.load_config()
+        self.config = config
+        if periodic and update_silenced(config, latest):
             return
         if not periodic:
             if not messagebox.askyesno(
@@ -472,12 +698,18 @@ class ModoFoco(tk.Tk):
                 side="left", padx=4)
             ttk.Button(row, text="Não", command=lambda: choose("nao")).pack(
                 side="left", padx=4)
-            ttk.Button(row, text="Não perguntar mais enquanto estiver aberto",
+            ttk.Button(row, text="Não perguntar mais desta versão",
                        command=lambda: choose("silencio")).pack(side="left", padx=4)
             dialog.protocol("WM_DELETE_WINDOW", lambda: choose("nao"))
             self.wait_window(dialog)
             if result["value"] == "silencio":
-                self._update_silenced = latest
+                self.config["atualizacao_silenciada_ate"] = latest
+                try:
+                    with open(CONFIG_FILE, "w", encoding="utf-8") as fh:
+                        json.dump(self.config, fh, ensure_ascii=False,
+                                  indent=2)
+                except OSError:
+                    pass
                 return
             if result["value"] != "sim":
                 return
@@ -690,12 +922,14 @@ class ModoFoco(tk.Tk):
                   font=("Segoe UI", 11, "bold"), foreground="#3fb950").pack(side="right", pady=(8, 0))
 
         notebook = ttk.Notebook(self)
+        self.notebook = notebook
         notebook.pack(fill="both", expand=True, padx=10, pady=8)
         tab = ttk.Frame(notebook)
         notebook.add(tab, text="Foco")
         prio_tab = ttk.Frame(notebook)
         notebook.add(prio_tab, text="Prioridade")
         config_tab = ttk.Frame(notebook)
+        self.config_tab = config_tab
         notebook.add(config_tab, text="Configurações")
         help_tab = ttk.Frame(notebook)
         notebook.add(help_tab, text="Ajuda")
@@ -781,17 +1015,88 @@ class ModoFoco(tk.Tk):
                  "antes de ativar o modo foco.\n"
                  "Desligada, o Modo Foco nem registra o que estava aberto, "
                  "então não há o que reabrir depois.").pack(anchor="w")
+        self.update_open_var = tk.BooleanVar(
+            value=bool(self.config.get("perguntar_atualizacao_aberto", True)))
+        ttk.Checkbutton(
+            tab, variable=self.update_open_var,
+            text="Perguntar atualização com o "
+                 "aplicativo aberto",
+            command=self.save_config).pack(anchor="w", padx=12, pady=(14, 2))
+        ttk.Label(
+            tab, foreground="#8b949e", padding=(12, 0),
+            text="Desligada, ele só pergunta ao abrir. O tempo entre "
+                 "perguntas é escolhido abaixo.\nNa caixinha, "
+                 "\"Não perguntar mais desta versão\" fica salvo e\n"
+                 "persiste entre aberturas e atualizações: só volta a "
+                 "perguntar quando sair versão mais nova.").pack(anchor="w")
+        self.tray_var = tk.BooleanVar(
+            value=bool(self.config.get("minimizar_ocultos", False)))
+        ttk.Checkbutton(
+            tab, variable=self.tray_var,
+            text="Minimizar para os ícones ocultos",
+            command=self.save_config).pack(anchor="w", padx=12, pady=(14, 2))
+        ttk.Label(
+            tab, foreground="#8b949e", padding=(12, 0),
+            text="Minimizar esconde a janela e deixa o Modo Foco nos "
+                 "ícones ocultos, perto do relógio.\n"
+                 "Duplo clique no ícone abre de volta; botão direito "
+                 "tem Abrir, Configurações, Ativar/Desativar foco e Fechar.").pack(anchor="w")
+        row = ttk.Frame(tab)
+        row.pack(anchor="w", padx=12, pady=(10, 2))
+        ttk.Label(row, text="Perguntar a cada").pack(side="left")
+        current = update_interval_minutes(self.config)
+        self.update_interval_var = tk.StringVar(
+            value=str(current) if current in UPDATE_INTERVALS
+            else "Personalizado")
+        box = ttk.Combobox(
+            row, width=13, state="readonly",
+            textvariable=self.update_interval_var,
+            values=[str(m) for m in UPDATE_INTERVALS] + ["Personalizado"])
+        box.pack(side="left", padx=6)
+        self.update_custom_var = tk.StringVar(value=str(current))
+        self.update_custom_entry = ttk.Entry(
+            row, width=6, textvariable=self.update_custom_var)
+        self.update_custom_entry.pack(side="left", padx=(0, 6))
+        if current in UPDATE_INTERVALS:
+            self.update_custom_entry.pack_forget()
+        ttk.Label(row, text="minutos").pack(side="left")
+        box.bind("<<ComboboxSelected>>", self._on_interval_choice)
+        self.update_custom_entry.bind(
+            "<FocusOut>", lambda _e: self.save_config())
+        self.update_custom_entry.bind(
+            "<Return>", lambda _e: self.save_config())
+
+    def _on_interval_choice(self, _event=None):
+        if self.update_interval_var.get() == "Personalizado":
+            self.update_custom_entry.pack(side="left", padx=(0, 6),
+                                          before=self.update_custom_entry.master.winfo_children()[-1])
+            self.update_custom_entry.focus_set()
+            self.update_custom_entry.select_range(0, "end")
+        else:
+            self.update_custom_entry.pack_forget()
+            self.save_config()
 
     def save_config(self):
         self.config["reabrir_fechadas"] = bool(self.reopen_var.get())
+        if hasattr(self, "tray_var"):
+            self.config["minimizar_ocultos"] = bool(self.tray_var.get())
+        if hasattr(self, "update_open_var"):
+            self.config["perguntar_atualizacao_aberto"] = bool(
+                self.update_open_var.get())
+        if hasattr(self, "update_interval_var"):
+            chosen = self.update_interval_var.get()
+            if chosen == "Personalizado":
+                chosen = getattr(self, "update_custom_var", None)
+                chosen = chosen.get() if chosen else 30
+            self.config["intervalo_atualizacao_minutos"] = \
+                update_interval_minutes(
+                    {"intervalo_atualizacao_minutos": chosen})
         try:
             with open(CONFIG_FILE, "w", encoding="utf-8") as fh:
                 json.dump(self.config, fh, ensure_ascii=False, indent=2)
         except OSError:
             pass
-        self.write_log(
-            "Reabrir aplicações fechadas: "
-            + ("ligado." if self.reopen_var.get() else "desligado."))
+        self.write_log("Configurações salvas.")
 
 
     def build_priority_tab(self, tab):
@@ -1050,6 +1355,8 @@ class ModoFoco(tk.Tk):
         ttk.Button(dialog, text="Criar", command=create).pack(pady=10)
 
     def _update_toggle_btn(self):
+        if hasattr(self, "tray_state"):
+            self.tray_state["active"] = bool(self.focus_active)
         if self.focus_active:
             self.toggle_btn.configure(text="DESATIVAR FOCO", style="Danger.TButton")
         else:

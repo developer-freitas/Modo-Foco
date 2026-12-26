@@ -119,6 +119,40 @@ class TestVersao(unittest.TestCase):
         self.assertEqual(len(mf.version_parts(mf.VERSION)), 4)
 
 
+class TestSilencioAtualizacao(unittest.TestCase):
+    def test_sem_escolha_pergunta(self):
+        self.assertFalse(mf.update_silenced({}, "1.6.0.27"))
+
+    def test_escolha_persiste_na_mesma_versao(self):
+        config = {"atualizacao_silenciada_ate": "1.6.0.27"}
+        self.assertTrue(mf.update_silenced(config, "1.6.0.27"))
+
+    def test_versao_mais_nova_volta_a_perguntar(self):
+        config = {"atualizacao_silenciada_ate": "1.6.0.27"}
+        self.assertFalse(mf.update_silenced(config, "1.6.1.28"))
+
+
+class TestIntervaloAtualizacao(unittest.TestCase):
+    def test_padrao_30(self):
+        self.assertEqual(mf.update_interval_minutes({}), 30)
+
+    def test_escolha_valida_e_invalida(self):
+        self.assertEqual(mf.update_interval_minutes(
+            {"intervalo_atualizacao_minutos": 5}), 5)
+        self.assertEqual(mf.update_interval_minutes(
+            {"intervalo_atualizacao_minutos": 7}), 7)  # personalizado
+        self.assertEqual(mf.update_interval_minutes(
+            {"intervalo_atualizacao_minutos": 99999}), 1440)
+        self.assertEqual(mf.update_interval_minutes(
+            {"intervalo_atualizacao_minutos": 0}), 1)
+        self.assertEqual(mf.update_interval_minutes(
+            {"intervalo_atualizacao_minutos": "abc"}), 30)
+
+    def test_vencimento(self):
+        self.assertFalse(mf.update_due(1000, 1000 + 4 * 60, 5))
+        self.assertTrue(mf.update_due(1000, 1000 + 5 * 60, 5))
+
+
 class TestPrioridade(unittest.TestCase):
     def test_niveis_iguais_ao_gerenciador_de_tarefas(self):
         self.assertEqual(mf.PRIORITY_LEVELS, {

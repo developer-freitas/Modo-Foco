@@ -13,7 +13,13 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-APP_DIR = os.path.dirname(os.path.abspath(__file__))
+VERSION = "1.0.0"
+UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases/latest"
+
+if getattr(sys, "frozen", False):
+    APP_DIR = os.path.dirname(os.path.abspath(sys.executable))
+else:
+    APP_DIR = os.path.dirname(os.path.abspath(__file__))
 PROFILES_FILE = os.path.join(APP_DIR, "perfis.json")
 STATE_FILE = os.path.join(APP_DIR, "estado.json")
 
@@ -325,6 +331,71 @@ class ModoFoco(tk.Tk):
         self.update_ram()
         self.auto_refresh()
         self.after(600, self.offer_desktop_shortcut)
+        threading.Thread(target=self.check_update, daemon=True).start()
+
+    def check_update(self):
+        # Confere a ultima release no GitHub. Atualizar troca so o .exe:
+        # perfis.json fica intacto, ninguem perde as listas que fez.
+        if not getattr(sys, "frozen", False):
+            return
+        try:
+            import urllib.request
+            req = urllib.request.Request(
+                UPDATE_API, headers={"User-Agent": "ModoFoco"})
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                data = json.load(resp)
+            latest = str(data.get("tag_name", "")).lstrip("v")
+            url = next((a["browser_download_url"] for a in data.get("assets", [])
+                        if a.get("name", "").lower().endswith(".exe")), None)
+            if not latest or not url:
+                return
+            def parts(v):
+                return tuple(int(x) for x in re.findall(r"\d+", v)[:3])
+            if parts(latest) <= parts(VERSION):
+                return
+            self.after(0, self.offer_update, latest, url)
+        except Exception:
+            pass
+
+    def offer_update(self, latest, url):
+        if not messagebox.askyesno(
+                "Modo Foco",
+                f"Saiu a versao {latest} do Modo Foco (a sua e a {VERSION}).\n"
+                "Atualizar agora? Seus perfis ficam como estao."):
+            return
+        threading.Thread(target=self.do_update, args=(url,),
+                         daemon=True).start()
+
+    def do_update(self, url):
+        try:
+            import tempfile
+            import urllib.request
+            self.after(0, self.write_log, "Baixando atualizacao...")
+            fd, new_exe = tempfile.mkstemp(suffix=".exe", prefix="ModoFoco-")
+            os.close(fd)
+            req = urllib.request.Request(url, headers={"User-Agent": "ModoFoco"})
+            with urllib.request.urlopen(req, timeout=120) as resp, \
+                    open(new_exe, "wb") as fh:
+                while True:
+                    chunk = resp.read(1 << 16)
+                    if not chunk:
+                        break
+                    fh.write(chunk)
+            current = os.path.abspath(sys.executable)
+            bat = os.path.join(tempfile.gettempdir(), "modofoco-atualizar.bat")
+            with open(bat, "w", encoding="ascii") as fh:
+                fh.write("@echo off\r\n"
+                         "timeout /t 2 /nobreak >nul\r\n"
+                         f'copy /y "{new_exe}" "{current}" >nul\r\n'
+                         f'start "" "{current}"\r\n'
+                         f'del "{new_exe}"\r\n'
+                         'del "%~f0"\r\n')
+            subprocess.Popen(["cmd", "/c", bat],
+                             creationflags=0x08000000)
+            self.after(0, self.destroy)
+        except Exception:
+            self.after(0, self.write_log,
+                       "Atualizacao falhou. Tente baixar pelo site.")
 
     def offer_desktop_shortcut(self):
         # Primeira abertura: oferece atalho na Area de Trabalho, uma vez so.

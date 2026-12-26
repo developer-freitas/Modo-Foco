@@ -14,7 +14,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-VERSION = "1.7.2.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
+VERSION = "1.7.3.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases?per_page=20"
 
 if getattr(sys, "frozen", False):
@@ -482,6 +482,34 @@ class TrayIcon:
         if user32 is None:
             return
         shell32 = ctypes.windll.shell32
+        # Sem isto o ctypes corta o endereco da janela em 32 bits e
+        # o Windows recusa o icone calado.
+        user32.CreateWindowExW.restype = ctypes.c_void_p
+        user32.LoadImageW.restype = ctypes.c_void_p
+        user32.LoadIconW.restype = ctypes.c_void_p
+        kernel32.GetModuleHandleW.restype = ctypes.c_void_p
+        user32.CreateWindowExW.argtypes = [
+            wt.DWORD, wt.LPCWSTR, wt.LPCWSTR, wt.DWORD,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_void_p]
+        user32.LoadImageW.argtypes = [
+            ctypes.c_void_p, wt.LPCWSTR, wt.UINT,
+            ctypes.c_int, ctypes.c_int, wt.UINT]
+        user32.LoadIconW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        user32.DefWindowProcW.argtypes = [
+            ctypes.c_void_p, wt.UINT, ctypes.c_size_t, ctypes.c_ssize_t]
+        user32.DefWindowProcW.restype = ctypes.c_ssize_t
+        user32.CreatePopupMenu.restype = ctypes.c_void_p
+        user32.AppendMenuW.argtypes = [
+            ctypes.c_void_p, wt.UINT, ctypes.c_size_t, wt.LPCWSTR]
+        user32.TrackPopupMenu.argtypes = [
+            ctypes.c_void_p, wt.UINT, ctypes.c_int, ctypes.c_int,
+            ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p]
+        user32.SetForegroundWindow.argtypes = [ctypes.c_void_p]
+        user32.DestroyMenu.argtypes = [ctypes.c_void_p]
+        user32.RegisterClassW.argtypes = [ctypes.c_void_p]
+        shell32.Shell_NotifyIconW.argtypes = [wt.DWORD, ctypes.c_void_p]
         WNDPROC = ctypes.WINFUNCTYPE(
             ctypes.c_ssize_t, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
 
@@ -593,6 +621,10 @@ class ModoFoco(tk.Tk):
         if os.path.exists(_icon):
             self.iconbitmap(_icon)
         style = ttk.Style(self)
+        try:
+            style.theme_use("clam")
+        except Exception:
+            pass
         style.configure("TCombobox", foreground="#0d1117",
                         fieldbackground="#ffffff")
         style.map("TCombobox", fieldbackground=[("readonly", "#ffffff")],
@@ -1761,7 +1793,28 @@ class ModoFoco(tk.Tk):
         self.refresh()
 
 
+_mutex = None
+
+
+def single_instance():
+    """False se ja existe um Modo Foco aberto. Espera alguns segundos
+    para nao brigar com a reabertura do atualizador."""
+    global _mutex
+    if os.name != "nt":
+        return True
+    for _ in range(30):
+        _mutex = kernel32.CreateMutexW(None, False, "ModoFocoUnico")
+        if kernel32.GetLastError() != 183:  # ERROR_ALREADY_EXISTS
+            return True
+        if _mutex:
+            kernel32.CloseHandle(_mutex)
+        time.sleep(0.1)
+    return False
+
+
 if __name__ == "__main__":
+    if not single_instance():
+        sys.exit(0)
     if sys.platform != "win32":
         raise SystemExit("Modo Foco e para Windows.")
     ModoFoco().mainloop()

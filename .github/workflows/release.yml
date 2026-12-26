@@ -22,8 +22,10 @@ jobs:
         shell: pwsh
         run: |
           $texto = Get-Content modo_foco.pyw -Raw
-          if ($texto -match 'VERSION\s*=\s*"([^"]+)"') {
-            "versao=$($Matches[1])" >> $env:GITHUB_OUTPUT
+          if ($texto -match 'VERSION\s*=\s*"(\d+\.\d+\.\d+)') {
+            # MAJOR.MINOR.PATCH.BUILD: BUILD e o numero da execucao do CI,
+            # nunca editado a mao e nunca reutilizado.
+            "versao=$($Matches[1]).${{ github.run_number }}" >> $env:GITHUB_OUTPUT
           } else {
             throw "VERSION nao encontrada"
           }
@@ -50,6 +52,9 @@ jobs:
         shell: pwsh
         run: |
           pip install pyinstaller
+          $codigo = Get-Content modo_foco.pyw -Raw
+          $codigo = $codigo -replace 'VERSION\s*=\s*"[^"]+"', 'VERSION = "${{ steps.versao.outputs.versao }}"'
+          Set-Content modo_foco.pyw $codigo -Encoding utf8
           [IO.File]::WriteAllBytes("modo_foco.ico", [Convert]::FromBase64String((Get-Content modo_foco.ico.b64 -Raw)))
           pyinstaller --onefile --windowed --icon=modo_foco.ico --add-data "modo_foco.ico;." --name ModoFoco modo_foco.pyw
 

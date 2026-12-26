@@ -18,6 +18,8 @@
   .nota { color: #8b949e; font-size: 14px; }
   ul { text-align: left; margin: 26px auto 0; max-width: 520px; line-height: 1.9; color: #c9d1d9; }
   a.codigo { color: #58a6ff; }
+  select { background: #161b22; color: #e6edf3; border: 1px solid #30363d;
+           border-radius: 8px; padding: 10px 14px; font-size: 16px; margin-top: 18px; }
 </style>
 </head>
 <body>
@@ -27,7 +29,15 @@
   <p>Seu PC tem dezenas de aplicativos disputando memória em segundo plano.
      O Modo Foco fecha o resto e deixa só o que você escolher: o jogo, o WhatsApp, o editor.
      Um botão azul ativa, o mesmo botão vermelho desativa e reabre tudo.</p>
-  <a class="baixar" href="https://github.com/developer-freitas/Modo-Foco/releases/latest/download/ModoFoco.zip">Baixar para Windows</a>
+  <div>
+    <select id="versao" aria-label="Versão do Modo Foco">
+      <option value="https://github.com/developer-freitas/Modo-Foco/releases/latest/download/ModoFoco.zip">Versão mais nova</option>
+    </select>
+  </div>
+  <a class="baixar" id="baixar" href="https://github.com/developer-freitas/Modo-Foco/releases/latest/download/ModoFoco.zip">Baixar para Windows</a>
+  <div class="nota">Já tem o Modo Foco? Feche ele, baixe a versão escolhida e extraia
+    por cima da pasta atual. Ela substitui a versão do PC por completo,
+    e seus perfis ficam como estão.</div>
   <div class="nota">Windows 10/11 · não precisa instalar nada · se o Windows disser
     "aplicativo não reconhecido", clique em <b>Mais informações → Executar assim mesmo</b></div>
   <ul>
@@ -39,5 +49,30 @@
   </ul>
   <p style="margin-top:28px"><a class="codigo" href="https://github.com/developer-freitas/Modo-Foco">Ver o código no GitHub</a></p>
 </main>
+<script>
+  const seletor = document.getElementById("versao");
+  const baixar = document.getElementById("baixar");
+  seletor.addEventListener("change", () => { baixar.href = seletor.value; });
+  fetch("https://api.github.com/repos/developer-freitas/Modo-Foco/releases?per_page=100")
+    .then(r => r.json())
+    .then(releases => {
+      const opcoes = [];
+      for (const rel of releases) {
+        const asset = rel.assets.find(a => a.name.toLowerCase().endsWith(".zip"))
+                   || rel.assets.find(a => a.name.toLowerCase().endsWith(".exe"));
+        if (asset) opcoes.push({ tag: rel.tag_name, url: asset.browser_download_url });
+      }
+      if (!opcoes.length) return;
+      seletor.innerHTML = "";
+      opcoes.forEach((op, i) => {
+        const el = document.createElement("option");
+        el.value = op.url;
+        el.textContent = op.tag + (i === 0 ? " (mais nova)" : "");
+        seletor.appendChild(el);
+      });
+      baixar.href = seletor.value;
+    })
+    .catch(() => {});
+</script>
 </body>
 </html>

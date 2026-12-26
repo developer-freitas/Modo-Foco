@@ -153,6 +153,35 @@ class TestIntervaloAtualizacao(unittest.TestCase):
         self.assertTrue(mf.update_due(1000, 1000 + 5 * 60, 5))
 
 
+class TestEstimativaEDeteccao(unittest.TestCase):
+    def test_ram_que_ativar_libera(self):
+        groups = [{"lower": "chrome.exe", "memory": 500 * 1024 * 1024},
+                  {"lower": "bf4.exe", "memory": 2000 * 1024 * 1024},
+                  {"lower": "spotify.exe", "memory": 300 * 1024 * 1024}]
+        self.assertEqual(mf.reclaimable_mb(groups, {"bf4.exe"}), 800)
+
+    def test_jogo_que_acabou_de_abrir(self):
+        self.assertEqual(
+            mf.newly_started_games(set(), {"bf4.exe", "chrome.exe"}),
+            {"bf4.exe"})
+        self.assertEqual(
+            mf.newly_started_games({"bf4.exe"}, {"bf4.exe"}), set())
+
+
+class TestLimitador(unittest.TestCase):
+    def test_desligado_fecha_qualquer_um(self):
+        self.assertTrue(mf.over_ram_limit(10, 0))
+
+    def test_so_fecha_acima_do_limite(self):
+        self.assertFalse(mf.over_ram_limit(400, 500))
+        self.assertTrue(mf.over_ram_limit(600, 500))
+
+    def test_tentativas_com_limite_e_indefinido(self):
+        self.assertFalse(mf.attempts_exhausted(2, 3))
+        self.assertTrue(mf.attempts_exhausted(3, 3))
+        self.assertFalse(mf.attempts_exhausted(999, -1))
+
+
 class TestPrioridade(unittest.TestCase):
     def test_niveis_iguais_ao_gerenciador_de_tarefas(self):
         self.assertEqual(mf.PRIORITY_LEVELS, {

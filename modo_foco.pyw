@@ -14,7 +14,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-VERSION = "1.6.0.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
+VERSION = "1.7.0.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases?per_page=20"
 
 if getattr(sys, "frozen", False):
@@ -48,7 +48,7 @@ PROTECTED = {
 CLOSEABLE = {
     "chrome.exe", "msedge.exe", "firefox.exe", "opera.exe", "opera_gx.exe",
     "brave.exe", "steam.exe", "steamwebhelper.exe", "epicgameslauncher.exe",
-    "epicwebhelper.exe", "discord.exe", "whatsapp.exe", "telegram.exe",
+    "epicwebhelper.exe", "discord.exe", "whatsapp.exe", "whatsapp.root.exe", "telegram.exe",
     "code.exe", "cursor.exe", "chatgpt.exe", "bluestacks.exe",
     "bluestacksservices.exe", "hd-player.exe", "onedrive.exe",
     "postman.exe", "postman agent.exe", "figma.exe", "figma_agent.exe",
@@ -65,6 +65,18 @@ CLOSEABLE = {
     "gateway.exe", "gatewaysystray.exe", "browser_assistant.exe",
     "muse.exe", "muse.chromehost.exe", "codex.exe",
     "codex-computer-use-swift.exe", "eacefsubprocess.exe", "modbusdrv.exe",
+    # Comunicacao, bem amplo: chat, voz e reuniao, incluindo variantes
+    # novas de nome (o WhatsApp da loja roda como whatsapp.root.exe).
+    "discordptb.exe", "discordcanary.exe", "signal.exe", "slack.exe",
+    "zoom.exe", "webex.exe", "webexhost.exe", "ciscowebexstart.exe",
+    "gotomeeting.exe", "skype.exe", "messenger.exe", "element.exe",
+    "rocketchat.exe", "mattermost.exe", "zulip.exe", "jitsi meet.exe",
+    "viber.exe", "line.exe", "wechat.exe", "qq.exe", "kakaotalk.exe",
+    "ts3client_win64.exe", "ts3client_win32.exe", "teamspeak.exe",
+    "mumble.exe", "guilded.exe", "wire.exe", "ferdium.exe",
+    "rambox.exe", "franz.exe", "pidgin.exe", "trillian.exe",
+    "dialpad.exe", "ringcentral.exe", "chime.exe", "ms-teamsupdate.exe",
+    "msteams_autostarter.exe",
     # Limpeza ampla e segura: componentes que o Windows reabre sozinho quando
     # precisar. Fechar nao quebra nada, so libera memoria. "widgetboard.exe", "widgetservice.exe", "backgroundtaskhost.exe",
     "microsoftstartfeedprovider.exe", "crossdeviceservice.exe",
@@ -77,7 +89,7 @@ CLOSEABLE = {
 
 DEFAULT_PROFILES = {
     "Battlefield solo": ["bf4.exe", "bf4x86.exe", "eadesktop.exe", "ea app.exe"],
-    "Battlefield + WhatsApp": ["bf4.exe", "bf4x86.exe", "eadesktop.exe", "ea app.exe", "whatsapp.exe"],
+    "Battlefield + WhatsApp": ["bf4.exe", "bf4x86.exe", "eadesktop.exe", "ea app.exe", "whatsapp.exe", "whatsapp.root.exe"],
     "Estudo": ["code.exe", "chrome.exe"],
 }
 
@@ -224,6 +236,68 @@ def update_interval_minutes(config):
 
 def update_due(last_check, now, minutes):
     return now - last_check >= minutes * 60
+
+
+GAME_EXES = {"bf4.exe", "bf4x86.exe", "genshinimpact.exe",
+             "robloxplayerbeta.exe", "leagueclient.exe"}
+
+
+def reclaimable_mb(groups, allowed):
+    """RAM estimada que ativar o foco libera: soma do que vai fechar."""
+    return sum(g["memory"] for g in groups
+               if g["lower"] not in allowed) / (1024 * 1024)
+
+
+def newly_started_games(previous, current):
+    """Jogos que acabaram de abrir (nao estavam rodando antes)."""
+    return (current & GAME_EXES) - previous
+
+
+def over_ram_limit(memory_mb, limit_mb):
+    """Limitador de RAM: 0 ou menos = desligado, fecha qualquer um.
+    Ligado, so fecha quem passar do limite."""
+    return limit_mb <= 0 or memory_mb > limit_mb
+
+
+def attempts_exhausted(count, max_attempts):
+    """-1 = indefinido, nunca desiste. Senao, desiste ao atingir."""
+    return max_attempts >= 0 and count >= max_attempts
+
+
+_publisher_cache = {}
+
+
+def publisher_of(path):
+    """Editora do aplicativo, da assinatura/informacao do arquivo.
+    Vazio quando nao da para ler. Com cache: le uma vez por caminho."""
+    if not path or os.name != "nt":
+        return ""
+    if path in _publisher_cache:
+        return _publisher_cache[path]
+    result = ""
+    try:
+        version = ctypes.windll.version
+        size = version.GetFileVersionInfoSizeW(path, None)
+        if size:
+            buffer = ctypes.create_string_buffer(size)
+            if version.GetFileVersionInfoW(path, 0, size, buffer):
+                ptr = ctypes.c_void_p()
+                length = ctypes.c_uint()
+                if version.VerQueryValueW(
+                        buffer, "\\VarFileInfo\\Translation",
+                        ctypes.byref(ptr), ctypes.byref(length)):
+                    lang, codepage = ctypes.cast(
+                        ptr, ctypes.POINTER(ctypes.c_ushort * 2)).contents
+                    key = (f"\\StringFileInfo\\{lang:04x}{codepage:04x}"
+                           "\\CompanyName")
+                    if version.VerQueryValueW(
+                            buffer, key, ctypes.byref(ptr),
+                            ctypes.byref(length)) and length.value:
+                        result = ctypes.wstring_at(ptr.value).strip()
+    except Exception:
+        result = ""
+    _publisher_cache[path] = result
+    return result
 
 
 def is_closeable(proc):
@@ -526,6 +600,8 @@ class ModoFoco(tk.Tk):
         self.tray_state = {"active": bool(getattr(self, "focus_active", False))}
         self.tray = None
         self.bind("<Unmap>", self._on_minimize)
+        self._games_seen = set()
+        threading.Thread(target=self._hotkey_worker, daemon=True).start()
         self.after(300, self._poll_tray)
 
     def _on_minimize(self, _event=None):
@@ -537,6 +613,18 @@ class ModoFoco(tk.Tk):
             if self.tray is None:
                 icon = os.path.join(APP_DIR, "modo_foco.ico")
                 self.tray = TrayIcon(self.tray_events, icon, self.tray_state)
+
+    def _hotkey_worker(self):
+        # Atalho global Ctrl+Alt+F: liga/desliga o foco de qualquer
+        # lugar, sem abrir a janela.
+        if user32 is None:
+            return
+        if not user32.RegisterHotKey(None, 1, 0x0002 | 0x0001, 0x46):
+            return
+        msg = wt.MSG()
+        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            if msg.message == 0x0312:  # WM_HOTKEY
+                self.tray_events.put("toggle")
 
     def _poll_tray(self):
         try:
@@ -576,6 +664,8 @@ class ModoFoco(tk.Tk):
         self.tray_state = {"active": bool(getattr(self, "focus_active", False))}
         self.tray = None
         self.bind("<Unmap>", self._on_minimize)
+        self._games_seen = set()
+        threading.Thread(target=self._hotkey_worker, daemon=True).start()
         self.after(300, self._poll_tray)
 
     def _on_minimize(self, _event=None):
@@ -587,6 +677,18 @@ class ModoFoco(tk.Tk):
             if self.tray is None:
                 icon = os.path.join(APP_DIR, "modo_foco.ico")
                 self.tray = TrayIcon(self.tray_events, icon, self.tray_state)
+
+    def _hotkey_worker(self):
+        # Atalho global Ctrl+Alt+F: liga/desliga o foco de qualquer
+        # lugar, sem abrir a janela.
+        if user32 is None:
+            return
+        if not user32.RegisterHotKey(None, 1, 0x0002 | 0x0001, 0x46):
+            return
+        msg = wt.MSG()
+        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            if msg.message == 0x0312:  # WM_HOTKEY
+                self.tray_events.put("toggle")
 
     def _poll_tray(self):
         try:
@@ -1015,6 +1117,18 @@ class ModoFoco(tk.Tk):
                  "antes de ativar o modo foco.\n"
                  "Desligada, o Modo Foco nem registra o que estava aberto, "
                  "então não há o que reabrir depois.").pack(anchor="w")
+        self.restore_game_var = tk.BooleanVar(
+            value=bool(self.config.get("restaurar_ao_fechar_jogo", False)))
+        ttk.Checkbutton(
+            tab, variable=self.restore_game_var,
+            text="Desativar o foco sozinho quando o jogo fechar",
+            command=self.save_config).pack(anchor="w", padx=12, pady=(10, 2))
+        ttk.Label(
+            tab, foreground="#8b949e", padding=(12, 0),
+            text="Complemento da opção acima: o jogo fechou, o foco "
+                 "desliga sozinho e o que\n"
+                 "foi fechado reabre, se a opção de reabrir estiver "
+                 "ligada.").pack(anchor="w")
         self.update_open_var = tk.BooleanVar(
             value=bool(self.config.get("perguntar_atualizacao_aberto", True)))
         ttk.Checkbutton(
@@ -1029,6 +1143,85 @@ class ModoFoco(tk.Tk):
                  "\"Não perguntar mais desta versão\" fica salvo e\n"
                  "persiste entre aberturas e atualizações: só volta a "
                  "perguntar quando sair versão mais nova.").pack(anchor="w")
+        ram_limit = int(self.config.get("limitador_ram_mb", 0))
+        ram_options = {"Desligado": 0, "250 MB": 250, "500 MB": 500,
+                       "1 GB": 1024, "2 GB": 2048}
+        ram_label = next((k for k, v in ram_options.items()
+                          if v == ram_limit), "Personalizado")
+        ttk.Label(tab, padding=(12, 14),
+                  text="Limitador de RAM do guarda").pack(anchor="w")
+        ram_row = ttk.Frame(tab)
+        ram_row.pack(anchor="w", padx=12)
+        ttk.Label(ram_row, text="Fechar quem voltar com mais de").pack(
+            side="left")
+        self.ram_limit_var = tk.StringVar(value=ram_label)
+        self.ram_options = ram_options
+        ram_box = ttk.Combobox(
+            ram_row, textvariable=self.ram_limit_var, width=14,
+            state="readonly",
+            values=list(ram_options) + ["Personalizado"])
+        ram_box.pack(side="left", padx=6)
+        ram_box.bind("<<ComboboxSelected>>", self._ram_limit_changed)
+        self.ram_custom_var = tk.StringVar(
+            value=str(ram_limit) if ram_label == "Personalizado" else "")
+        self.ram_custom_entry = ttk.Entry(
+            ram_row, textvariable=self.ram_custom_var, width=8)
+        self.ram_custom_entry.pack(side="left")
+        ttk.Label(ram_row, text="MB").pack(side="left", padx=4)
+        self.ram_custom_entry.bind("<FocusOut>", self._ram_custom_saved)
+        self.ram_custom_entry.bind("<Return>", self._ram_custom_saved)
+        if ram_label != "Personalizado":
+            self.ram_custom_entry.configure(state="disabled")
+        ttk.Label(
+            tab, foreground="#8b949e", padding=(12, 0),
+            text="Vale para aplicativo conhecido fora do perfil que "
+                 "reabrir durante o foco.\n"
+                 "Desconhecido, serviço e driver nunca são tocados, "
+                 "com ou sem limitador.").pack(anchor="w")
+
+        max_att = int(self.config.get("limite_fechamentos", 0))
+        att_options = {"Desligado": 0, "1 vez": 1, "3 vezes": 3,
+                       "5 vezes": 5, "10 vezes": 10,
+                       "Indefinidamente": -1}
+        att_label = next((k for k, v in att_options.items()
+                          if v == max_att), "Desligado")
+        att_row = ttk.Frame(tab)
+        att_row.pack(anchor="w", padx=12, pady=(12, 0))
+        ttk.Label(att_row,
+                  text="Fechar o mesmo aplicativo no máximo").pack(
+                      side="left")
+        self.attempts_var = tk.StringVar(value=att_label)
+        self.attempts_options = att_options
+        att_box = ttk.Combobox(
+            att_row, textvariable=self.attempts_var, width=16,
+            state="readonly", values=list(att_options))
+        att_box.pack(side="left", padx=6)
+        att_box.bind("<<ComboboxSelected>>", self._attempts_changed)
+        ttk.Label(
+            tab, foreground="#8b949e", padding=(12, 0),
+            text="Desligado é o padrão: quem decide é você. "
+                 "Desligado, o guarda não fecha\n"
+                 "de novo quem reabrir durante o foco.").pack(anchor="w")
+        ttk.Label(
+            tab, foreground="#d29922", padding=(12, 0),
+            text="Aviso do indefinidamente: aplicativo que o Windows "
+                 "reabre sozinho vai ser\n"
+                 "fechado sem parar, a cada 15 segundos. Isso pode "
+                 "gastar processador,\n"
+                 "fazer o aplicativo perder trabalho não salvo e "
+                 "virar um loop.").pack(anchor="w")
+        self.game_var = tk.BooleanVar(
+            value=bool(self.config.get("ativar_ao_abrir_jogo", False)))
+        ttk.Checkbutton(
+            tab, variable=self.game_var,
+            text="Oferecer ativar o foco quando um jogo abrir",
+            command=self.save_config).pack(anchor="w", padx=12, pady=(14, 2))
+        ttk.Label(
+            tab, foreground="#8b949e", padding=(12, 0),
+            text="Battlefield, Genshin, Roblox ou League abriu, a "
+                 "confirmação de ativar aparece na hora.\n"
+                 "Atalho global: Ctrl+Alt+F liga e desliga o foco de "
+                 "qualquer lugar.").pack(anchor="w")
         self.tray_var = tk.BooleanVar(
             value=bool(self.config.get("minimizar_ocultos", False)))
         ttk.Checkbutton(
@@ -1076,8 +1269,38 @@ class ModoFoco(tk.Tk):
             self.update_custom_entry.pack_forget()
             self.save_config()
 
+    def _ram_limit_changed(self, _event=None):
+        label = self.ram_limit_var.get()
+        if label == "Personalizado":
+            self.ram_custom_entry.configure(state="normal")
+            self.ram_custom_entry.focus_set()
+            return
+        self.ram_custom_entry.configure(state="disabled")
+        self.config["limitador_ram_mb"] = self.ram_options[label]
+        self.save_config()
+
+    def _ram_custom_saved(self, _event=None):
+        if self.ram_limit_var.get() != "Personalizado":
+            return
+        try:
+            value = int(self.ram_custom_var.get())
+        except ValueError:
+            return
+        self.config["limitador_ram_mb"] = max(1, min(value, 65536))
+        self.save_config()
+
+    def _attempts_changed(self, _event=None):
+        self.config["limite_fechamentos"] = self.attempts_options[
+            self.attempts_var.get()]
+        self.save_config()
+
     def save_config(self):
         self.config["reabrir_fechadas"] = bool(self.reopen_var.get())
+        if hasattr(self, "restore_game_var"):
+            self.config["restaurar_ao_fechar_jogo"] = bool(
+                self.restore_game_var.get())
+        if hasattr(self, "game_var"):
+            self.config["ativar_ao_abrir_jogo"] = bool(self.game_var.get())
         if hasattr(self, "tray_var"):
             self.config["minimizar_ocultos"] = bool(self.tray_var.get())
         if hasattr(self, "update_open_var"):
@@ -1178,7 +1401,10 @@ class ModoFoco(tk.Tk):
             mb = group["memory"] / (1024 * 1024)
             ttk.Checkbutton(
                 row, variable=check,
-                text=f"{group['name']}  -  {mb:.0f} MB  ({len(group['pids'])} processo(s))",
+                text=(f"{group['name']}"
+                      + (f"  -  {publisher_of(group['path'])}"
+                         if publisher_of(group["path"]) else "")
+                      + f"  -  {mb:.0f} MB  ({len(group['pids'])} processo(s))"),
                 width=52).pack(side="left")
             level = tk.StringVar(
                 value=previous.get(lower, (False, self.priority_profile.get(lower, "Alta")))[1])
@@ -1262,9 +1488,36 @@ class ModoFoco(tk.Tk):
             if signature != getattr(self, "_signature", None):
                 self.refresh(groups=groups, signature=signature, quiet=True)
             self.refresh_priority()
+            self._check_game_started(groups)
         except Exception:
             pass
         self.after(4000, self.auto_refresh)
+
+    def _check_game_started(self, groups):
+        # Opcao nas Configuracoes: jogo do perfil abriu, oferece
+        # ativar o foco na hora (com a mesma confirmacao de sempre).
+        current = {g["lower"] for g in groups}
+        started = newly_started_games(getattr(self, "_games_seen", set()),
+                                      current)
+        self._games_seen = current & GAME_EXES
+        config = getattr(self, "config", None) or {}
+        if (started and not self.focus_active
+                and config.get("ativar_ao_abrir_jogo")):
+            self.deiconify()
+            self.lift()
+            self.activate()
+        if (self.focus_active
+                and config.get("restaurar_ao_fechar_jogo")):
+            if current & GAME_EXES:
+                self._game_gone_checks = 0
+                self._game_was_running = True
+            elif getattr(self, "_game_was_running", False):
+                self._game_gone_checks = getattr(
+                    self, "_game_gone_checks", 0) + 1
+                if self._game_gone_checks >= 2:
+                    self._game_was_running = False
+                    self._game_gone_checks = 0
+                    self.restore()
 
     def refresh(self, groups=None, signature=None, quiet=False):
         # Preserva as marcacoes manuais do usuario ao redesenhar a lista.
@@ -1291,12 +1544,21 @@ class ModoFoco(tk.Tk):
             self.check_vars[lower] = var
             mb = group["memory"] / (1024 * 1024)
             kind = "janela aberta" if group["has_window"] else "segundo plano / icone oculto"
-            label = f"{group['name']}  -  {mb:.0f} MB  -  {kind}  ({len(group['pids'])} processo(s))"
-            ttk.Checkbutton(self.list_frame, text=label, variable=var).pack(anchor="w", pady=1)
+            publisher = publisher_of(group["path"])
+            who = f"  -  {publisher}" if publisher else ""
+            label = (f"{group['name']}{who}  -  {mb:.0f} MB  -  {kind}  "
+                     f"({len(group['pids'])} processo(s))")
+            ttk.Checkbutton(self.list_frame, text=label, variable=var,
+                            command=self._update_status).pack(anchor="w", pady=1)
         self.canvas.yview_moveto(scroll)
+        self._update_status()
+
+    def _update_status(self):
         total_mb = sum(g["memory"] for g in self.groups) / (1024 * 1024)
+        free_mb = reclaimable_mb(self.groups, self.selected_allowed())
         self.status_var.set(
-            f"{len(self.groups)} aplicativos fechaveis  -  {total_mb:.0f} MB somados")
+            f"{len(self.groups)} aplicativos fechaveis  -  {total_mb:.0f} MB "
+            f"somados  -  ativar libera ~{free_mb:.0f} MB")
 
     def apply_profile_checks(self):
         allowed = {name.lower() for name in self.profiles.get(self.profile_var.get(), [])}
@@ -1385,6 +1647,7 @@ class ModoFoco(tk.Tk):
         threading.Thread(target=self._activate_worker, args=(allowed,), daemon=True).start()
 
     def _activate_worker(self, allowed):
+        before = ram_status()
         processes = list_processes()
         windows = visible_windows()
         groups = group_apps(processes, windows)
@@ -1433,38 +1696,55 @@ class ModoFoco(tk.Tk):
                         "previous_scheme": previous_scheme,
                         "allowed": sorted(allowed)}, fh, ensure_ascii=False, indent=2)
 
-        self.after(0, self._activate_done, closed_names, allowed)
+        self.after(0, self._activate_done, closed_names, allowed, before)
 
-    def _activate_done(self, closed_names, allowed):
+    def _activate_done(self, closed_names, allowed, before=None):
         self.focus_active = True
         self._update_toggle_btn()
         self.toggle_btn.configure(state="normal")
         self.write_log(f"Foco ativado. Fechados: {', '.join(closed_names) or 'nenhum'}.")
         self.write_log("Energia em desempenho maximo e prioridade alta no que ficou.")
         self.write_log("Guarda ligado: quem tentar voltar durante o foco fecha de novo.")
+        after = ram_status()
+        if before and after:
+            gained = after[2] - before[2]
+            self.write_log(
+                f"RAM livre: {before[2]:.1f} GB -> {after[2]:.1f} GB "
+                f"({gained:+.1f} GB).")
         self.guard_allowed = allowed
         self.guard_on = True
         threading.Thread(target=self._guard_worker, daemon=True).start()
         self.refresh()
 
     def _guard_worker(self):
-        # Guarda com limite: fecha quem voltar no maximo 3 vezes. Se o Windows
-        # insistir em renascer o processo, desiste dele para nao virar gato e rato.
+        # Guarda: fecha quem voltar fora do perfil, respeitando o
+        # limitador de RAM e o numero de tentativas das Configuracoes.
+        # Desconhecido, servico e driver nunca entram: so lista fechada.
         attempts = {}
         while getattr(self, "guard_on", False):
             time.sleep(15)
             if not getattr(self, "guard_on", False):
                 break
             try:
-                seen = set()
+                config = getattr(self, "config", None) or {}
+                limit_mb = config.get("limitador_ram_mb", 0)
+                max_attempts = config.get("limite_fechamentos", 0)
+                memory = {}
+                procs = {}
                 for proc in list_processes():
                     lower = proc["lower"]
                     if lower in CLOSEABLE and lower not in self.guard_allowed:
-                        if attempts.get(lower, 0) >= 3:
-                            continue
-                        terminate(proc["pid"])
-                        seen.add(lower)
-                for lower in seen:
+                        memory[lower] = memory.get(lower, 0) + proc["memory"]
+                        procs.setdefault(lower, []).append(proc["pid"])
+                for lower, pids in procs.items():
+                    if attempts_exhausted(attempts.get(lower, 0),
+                                          max_attempts):
+                        continue
+                    if not over_ram_limit(memory[lower] / (1024 * 1024),
+                                          limit_mb):
+                        continue
+                    for pid in pids:
+                        terminate(pid)
                     attempts[lower] = attempts.get(lower, 0) + 1
             except Exception:
                 pass

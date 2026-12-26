@@ -35,7 +35,7 @@
     </select>
   </div>
   <a class="baixar" id="baixar" href="https://github.com/developer-freitas/Modo-Foco/releases/latest/download/ModoFoco.zip">Baixar para Windows</a>
-  <div class="nota" id="aviso"></div>
+  <div class="nota" id="aviso" style="color:#ff2b2b;font-weight:700"></div>
   <div class="nota">Já tem o Modo Foco? Feche ele, baixe a versão escolhida e extraia
     por cima da pasta atual. Ela substitui a versão do PC por completo,
     e seus perfis ficam como estão.</div>
@@ -81,7 +81,11 @@
       opcoes.forEach((op, i) => {
         const el = document.createElement("option");
         el.value = op.url;
-        el.textContent = op.tag + (i === 0 ? " (mais nova)" : "");
+        const partes = op.tag.replace(/^v/, "").split(".").map(Number);
+        const antiga = partes.length < 3 || partes[0] < 1 ||
+          (partes[0] === 1 && (partes[1] < 1 || (partes[1] === 1 && partes[2] < 1)));
+        el.textContent = op.tag + (i === 0 ? " (mais nova)" : "") +
+          (antiga ? " (sem atualização própria completa)" : "");
         el.dataset.tag = op.tag;
         seletor.appendChild(el);
       });

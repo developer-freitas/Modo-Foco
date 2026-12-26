@@ -14,7 +14,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-VERSION = "1.7.1.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
+VERSION = "1.7.2.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases?per_page=20"
 
 if getattr(sys, "frozen", False):
@@ -526,7 +526,7 @@ class TrayIcon:
             None, None, wc.hInstance, None)
         icon = user32.LoadImageW(None, self.icon_path, 1, 16, 16, 0x0010)
         if not icon:
-            icon = user32.LoadIconW(None, ctypes.cast(32512, wt.LPCWSTR))
+            icon = user32.LoadIconW(None, ctypes.c_void_p(32512))
         nid = NOTIFYICONDATAW()
         nid.cbSize = ctypes.sizeof(nid)
         nid.hWnd = self.hwnd
@@ -536,7 +536,19 @@ class TrayIcon:
         nid.hIcon = icon
         nid.szTip = "Modo Foco"
         self.nid = nid
-        shell32.Shell_NotifyIconW(0, ctypes.byref(nid))  # NIM_ADD
+        added = shell32.Shell_NotifyIconW(0, ctypes.byref(nid))  # NIM_ADD
+        if not added:
+            # Sem icone valido o Windows recusa calado: tenta de novo
+            # com o icone padrao do sistema.
+            nid.hIcon = user32.LoadIconW(None, ctypes.c_void_p(32512))
+            added = shell32.Shell_NotifyIconW(0, ctypes.byref(nid))
+        try:
+            with open(os.path.join(APP_DIR, "icone-oculto.log"), "a",
+                      encoding="utf-8") as fh:
+                fh.write(f"hwnd={self.hwnd} icone={icon} "
+                         f"caminho={self.icon_path} adicionado={added}\n")
+        except Exception:
+            pass
         msg = wt.MSG()
         while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
             user32.TranslateMessage(ctypes.byref(msg))
@@ -580,6 +592,11 @@ class ModoFoco(tk.Tk):
         _icon = os.path.join(APP_DIR, "modo_foco.ico")
         if os.path.exists(_icon):
             self.iconbitmap(_icon)
+        style = ttk.Style(self)
+        style.configure("TCombobox", foreground="#0d1117",
+                        fieldbackground="#ffffff")
+        style.map("TCombobox", fieldbackground=[("readonly", "#ffffff")],
+                  foreground=[("readonly", "#0d1117")])
         self.geometry("640x720")
         self.minsize(520, 560)
         self.profiles = self.load_profiles()
@@ -611,7 +628,11 @@ class ModoFoco(tk.Tk):
         if self.state() == "iconic" and config.get("minimizar_ocultos"):
             self.withdraw()
             if self.tray is None:
-                icon = os.path.join(APP_DIR, "modo_foco.ico")
+                icon = next((c for c in (
+                    os.path.join(APP_DIR, "modo_foco.ico"),
+                    os.path.join(getattr(sys, "_MEIPASS", APP_DIR),
+                                 "modo_foco.ico"))
+                    if os.path.exists(c)), "")
                 self.tray = TrayIcon(self.tray_events, icon, self.tray_state)
 
     def _hotkey_worker(self):
@@ -660,56 +681,6 @@ class ModoFoco(tk.Tk):
         except Exception:
             pass
         self.after(30 * 1000, self._apply_priority_profile)
-        self.tray_events = queue.Queue()
-        self.tray_state = {"active": bool(getattr(self, "focus_active", False))}
-        self.tray = None
-        self.bind("<Unmap>", self._on_minimize)
-        self._games_seen = set()
-        threading.Thread(target=self._hotkey_worker, daemon=True).start()
-        self.after(300, self._poll_tray)
-
-    def _on_minimize(self, _event=None):
-        # Minimizar manda para os icones ocultos, se a opcao estiver
-        # ligada nas Configuracoes. Fechar no X continua fechando.
-        config = getattr(self, "config", None) or self.load_config()
-        if self.state() == "iconic" and config.get("minimizar_ocultos"):
-            self.withdraw()
-            if self.tray is None:
-                icon = os.path.join(APP_DIR, "modo_foco.ico")
-                self.tray = TrayIcon(self.tray_events, icon, self.tray_state)
-
-    def _hotkey_worker(self):
-        # Atalho global Ctrl+Alt+F: liga/desliga o foco de qualquer
-        # lugar, sem abrir a janela.
-        if user32 is None:
-            return
-        if not user32.RegisterHotKey(None, 1, 0x0002 | 0x0001, 0x46):
-            return
-        msg = wt.MSG()
-        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-            if msg.message == 0x0312:  # WM_HOTKEY
-                self.tray_events.put("toggle")
-
-    def _poll_tray(self):
-        try:
-            while True:
-                event = self.tray_events.get_nowait()
-                if event in ("open", "config", "toggle"):
-                    self.deiconify()
-                    self.lift()
-                    self.focus_force()
-                    if event == "config":
-                        self.notebook.select(self.config_tab)
-                    elif event == "toggle":
-                        self.toggle_focus()
-                elif event == "exit":
-                    if self.tray is not None:
-                        self.tray.remove()
-                    self.destroy()
-                    return
-        except queue.Empty:
-            pass
-        self.after(300, self._poll_tray)
 
     def _periodic_update_check(self):
         config = getattr(self, "config", None) or self.load_config()

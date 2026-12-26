@@ -13,7 +13,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases/latest"
 
 if getattr(sys, "frozen", False):
@@ -393,8 +393,14 @@ class ModoFoco(tk.Tk):
             bat = os.path.join(tempfile.gettempdir(), "modofoco-atualizar.bat")
             with open(bat, "w", encoding="ascii") as fh:
                 fh.write("@echo off\r\n"
+                         "timeout /t 3 /nobreak >nul\r\n"
+                         ":tentar\r\n"
+                         f'copy /y "{new_exe}" "{current}" >nul 2>nul\r\n'
+                         "if errorlevel 1 (\r\n"
                          "timeout /t 2 /nobreak >nul\r\n"
-                         f'copy /y "{new_exe}" "{current}" >nul\r\n'
+                         "goto tentar\r\n"
+                         ")\r\n"
+                         "timeout /t 5 /nobreak >nul\r\n"
                          f'start "" "{current}"\r\n'
                          f'del "{new_exe}"\r\n'
                          'del "%~f0"\r\n')

@@ -14,7 +14,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-VERSION = "1.7.0.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
+VERSION = "1.7.1.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases?per_page=20"
 
 if getattr(sys, "frozen", False):
@@ -1372,7 +1372,8 @@ class ModoFoco(tk.Tk):
             if proc["lower"] not in CLOSEABLE or proc["lower"] in PROTECTED:
                 continue
             group = groups.setdefault(proc["lower"], {
-                "name": proc["name"], "pids": [], "memory": 0})
+                "name": proc["name"], "pids": [], "memory": 0,
+                "path": proc["path"]})
             group["pids"].append(proc["pid"])
             group["memory"] += proc["memory"]
         # So redesenha se o conjunto de aplicativos mudou. Redesenhar
@@ -1402,8 +1403,8 @@ class ModoFoco(tk.Tk):
             ttk.Checkbutton(
                 row, variable=check,
                 text=(f"{group['name']}"
-                      + (f"  -  {publisher_of(group['path'])}"
-                         if publisher_of(group["path"]) else "")
+                      + (f"  -  {publisher_of(group.get('path', ''))}"
+                         if publisher_of(group.get("path", "")) else "")
                       + f"  -  {mb:.0f} MB  ({len(group['pids'])} processo(s))"),
                 width=52).pack(side="left")
             level = tk.StringVar(
@@ -1544,7 +1545,7 @@ class ModoFoco(tk.Tk):
             self.check_vars[lower] = var
             mb = group["memory"] / (1024 * 1024)
             kind = "janela aberta" if group["has_window"] else "segundo plano / icone oculto"
-            publisher = publisher_of(group["path"])
+            publisher = publisher_of(group.get("path", ""))
             who = f"  -  {publisher}" if publisher else ""
             label = (f"{group['name']}{who}  -  {mb:.0f} MB  -  {kind}  "
                      f"({len(group['pids'])} processo(s))")

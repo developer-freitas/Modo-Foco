@@ -13,7 +13,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-VERSION = "1.4.0.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
+VERSION = "1.5.0.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases?per_page=20"
 
 if getattr(sys, "frozen", False):
@@ -365,8 +365,15 @@ class ModoFoco(tk.Tk):
         self.auto_refresh()
         self.after(600, self.offer_desktop_shortcut)
         threading.Thread(target=self.check_update, daemon=True).start()
+        # Com o aplicativo aberto tambem confere, a cada 30 minutos:
+        # lancou versao nova, a caixinha aparece na hora, sem reabrir.
+        self.after(30 * 60 * 1000, self._periodic_update_check)
 
-    def check_update(self):
+    def _periodic_update_check(self):
+        threading.Thread(target=self.check_update, args=(True,), daemon=True).start()
+        self.after(30 * 60 * 1000, self._periodic_update_check)
+
+    def check_update(self, periodic=False):
         # Confere a ultima release no GitHub. Atualizar troca so o .exe:
         # perfis.json fica intacto, ninguem perde as listas que fez.
         try:
@@ -394,7 +401,7 @@ class ModoFoco(tk.Tk):
                 return tuple(int(x) for x in re.findall(r"\d+", v)[:4])
             if parts(latest) <= parts(VERSION):
                 return
-            self.after(0, self.offer_update, latest, url)
+            self.after(0, self.offer_update, latest, url, periodic)
         except Exception:
             # API do GitHub limita consultas por hora e o pop-up some.
             # Plano B sem API: o endereco latest redireciona para a tag.
@@ -411,16 +418,54 @@ class ModoFoco(tk.Tk):
                 if latest and parts(latest) > parts(VERSION):
                     url = ("https://github.com/developer-freitas/Modo-Foco/"
                            f"releases/download/v{latest}/ModoFoco.zip")
-                    self.after(0, self.offer_update, latest, url)
+                    self.after(0, self.offer_update, latest, url, periodic)
             except Exception:
                 pass
 
-    def offer_update(self, latest, url):
-        if not messagebox.askyesno(
-                "Modo Foco",
-                f"Saiu a versao {latest} do Modo Foco (a sua e a {VERSION}).\n"
-                "Atualizar agora? Seus perfis ficam como estao."):
+    def offer_update(self, latest, url, periodic=False):
+        # Abrindo: sempre pergunta, sem "nao perguntar mais".
+        # Ja aberto: a caixinha ganha "Nao perguntar mais enquanto
+        # estiver aberto", que vale so para esta versao e so nesta
+        # sessao. Fechou e abriu, ou atualizou, volta a perguntar.
+        if periodic and getattr(self, "_update_silenced", None) == latest:
             return
+        if not periodic:
+            if not messagebox.askyesno(
+                    "Modo Foco",
+                    f"Saiu a versao {latest} do Modo Foco (a sua e a {VERSION}).\n"
+                    "Atualizar agora? Seus perfis ficam como estao."):
+                return
+        else:
+            dialog = tk.Toplevel(self)
+            dialog.title("Modo Foco")
+            dialog.configure(bg="#0d1117")
+            dialog.resizable(False, False)
+            dialog.transient(self)
+            dialog.grab_set()
+            ttk.Label(dialog, padding=(16, 14), justify="center",
+                      text=f"Saiu a versão {latest} do Modo Foco "
+                           f"(a sua é a {VERSION}).\n"
+                           "Atualizar agora? Seus perfis ficam como estão."
+                      ).pack()
+            result = {"value": "nao"}
+            def choose(value):
+                result["value"] = value
+                dialog.destroy()
+            row = ttk.Frame(dialog)
+            row.pack(pady=(0, 14))
+            ttk.Button(row, text="Sim", command=lambda: choose("sim")).pack(
+                side="left", padx=4)
+            ttk.Button(row, text="Não", command=lambda: choose("nao")).pack(
+                side="left", padx=4)
+            ttk.Button(row, text="Não perguntar mais enquanto estiver aberto",
+                       command=lambda: choose("silencio")).pack(side="left", padx=4)
+            dialog.protocol("WM_DELETE_WINDOW", lambda: choose("nao"))
+            self.wait_window(dialog)
+            if result["value"] == "silencio":
+                self._update_silenced = latest
+                return
+            if result["value"] != "sim":
+                return
         threading.Thread(target=self.do_update, args=(url,),
                          daemon=True).start()
 

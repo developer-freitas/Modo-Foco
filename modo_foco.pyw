@@ -13,7 +13,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-VERSION = "1.0.3"
+VERSION = "1.0.4"
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases/latest"
 
 if getattr(sys, "frozen", False):
@@ -573,6 +573,11 @@ class ModoFoco(tk.Tk):
         self.toggle_btn.pack(side="left", expand=True, fill="x", padx=4, ipady=10)
         self._update_toggle_btn()
 
+        self.status_var = tk.StringVar(value="")
+        tk.Label(tab, textvariable=self.status_var, bg="#0d1117",
+                 fg="#e6edf3", font=("Segoe UI", 12, "bold"),
+                 anchor="w").pack(fill="x", padx=12, pady=(2, 4))
+
         self.log = tk.Text(tab, height=7, state="disabled", wrap="word",
                            bg="#161b22", fg="#8b949e", font=("Consolas", 9),
                            borderwidth=0, padx=8, pady=6)
@@ -635,10 +640,9 @@ class ModoFoco(tk.Tk):
             label = f"{group['name']}  -  {mb:.0f} MB  -  {kind}  ({len(group['pids'])} processo(s))"
             ttk.Checkbutton(self.list_frame, text=label, variable=var).pack(anchor="w", pady=1)
         self.canvas.yview_moveto(scroll)
-        if not quiet:
-            total_mb = sum(g["memory"] for g in self.groups) / (1024 * 1024)
-            self.write_log(f"Lista atualizada: {len(self.groups)} aplicativos fechaveis, "
-                           f"{total_mb:.0f} MB somados.")
+        total_mb = sum(g["memory"] for g in self.groups) / (1024 * 1024)
+        self.status_var.set(
+            f"{len(self.groups)} aplicativos fechaveis  -  {total_mb:.0f} MB somados")
 
     def apply_profile_checks(self):
         allowed = {name.lower() for name in self.profiles.get(self.profile_var.get(), [])}

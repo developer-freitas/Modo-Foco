@@ -13,7 +13,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-VERSION = "1.5.2.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
+VERSION = "1.5.3.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases?per_page=20"
 
 if getattr(sys, "frozen", False):
@@ -80,9 +80,13 @@ DEFAULT_PROFILES = {
     "Estudo": ["code.exe", "chrome.exe"],
 }
 
-kernel32 = ctypes.windll.kernel32
-user32 = ctypes.windll.user32
-psapi = ctypes.windll.psapi
+try:
+    kernel32 = ctypes.windll.kernel32
+    user32 = ctypes.windll.user32
+    psapi = ctypes.windll.psapi
+except AttributeError:
+    # Fora do Windows (testes automatizados): sem DLL, sem fechar nada.
+    kernel32 = user32 = psapi = None
 
 TH32CS_SNAPPROCESS = 0x00000002
 PROCESS_TERMINATE = 0x0001
@@ -187,6 +191,11 @@ def visible_windows():
 
     user32.EnumWindows(callback, 0)
     return windows
+
+
+def version_parts(version):
+    """'v1.5.2.25' -> (1, 5, 2, 25), para comparar versoes."""
+    return tuple(int(x) for x in re.findall(r"\d+", str(version))[:4])
 
 
 def is_closeable(proc):
@@ -396,9 +405,7 @@ class ModoFoco(tk.Tk):
                 data = json.load(resp)
             # "latest" do GitHub e a criada por ultimo, nao a maior versao:
             # compara todas e fica com a maior.
-            def _parts(v):
-                return tuple(int(x) for x in re.findall(r"\d+", v)[:4])
-            rel = max(data, key=lambda r: _parts(str(r.get("tag_name", ""))),
+            rel = max(data, key=lambda r: version_parts(r.get("tag_name", "")),
                       default={})
             latest = str(rel.get("tag_name", "")).lstrip("v")
             assets = rel.get("assets", [])
@@ -409,9 +416,7 @@ class ModoFoco(tk.Tk):
                             if a.get("name", "").lower().endswith(".exe")), None)
             if not latest or not url:
                 return
-            def parts(v):
-                return tuple(int(x) for x in re.findall(r"\d+", v)[:4])
-            if parts(latest) <= parts(VERSION):
+            if version_parts(latest) <= version_parts(VERSION):
                 return
             self.after(0, self.offer_update, latest, url, periodic)
         except Exception:
@@ -425,9 +430,7 @@ class ModoFoco(tk.Tk):
                 with urllib.request.urlopen(req, timeout=10) as resp:
                     final = resp.geturl()
                 latest = final.rstrip("/").rsplit("/", 1)[-1].lstrip("v")
-                def parts(v):
-                    return tuple(int(x) for x in re.findall(r"\d+", v)[:4])
-                if latest and parts(latest) > parts(VERSION):
+                if latest and version_parts(latest) > version_parts(VERSION):
                     url = ("https://github.com/developer-freitas/Modo-Foco/"
                            f"releases/download/v{latest}/ModoFoco.zip")
                     self.after(0, self.offer_update, latest, url, periodic)

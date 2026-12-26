@@ -13,7 +13,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-VERSION = "1.0.9"
+VERSION = "1.1.0.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases/latest"
 
 if getattr(sys, "frozen", False):
@@ -364,7 +364,7 @@ class ModoFoco(tk.Tk):
             if not latest or not url:
                 return
             def parts(v):
-                return tuple(int(x) for x in re.findall(r"\d+", v)[:3])
+                return tuple(int(x) for x in re.findall(r"\d+", v)[:4])
             if parts(latest) <= parts(VERSION):
                 return
             self.after(0, self.offer_update, latest, url)

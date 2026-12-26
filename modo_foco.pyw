@@ -13,7 +13,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-VERSION = "1.2.0.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
+VERSION = "1.2.1.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases?per_page=20"
 
 if getattr(sys, "frozen", False):
@@ -681,20 +681,41 @@ class ModoFoco(tk.Tk):
         self.refresh_priority()
 
     def refresh_priority(self):
+        # So aplicativo do usuario: processo do Windows, servico e
+        # hospedeiro de sistema nao aparece e nao e selecionavel.
+        groups = {}
+        for proc in list_processes():
+            if proc["pid"] in (os.getpid(), os.getppid()):
+                continue
+            path = (proc["path"] or "").lower()
+            if path.startswith("c:\\windows\\") and proc["lower"] not in CLOSEABLE:
+                continue
+            if proc["lower"] in PROTECTED or proc["lower"] in (
+                    "cmd.exe", "conhost.exe", "dllhost.exe", "svchost.exe",
+                    "shellexperiencehost.exe", "applicationframehost.exe",
+                    "runtimebroker.exe", "searchhost.exe", "startmenuexperiencehost.exe"):
+                continue
+            group = groups.setdefault(proc["lower"], {
+                "name": proc["name"], "pids": [], "memory": 0})
+            group["pids"].append(proc["pid"])
+            group["memory"] += proc["memory"]
+        # So redesenha se o conjunto de aplicativos mudou. Redesenhar
+        # a cada 4 segundos fechava a selecao de nivel aberta e fazia
+        # a lista piscar.
+        signature = tuple(sorted(groups))
+        if signature == getattr(self, "_prio_signature", None):
+            for lower, group in groups.items():
+                row = self.prio_rows.get(lower)
+                if row:
+                    self.prio_rows[lower] = (row[0], row[1], group["pids"])
+            return
+        self._prio_signature = signature
         previous = {lower: (check.get(), level.get())
                     for lower, (check, level, _p) in self.prio_rows.items()}
         scroll = self.prio_canvas.yview()[0]
         for child in self.prio_frame.winfo_children():
             child.destroy()
         self.prio_rows = {}
-        groups = {}
-        for proc in list_processes():
-            if proc["pid"] in (os.getpid(), os.getppid()):
-                continue
-            group = groups.setdefault(proc["lower"], {
-                "name": proc["name"], "pids": [], "memory": 0})
-            group["pids"].append(proc["pid"])
-            group["memory"] += proc["memory"]
         for group in sorted(groups.values(), key=lambda g: -g["memory"]):
             row = ttk.Frame(self.prio_frame)
             row.pack(fill="x", pady=1)

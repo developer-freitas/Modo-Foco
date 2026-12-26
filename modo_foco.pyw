@@ -13,7 +13,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-VERSION = "1.3.1.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
+VERSION = "1.3.2.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases?per_page=20"
 
 if getattr(sys, "frozen", False):
@@ -396,7 +396,24 @@ class ModoFoco(tk.Tk):
                 return
             self.after(0, self.offer_update, latest, url)
         except Exception:
-            pass
+            # API do GitHub limita consultas por hora e o pop-up some.
+            # Plano B sem API: o endereco latest redireciona para a tag.
+            try:
+                import urllib.request
+                req = urllib.request.Request(
+                    "https://github.com/developer-freitas/Modo-Foco/releases/latest",
+                    headers={"User-Agent": "ModoFoco"})
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    final = resp.geturl()
+                latest = final.rstrip("/").rsplit("/", 1)[-1].lstrip("v")
+                def parts(v):
+                    return tuple(int(x) for x in re.findall(r"\d+", v)[:4])
+                if latest and parts(latest) > parts(VERSION):
+                    url = ("https://github.com/developer-freitas/Modo-Foco/"
+                           f"releases/download/v{latest}/ModoFoco.zip")
+                    self.after(0, self.offer_update, latest, url)
+            except Exception:
+                pass
 
     def offer_update(self, latest, url):
         if not messagebox.askyesno(

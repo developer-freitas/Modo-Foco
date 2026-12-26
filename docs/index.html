@@ -36,6 +36,7 @@
   </div>
   <a class="baixar" id="baixar" href="https://github.com/developer-freitas/Modo-Foco/releases/latest/download/ModoFoco.zip">Baixar para Windows</a>
   <div id="historico" style="color:#ffb86b;text-align:left;line-height:1.7;margin:18px auto 0;max-width:560px"></div>
+  <div class="nota" id="aviso-dll" style="color:#ff2b2b;font-weight:700"></div>
   <div class="nota" id="aviso" style="color:#ff2b2b;font-weight:700"></div>
   <div class="nota">Já tem o Modo Foco? Feche ele, baixe a versão escolhida e extraia
     por cima da pasta atual. Ela substitui a versão do PC por completo,
@@ -61,10 +62,18 @@
     const tag = seletor.options[seletor.selectedIndex]?.dataset.tag || "";
     historico.textContent = NOTAS[tag] || "";
   }
+  const avisoDll = document.getElementById("aviso-dll");
   function mostrarAviso() {
     const tag = seletor.options[seletor.selectedIndex]?.dataset.tag || "";
     const partes = tag.replace(/^v/, "").split(".").map(Number);
     const antiga = partes.length < 3;
+    const dll = partes.length >= 3 && (partes[0] < 1 ||
+      (partes[0] === 1 && (partes[1] < 1 || (partes[1] === 1 && partes[2] < 1))));
+    avisoDll.textContent = dll
+      ? "Aviso: erro de DLL ao atualizar por esta versão. Na primeira abertura " +
+        "depois de atualizar, pode aparecer Failed to load Python DLL. " +
+        "Clique em OK e abra de novo, que entra normal."
+      : "";
     aviso.textContent = antiga
       ? "Aviso: esta versão não tem atualização própria, aquela caixinha " +
         "avisando que saiu versão nova. Para atualizar, baixe a versão mais " +

@@ -13,7 +13,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-VERSION = "1.0.6"
+VERSION = "1.0.7"
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases/latest"
 
 if getattr(sys, "frozen", False):
@@ -545,6 +545,7 @@ class ModoFoco(tk.Tk):
         self.profile_box.bind("<<ComboboxSelected>>", lambda _e: self.apply_profile_checks())
         ttk.Button(top, text="Salvar perfil", command=self.save_current_profile).pack(side="left", padx=3)
         ttk.Button(top, text="Novo perfil", command=self.new_profile).pack(side="left", padx=3)
+        ttk.Button(top, text="Excluir perfil", command=self.delete_profile).pack(side="left", padx=3)
 
         ttk.Label(tab, text="Marque o que PODE rodar. So aplicativo conhecido desta lista fecha.\n"
                             "Servico, driver, licenca e desconhecido nunca fecham, nem aparecem aqui.",
@@ -662,6 +663,21 @@ class ModoFoco(tk.Tk):
         self.profiles[self.profile_var.get()] = sorted(self.selected_allowed())
         self.save_profiles()
         self.write_log(f"Perfil '{self.profile_var.get()}' salvo.")
+
+    def delete_profile(self):
+        name = self.profile_var.get()
+        if len(self.profiles) <= 1:
+            messagebox.showinfo("Modo Foco", "Esse e o unico perfil. Crie outro antes de excluir.")
+            return
+        if not messagebox.askyesno(
+                "Modo Foco", f"Excluir o perfil '{name}' de vez?"):
+            return
+        del self.profiles[name]
+        self.save_profiles()
+        self.profile_box.configure(values=list(self.profiles))
+        self.profile_var.set(next(iter(self.profiles)))
+        self.apply_profile_checks()
+        self.write_log(f"Perfil '{name}' excluido.")
 
     def new_profile(self):
         dialog = tk.Toplevel(self)

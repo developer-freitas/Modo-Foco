@@ -13,7 +13,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases/latest"
 
 if getattr(sys, "frozen", False):
@@ -411,12 +411,44 @@ class ModoFoco(tk.Tk):
             self.after(0, self.write_log,
                        "Atualizacao falhou. Tente baixar pelo site.")
 
+    def write_shortcut(self, shortcut, target, arguments):
+        script = (
+            "$sh = New-Object -ComObject WScript.Shell; "
+            "$s = $sh.CreateShortcut($env:MF_LNK); "
+            "$old = $s.TargetPath + ' ' + $s.Arguments; "
+            "$s.TargetPath = $env:MF_TARGET; $s.Arguments = $env:MF_ARGS; "
+            "$s.WorkingDirectory = $env:MF_DIR; $s.Save(); "
+            "Write-Output $old"
+        )
+        env = dict(os.environ, MF_LNK=shortcut, MF_TARGET=target,
+                   MF_ARGS=arguments, MF_DIR=APP_DIR)
+        result = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", script], env=env,
+            capture_output=True, text=True,
+            creationflags=0x08000000, timeout=20)
+        return result.stdout.strip()
+
     def offer_desktop_shortcut(self):
-        # Primeira abertura: oferece atalho na Area de Trabalho, uma vez so.
-        marker_dir = os.path.join(os.environ.get("APPDATA", APP_DIR), "ModoFoco")
-        marker = os.path.join(marker_dir, "atalho_perguntado")
+        # Atalho existente apontando para versao antiga (codigo .pyw ou
+        # executavel em outra pasta) e corrigido para este executavel.
+        # Vale para Area de Trabalho e atalho fixado na barra de tarefas.
         desktop = os.path.join(os.path.expanduser("~"), "Desktop")
         shortcut = os.path.join(desktop, "Modo Foco.lnk")
+        pinned = os.path.join(
+            os.environ.get("APPDATA", ""), "Microsoft", "Internet Explorer",
+            "Quick Launch", "User Pinned", "TaskBar", "Modo Foco.lnk")
+        if getattr(sys, "frozen", False):
+            for path in (shortcut, pinned):
+                if os.path.exists(path):
+                    try:
+                        old = self.write_shortcut(path, sys.executable, "")
+                        if old and os.path.abspath(sys.executable) not in old:
+                            self.write_log(
+                                "Atalho antigo corrigido para esta versao.")
+                    except Exception:
+                        pass
+        marker_dir = os.path.join(os.environ.get("APPDATA", APP_DIR), "ModoFoco")
+        marker = os.path.join(marker_dir, "atalho_perguntado")
         if os.path.exists(marker) or os.path.exists(shortcut):
             return
         try:
@@ -434,16 +466,8 @@ class ModoFoco(tk.Tk):
         else:
             target = sys.executable.replace("python.exe", "pythonw.exe")
             arguments = f'"{os.path.abspath(__file__)}"'
-        script = (
-            "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:MF_LNK); "
-            "$s.TargetPath = $env:MF_TARGET; $s.Arguments = $env:MF_ARGS; "
-            "$s.WorkingDirectory = $env:MF_DIR; $s.Save()"
-        )
-        env = dict(os.environ, MF_LNK=shortcut, MF_TARGET=target,
-                   MF_ARGS=arguments, MF_DIR=APP_DIR)
         try:
-            subprocess.run(["powershell", "-NoProfile", "-Command", script],
-                           env=env, creationflags=0x08000000, timeout=20)
+            self.write_shortcut(shortcut, target, arguments)
             if os.path.exists(shortcut):
                 self.write_log("Atalho criado na Area de Trabalho.")
         except Exception:

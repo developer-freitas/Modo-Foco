@@ -325,7 +325,7 @@ HIGH_PERFORMANCE = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"
 class ModoFoco(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Modo Foco")
+        self.title(f"Modo Foco v{VERSION}")
         _icon = os.path.join(APP_DIR, "modo_foco.ico")
         if os.path.exists(_icon):
             self.iconbitmap(_icon)

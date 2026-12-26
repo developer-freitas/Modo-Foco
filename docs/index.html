@@ -35,6 +35,7 @@
     </select>
   </div>
   <a class="baixar" id="baixar" href="https://github.com/developer-freitas/Modo-Foco/releases/latest/download/ModoFoco.zip">Baixar para Windows</a>
+  <div class="nota" id="aviso"></div>
   <div class="nota">Já tem o Modo Foco? Feche ele, baixe a versão escolhida e extraia
     por cima da pasta atual. Ela substitui a versão do PC por completo,
     e seus perfis ficam como estão.</div>
@@ -52,7 +53,20 @@
 <script>
   const seletor = document.getElementById("versao");
   const baixar = document.getElementById("baixar");
-  seletor.addEventListener("change", () => { baixar.href = seletor.value; });
+  const aviso = document.getElementById("aviso");
+  function mostrarAviso() {
+    const tag = seletor.options[seletor.selectedIndex]?.dataset.tag || "";
+    const partes = tag.replace(/^v/, "").split(".").map(Number);
+    const antiga = partes.length < 3 || partes[0] < 1 ||
+      (partes[0] === 1 && (partes[1] < 1 || (partes[1] === 1 && partes[2] < 1)));
+    aviso.textContent = antiga
+      ? "Aviso: esta versão é anterior ao pacote em pasta e não tem suporte " +
+        "completo à atualização própria. Ao atualizar por ela, pode aparecer " +
+        "o erro de DLL uma vez. Para voltar, baixe a versão mais nova aqui " +
+        "e extraia por cima da pasta."
+      : "";
+  }
+  seletor.addEventListener("change", () => { baixar.href = seletor.value; mostrarAviso(); });
   fetch("https://api.github.com/repos/developer-freitas/Modo-Foco/releases?per_page=100")
     .then(r => r.json())
     .then(releases => {
@@ -68,9 +82,11 @@
         const el = document.createElement("option");
         el.value = op.url;
         el.textContent = op.tag + (i === 0 ? " (mais nova)" : "");
+        el.dataset.tag = op.tag;
         seletor.appendChild(el);
       });
       baixar.href = seletor.value;
+      mostrarAviso();
     })
     .catch(() => {});
 </script>

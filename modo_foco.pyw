@@ -13,7 +13,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases/latest"
 
 if getattr(sys, "frozen", False):
@@ -79,7 +79,6 @@ DEFAULT_PROFILES = {
     "Battlefield solo": ["bf4.exe", "bf4x86.exe", "eadesktop.exe", "ea app.exe"],
     "Battlefield + WhatsApp": ["bf4.exe", "bf4x86.exe", "eadesktop.exe", "ea app.exe", "whatsapp.exe"],
     "Estudo": ["code.exe", "chrome.exe"],
-    "Livre (nada fecha)": [],
 }
 
 kernel32 = ctypes.windll.kernel32
@@ -286,6 +285,15 @@ PERFIS
 Salvar perfil: ajuste as marcacoes e clique em Salvar perfil.
 Novo perfil: clique em Novo perfil, de um nome e ajuste as marcacoes.
 Exemplo: perfil "Battlefield + Discord", marcando o jogo e o Discord.
+
+Perfis que ja vem embutidos:
+
+- Battlefield solo: so o Battlefield 4 e o EA app rodam. Todo o
+  resto fecha. Para jogar sem nada disputando memoria e processador.
+- Battlefield + WhatsApp: o mesmo do solo, mas o WhatsApp fica
+  aberto junto, para nao perder mensagem enquanto joga.
+- Estudo: so o VS Code e o Chrome rodam. Fecha jogo, loja, chat e
+  o resto, para estudar e programar sem distracao pesando no PC.
 
 SEGURANCA
 

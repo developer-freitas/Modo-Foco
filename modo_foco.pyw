@@ -13,8 +13,8 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-VERSION = "1.1.1.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
-UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases/latest"
+VERSION = "1.1.2.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
+UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases?per_page=20"
 
 if getattr(sys, "frozen", False):
     APP_DIR = os.path.dirname(os.path.abspath(sys.executable))
@@ -358,8 +358,14 @@ class ModoFoco(tk.Tk):
                 UPDATE_API, headers={"User-Agent": "ModoFoco"})
             with urllib.request.urlopen(req, timeout=10) as resp:
                 data = json.load(resp)
-            latest = str(data.get("tag_name", "")).lstrip("v")
-            assets = data.get("assets", [])
+            # "latest" do GitHub e a criada por ultimo, nao a maior versao:
+            # compara todas e fica com a maior.
+            def _parts(v):
+                return tuple(int(x) for x in re.findall(r"\d+", v)[:4])
+            rel = max(data, key=lambda r: _parts(str(r.get("tag_name", ""))),
+                      default={})
+            latest = str(rel.get("tag_name", "")).lstrip("v")
+            assets = rel.get("assets", [])
             url = next((a["browser_download_url"] for a in assets
                         if a.get("name", "").lower().endswith(".zip")), None)
             if not url:

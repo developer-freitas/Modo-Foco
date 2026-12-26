@@ -13,7 +13,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-VERSION = "1.1.2.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
+VERSION = "1.2.0.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases?per_page=20"
 
 if getattr(sys, "frozen", False):
@@ -22,6 +22,7 @@ else:
     APP_DIR = os.path.dirname(os.path.abspath(__file__))
 PROFILES_FILE = os.path.join(APP_DIR, "perfis.json")
 STATE_FILE = os.path.join(APP_DIR, "estado.json")
+PRIORITY_FILE = os.path.join(APP_DIR, "prioridades.json")
 
 # Nunca fechar: Windows, audio, video, antivirus, Muse e dependencias de jogo.
 PROTECTED = {
@@ -91,6 +92,14 @@ PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 PROCESS_SET_INFORMATION = 0x0200
 HIGH_PRIORITY_CLASS = 0x00000080
 NORMAL_PRIORITY_CLASS = 0x00000020
+PRIORITY_LEVELS = {
+    "Tempo real": 0x00000100,
+    "Alta": 0x00000080,
+    "Acima do normal": 0x00008000,
+    "Normal": 0x00000020,
+    "Abaixo do normal": 0x00004000,
+    "Baixa": 0x00000040,
+}
 WM_CLOSE = 0x0010
 
 
@@ -312,6 +321,13 @@ Ao ativar: energia em desempenho maximo e prioridade alta no que
 ficou rodando, como o jogo.
 Ao desligar: a energia volta ao plano anterior e o que foi fechado
 reabre.
+
+ABA PRIORIDADE
+
+Lista tudo que esta rodando. Marque o aplicativo, escolha o nivel
+(Tempo real, Alta, Acima do normal, Normal, Abaixo do normal ou
+Baixa, igual ao Gerenciador de Tarefas) e clique em Aplicar.
+Tempo real pode travar o PC: use so se souber o que esta fazendo.
 
 ICONES OCULTOS
 
@@ -567,8 +583,11 @@ class ModoFoco(tk.Tk):
         notebook.pack(fill="both", expand=True, padx=10, pady=8)
         tab = ttk.Frame(notebook)
         notebook.add(tab, text="Foco")
+        prio_tab = ttk.Frame(notebook)
+        notebook.add(prio_tab, text="Prioridade")
         help_tab = ttk.Frame(notebook)
         notebook.add(help_tab, text="Ajuda")
+        self.build_priority_tab(prio_tab)
         help_text = tk.Text(help_tab, wrap="word", bg="#0d1117", fg="#e6edf3",
                             font=("Segoe UI", 11), borderwidth=0, padx=14, pady=12)
         help_text.pack(fill="both", expand=True)
@@ -623,6 +642,126 @@ class ModoFoco(tk.Tk):
                            borderwidth=0, padx=8, pady=6)
         self.log.pack(fill="x", padx=10, pady=(0, 10))
 
+    def build_priority_tab(self, tab):
+        ttk.Label(tab, text="Aplicativos rodando agora. Marque os que quer ajustar,\n"
+                            "escolha o nivel de cada um e clique em Aplicar.\n"
+                            "Tempo real pode travar o PC: use so se souber o que esta fazendo.",
+                  padding=(10, 10), foreground="#8b949e").pack(anchor="w")
+        bar = ttk.Frame(tab, padding=(10, 0))
+        bar.pack(fill="x")
+        ttk.Button(bar, text="Aplicar prioridade", style="Accent.TButton",
+                   command=self.apply_priority).pack(side="left")
+        ttk.Button(bar, text="Perfil de Prioridade",
+                   command=self.save_priority_profile).pack(side="left", padx=6)
+        container = ttk.Frame(tab, padding=10)
+        container.pack(fill="both", expand=True)
+        self.prio_canvas = tk.Canvas(container, highlightthickness=0, bg="#0d1117")
+        scrollbar = ttk.Scrollbar(container, orient="vertical",
+                                  command=self.prio_canvas.yview)
+        self.prio_frame = ttk.Frame(self.prio_canvas)
+        self.prio_frame.bind(
+            "<Configure>",
+            lambda _e: self.prio_canvas.configure(
+                scrollregion=self.prio_canvas.bbox("all")))
+        self.prio_canvas.create_window((0, 0), window=self.prio_frame, anchor="nw")
+        self.prio_canvas.configure(yscrollcommand=scrollbar.set)
+        self.prio_canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+        self.prio_rows = {}
+        self.priority_profile = {}
+        try:
+            with open(PRIORITY_FILE, encoding="utf-8") as fh:
+                data = json.load(fh)
+            if isinstance(data, dict):
+                self.priority_profile = {
+                    str(k).lower(): v for k, v in data.items()
+                    if v in PRIORITY_LEVELS}
+        except Exception:
+            pass
+        self.refresh_priority()
+
+    def refresh_priority(self):
+        previous = {lower: (check.get(), level.get())
+                    for lower, (check, level, _p) in self.prio_rows.items()}
+        scroll = self.prio_canvas.yview()[0]
+        for child in self.prio_frame.winfo_children():
+            child.destroy()
+        self.prio_rows = {}
+        groups = {}
+        for proc in list_processes():
+            if proc["pid"] in (os.getpid(), os.getppid()):
+                continue
+            group = groups.setdefault(proc["lower"], {
+                "name": proc["name"], "pids": [], "memory": 0})
+            group["pids"].append(proc["pid"])
+            group["memory"] += proc["memory"]
+        for group in sorted(groups.values(), key=lambda g: -g["memory"]):
+            row = ttk.Frame(self.prio_frame)
+            row.pack(fill="x", pady=1)
+            lower = group["name"].lower()
+            check = tk.BooleanVar(
+                value=previous.get(lower, (lower in self.priority_profile, "Alta"))[0])
+            mb = group["memory"] / (1024 * 1024)
+            ttk.Checkbutton(
+                row, variable=check,
+                text=f"{group['name']}  -  {mb:.0f} MB  ({len(group['pids'])} processo(s))",
+                width=52).pack(side="left")
+            level = tk.StringVar(
+                value=previous.get(lower, (False, self.priority_profile.get(lower, "Alta")))[1])
+            ttk.Combobox(row, textvariable=level, state="readonly", width=18,
+                         values=list(PRIORITY_LEVELS)).pack(side="left", padx=6)
+            self.prio_rows[group["name"].lower()] = (check, level, group["pids"])
+        self.prio_canvas.yview_moveto(scroll)
+
+    def save_priority_profile(self):
+        # Salva os marcados com o nivel de cada um. Desmarcar e salvar
+        # de novo tira do perfil. O perfil e aplicado sozinho sempre
+        # que o aplicativo estiver rodando.
+        self.priority_profile = {
+            lower: level.get()
+            for lower, (check, level, _p) in self.prio_rows.items()
+            if check.get()}
+        try:
+            with open(PRIORITY_FILE, "w", encoding="utf-8") as fh:
+                json.dump(self.priority_profile, fh, ensure_ascii=False, indent=2)
+        except OSError:
+            messagebox.showerror("Modo Foco", "Nao consegui salvar o Perfil de Prioridade.")
+            return
+        self.write_log(
+            f"Perfil de Prioridade salvo com {len(self.priority_profile)} aplicativo(s).")
+        messagebox.showinfo(
+            "Modo Foco",
+            f"Perfil de Prioridade salvo com {len(self.priority_profile)} aplicativo(s).\n"
+            "Ele e aplicado sozinho sempre que o aplicativo abrir.\n"
+            "Para mudar, ajuste as marcacoes e salve de novo.")
+
+    def apply_priority(self):
+        chosen = [(lower, level.get(), pids)
+                  for lower, (check, level, pids) in self.prio_rows.items()
+                  if check.get()]
+        if not chosen:
+            messagebox.showinfo("Modo Foco", "Marque pelo menos um aplicativo.")
+            return
+        if any(level == "Tempo real" for _l, level, _p in chosen):
+            if not messagebox.askyesno(
+                    "Modo Foco",
+                    "Tempo real pode travar o PC inteiro. Aplicar mesmo assim?"):
+                return
+        applied = failed = 0
+        for _lower, level, pids in chosen:
+            for pid in pids:
+                if set_priority(pid, PRIORITY_LEVELS[level]):
+                    applied += 1
+                else:
+                    failed += 1
+        self.write_log(f"Prioridade aplicada em {applied} processo(s)"
+                       + (f", {failed} recusado(s) pelo Windows." if failed else "."))
+        messagebox.showinfo(
+            "Modo Foco",
+            f"Prioridade aplicada em {applied} processo(s)."
+            + (f"\n{failed} recusado(s) pelo Windows." if failed else ""))
+
+
     def update_ram(self):
         status = ram_status()
         if status:
@@ -648,6 +787,12 @@ class ModoFoco(tk.Tk):
                 for g in groups))
             if signature != getattr(self, "_signature", None):
                 self.refresh(groups=groups, signature=signature, quiet=True)
+            self.refresh_priority()
+            for lower, level in self.priority_profile.items():
+                row = self.prio_rows.get(lower)
+                if row:
+                    for pid in row[2]:
+                        set_priority(pid, PRIORITY_LEVELS[level])
         except Exception:
             pass
         self.after(4000, self.auto_refresh)

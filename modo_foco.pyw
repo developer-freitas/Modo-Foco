@@ -12,9 +12,9 @@ import sys
 import threading
 import time
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import messagebox, simpledialog, ttk
 
-VERSION = "1.8.0.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
+VERSION = "1.9.0.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases?per_page=20"
 
 if getattr(sys, "frozen", False):
@@ -150,6 +150,37 @@ PRIORITY_LEVELS = {
     "Abaixo do normal": 0x00004000,
     "Baixa": 0x00000040,
 }
+
+
+def migrate_priority_data(data):
+    """Formato novo: perfis nomeados + vinculos foco->prioridades.
+    Formato antigo (app->nivel) vira o perfil Padrao, sem perder nada."""
+    if isinstance(data, dict) and isinstance(data.get("profiles"), dict):
+        profiles = {str(name): {str(k).lower(): v for k, v in apps.items()
+                                 if v in PRIORITY_LEVELS}
+                    for name, apps in data["profiles"].items()
+                    if isinstance(apps, dict)}
+        links = {str(f): [str(x) for x in ps if str(x) in profiles]
+                 for f, ps in (data.get("links") or {}).items()
+                 if isinstance(ps, list)}
+        selected = data.get("selected")
+        if selected not in profiles:
+            selected = next(iter(profiles), "Padrao")
+        profiles.setdefault(selected, {})
+        return {"profiles": profiles, "links": links, "selected": selected}
+    old = {str(k).lower(): v for k, v in (data or {}).items()
+           if v in PRIORITY_LEVELS} if isinstance(data, dict) else {}
+    return {"profiles": {"Padrao": old}, "links": {}, "selected": "Padrao"}
+
+
+def linked_levels(data, focus_profile):
+    """Niveis que valem agora: perfil selecionado mais os vinculados
+    ao perfil de foco atual. Vinculo e muitos para muitos."""
+    result = dict(data["profiles"].get(data["selected"], {}))
+    for name in data["links"].get(focus_profile, []):
+        result.update(data["profiles"].get(name, {}))
+    return result
+
 WM_CLOSE = 0x0010
 
 
@@ -449,6 +480,38 @@ def ram_status():
     total = status.ullTotalPhys / gb
     free = status.ullAvailPhys / gb
     return total, total - free, free, status.dwMemoryLoad
+
+
+# Barra de tarefas quieta durante o foco: pesquisa e Widgets chamam o
+# Edge de volta. Desliga ao ativar, restaura exatamente ao desativar.
+TASKBAR_VALUES = ("SearchboxTaskbarMode", "TaskbarDa")
+
+
+def taskbar_quiet(on, previous=None):
+    """on=True desliga pesquisa e Widgets e devolve os valores antigos.
+    on=False restaura os valores guardados."""
+    if os.name != "nt":
+        return {}
+    import winreg
+    path = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
+    saved = {}
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path, 0,
+                            winreg.KEY_READ | winreg.KEY_SET_VALUE) as key:
+            for name in TASKBAR_VALUES:
+                try:
+                    saved[name] = winreg.QueryValueEx(key, name)[0]
+                except OSError:
+                    saved[name] = None
+                if on:
+                    winreg.SetValueEx(key, name, 0, winreg.REG_DWORD, 0)
+                elif previous and previous.get(name) is not None:
+                    winreg.SetValueEx(key, name, 0, winreg.REG_DWORD,
+                                      int(previous[name]))
+    except OSError:
+        return {}
+    user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, "TraySettings", 0, 1000, None)
+    return saved
 
 
 def power_scheme():
@@ -785,7 +848,7 @@ class ModoFoco(tk.Tk):
         # aplicativo que abriu depois, sem brigar a cada 4 segundos
         # com ajuste manual feito no Gerenciador de Tarefas.
         try:
-            for lower, level in self.priority_profile.items():
+            for lower, level in linked_levels(self.priority_data, self.profile_var.get()).items():
                 row = self.prio_rows.get(lower)
                 if row:
                     for pid in row[2]:
@@ -1447,12 +1510,31 @@ class ModoFoco(tk.Tk):
                             "escolha o nivel de cada um e clique em Aplicar.\n"
                             "Tempo real pode travar o PC: use so se souber o que esta fazendo.",
                   padding=(10, 10), foreground="#8b949e").pack(anchor="w")
-        bar = ttk.Frame(tab, padding=(10, 0))
+        top = ttk.Frame(tab, padding=(10, 0))
+        top.pack(fill="x")
+        ttk.Label(top, text="Perfil de prioridade:").pack(side="left")
+        self.prio_profile_var = tk.StringVar(value="Padrao")
+        self.prio_profile_box = ttk.Combobox(
+            top, textvariable=self.prio_profile_var, state="readonly",
+            width=24, values=["Padrao"])
+        self.prio_profile_box.pack(side="left", padx=6)
+        self.prio_profile_box.bind(
+            "<<ComboboxSelected>>", lambda _e: self._prio_profile_selected())
+        ttk.Button(top, text="Salvar perfil",
+                   command=self.save_priority_profile).pack(side="left", padx=3)
+        ttk.Button(top, text="Novo perfil",
+                   command=self.new_priority_profile).pack(side="left", padx=3)
+        ttk.Button(top, text="Excluir perfil",
+                   command=self.delete_priority_profile).pack(side="left", padx=3)
+        ttk.Label(tab, padding=(10, 8, 10, 0), foreground="#8b949e",
+                  text="Vincular este perfil de prioridade aos perfis de foco "
+                       "(pode ser varios, e um foco pode ter varios):").pack(anchor="w")
+        self.prio_link_frame = ttk.Frame(tab, padding=(10, 2))
+        self.prio_link_frame.pack(fill="x")
+        bar = ttk.Frame(tab, padding=(10, 6, 10, 0))
         bar.pack(fill="x")
         ttk.Button(bar, text="Aplicar prioridade", style="Accent.TButton",
                    command=self.apply_priority).pack(side="left")
-        ttk.Button(bar, text="Perfil de Prioridade",
-                   command=self.save_priority_profile).pack(side="left", padx=6)
         container = ttk.Frame(tab, padding=10)
         container.pack(fill="both", expand=True)
         self.prio_canvas = tk.Canvas(container, highlightthickness=0, bg="#0d1117")
@@ -1471,16 +1553,19 @@ class ModoFoco(tk.Tk):
         self.prio_canvas.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
         self.prio_rows = {}
-        self.priority_profile = {}
+        data = {}
         try:
             with open(PRIORITY_FILE, encoding="utf-8") as fh:
                 data = json.load(fh)
-            if isinstance(data, dict):
-                self.priority_profile = {
-                    str(k).lower(): v for k, v in data.items()
-                    if v in PRIORITY_LEVELS}
         except Exception:
             pass
+        self.priority_data = migrate_priority_data(data)
+        self.priority_profile = self.priority_data["profiles"][
+            self.priority_data["selected"]]
+        self.prio_profile_var.set(self.priority_data["selected"])
+        self.prio_profile_box.configure(
+            values=list(self.priority_data["profiles"]))
+        self._rebuild_prio_links()
         self.refresh_priority()
 
     def refresh_priority(self):
@@ -1537,6 +1622,78 @@ class ModoFoco(tk.Tk):
             self.prio_rows[group["name"].lower()] = (check, level, group["pids"])
         self.prio_canvas.yview_moveto(scroll)
 
+
+    def _save_priority_data(self):
+        try:
+            with open(PRIORITY_FILE, "w", encoding="utf-8") as fh:
+                json.dump(self.priority_data, fh, ensure_ascii=False, indent=2)
+            return True
+        except OSError:
+            return False
+
+    def _rebuild_prio_links(self):
+        for child in self.prio_link_frame.winfo_children():
+            child.destroy()
+        self.prio_link_vars = {}
+        current = self.prio_profile_var.get()
+        for focus in self.profiles:
+            var = tk.BooleanVar(
+                value=current in self.priority_data["links"].get(focus, []))
+            self.prio_link_vars[focus] = var
+            ttk.Checkbutton(self.prio_link_frame, variable=var, text=focus,
+                            command=self._prio_link_changed).pack(
+                                side="left", padx=6)
+
+    def _prio_link_changed(self):
+        current = self.prio_profile_var.get()
+        for focus, var in self.prio_link_vars.items():
+            linked = self.priority_data["links"].setdefault(focus, [])
+            if var.get() and current not in linked:
+                linked.append(current)
+            elif not var.get() and current in linked:
+                linked.remove(current)
+        self._save_priority_data()
+        self.write_log(f"Vinculos de '{current}' atualizados.")
+
+    def _prio_profile_selected(self):
+        name = self.prio_profile_var.get()
+        self.priority_data["selected"] = name
+        self.priority_profile = self.priority_data["profiles"].get(name, {})
+        self._save_priority_data()
+        self._prio_signature = None
+        self.prio_rows = {}
+        self._rebuild_prio_links()
+        self.refresh_priority()
+
+    def new_priority_profile(self):
+        name = simpledialog.askstring(
+            "Novo perfil de prioridade", "Nome do perfil:", parent=self)
+        if not name or not name.strip():
+            return
+        name = name.strip()
+        self.priority_data["profiles"].setdefault(name, {})
+        self.prio_profile_box.configure(
+            values=list(self.priority_data["profiles"]))
+        self.prio_profile_var.set(name)
+        self._prio_profile_selected()
+
+    def delete_priority_profile(self):
+        name = self.prio_profile_var.get()
+        if len(self.priority_data["profiles"]) <= 1:
+            messagebox.showinfo("Modo Foco", "Precisa sobrar pelo menos um perfil.")
+            return
+        if not messagebox.askyesno("Excluir perfil", f"Excluir '{name}'?"):
+            return
+        del self.priority_data["profiles"][name]
+        for linked in self.priority_data["links"].values():
+            if name in linked:
+                linked.remove(name)
+        first = next(iter(self.priority_data["profiles"]))
+        self.prio_profile_box.configure(
+            values=list(self.priority_data["profiles"]))
+        self.prio_profile_var.set(first)
+        self._prio_profile_selected()
+
     def save_priority_profile(self):
         # Salva os marcados com o nivel de cada um. Desmarcar e salvar
         # de novo tira do perfil. O perfil e aplicado sozinho sempre
@@ -1545,10 +1702,10 @@ class ModoFoco(tk.Tk):
             lower: level.get()
             for lower, (check, level, _p) in self.prio_rows.items()
             if check.get()}
-        try:
-            with open(PRIORITY_FILE, "w", encoding="utf-8") as fh:
-                json.dump(self.priority_profile, fh, ensure_ascii=False, indent=2)
-        except OSError:
+        self.priority_data["profiles"][self.prio_profile_var.get()] = \
+            self.priority_profile
+        self.priority_data["selected"] = self.prio_profile_var.get()
+        if not self._save_priority_data():
             messagebox.showerror("Modo Foco", "Nao consegui salvar o Perfil de Prioridade.")
             return
         self.write_log(
@@ -1776,16 +1933,16 @@ class ModoFoco(tk.Tk):
     def activate(self):
         allowed = self.selected_allowed()
         to_close = [g for g in self.groups if g["lower"] not in allowed]
-        if not to_close:
-            messagebox.showinfo("Modo Foco", "Nada para fechar neste perfil.")
-            return
-        names = "\n".join(f"- {g['name']}" for g in to_close[:25])
-        extra = f"\n... e mais {len(to_close) - 25}" if len(to_close) > 25 else ""
-        if not messagebox.askyesno(
-                "Ativar foco",
-                f"Fechar estes aplicativos?\n\n{names}{extra}\n\n"
-                "Quem tiver trabalho nao salvo vai pedir para salvar antes."):
-            return
+        # Mesmo sem nada para fechar agora, o foco ativa: o guarda fica
+        # de olho em quem tentar abrir fora do perfil.
+        if to_close:
+            names = "\n".join(f"- {g['name']}" for g in to_close[:25])
+            extra = f"\n... e mais {len(to_close) - 25}" if len(to_close) > 25 else ""
+            if not messagebox.askyesno(
+                    "Ativar foco",
+                    f"Fechar estes aplicativos?\n\n{names}{extra}\n\n"
+                    "Quem tiver trabalho nao salvo vai pedir para salvar antes."):
+                return
         self.toggle_btn.configure(state="disabled")
         threading.Thread(target=self._activate_worker, args=(allowed,), daemon=True).start()
 
@@ -1833,10 +1990,14 @@ class ModoFoco(tk.Tk):
         if previous_scheme:
             set_power_scheme(HIGH_PERFORMANCE)
 
+        # 5) Barra de tarefas quieta: pesquisa e Widgets desligados
+        # durante o foco, para o Edge nao renascer por tras deles.
+        taskbar_before = taskbar_quiet(True)
         reopen = bool(getattr(self, "config", {}).get("reabrir_fechadas", True))
         with open(STATE_FILE, "w", encoding="utf-8") as fh:
             json.dump({"closed_paths": sorted(set(closed_paths)) if reopen else [],
                         "previous_scheme": previous_scheme,
+                        "taskbar_before": taskbar_before,
                         "allowed": sorted(allowed)}, fh, ensure_ascii=False, indent=2)
 
         self.after(0, self._activate_done, closed_names, allowed, before)
@@ -1846,7 +2007,7 @@ class ModoFoco(tk.Tk):
         self._update_toggle_btn()
         self.toggle_btn.configure(state="normal")
         self.write_log(f"Foco ativado. Fechados: {', '.join(closed_names) or 'nenhum'}.")
-        self.write_log("Energia em desempenho maximo e prioridade alta no que ficou.")
+        self.write_log("Energia em desempenho maximo, prioridade alta e barra de tarefas quieta.")
         self.write_log("Guarda ligado: quem tentar voltar durante o foco fecha de novo.")
         after = ram_status()
         if before and after:
@@ -1904,6 +2065,7 @@ class ModoFoco(tk.Tk):
             return
         if state.get("previous_scheme"):
             set_power_scheme(state["previous_scheme"])
+        taskbar_quiet(False, state.get("taskbar_before"))
         for proc in list_processes():
             if proc["lower"] in state.get("allowed", []):
                 set_priority(proc["pid"], NORMAL_PRIORITY_CLASS)

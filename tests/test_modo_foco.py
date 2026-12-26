@@ -19,9 +19,11 @@ tk.StringVar = object
 tk.BooleanVar = object
 tk.messagebox = types.ModuleType("messagebox")
 tk.ttk = types.ModuleType("ttk")
+tk.simpledialog = types.ModuleType("simpledialog")
 sys.modules.setdefault("tkinter", tk)
 sys.modules.setdefault("tkinter.messagebox", tk.messagebox)
 sys.modules.setdefault("tkinter.ttk", tk.ttk)
+sys.modules.setdefault("tkinter.simpledialog", tk.simpledialog)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 from importlib.machinery import SourceFileLoader
@@ -228,3 +230,21 @@ class TestFamiliaAutomatica(unittest.TestCase):
         familia = mf.related_apps("jogo.exe", self.grupos())
         self.assertEqual(familia,
                          {"launcher.exe", "ajudante.exe", "vizinho.exe"})
+
+
+class TestPerfisPrioridade(unittest.TestCase):
+    def test_formato_antigo_vira_padrao(self):
+        data = mf.migrate_priority_data({"bf4.exe": "Alta"})
+        self.assertEqual(data["profiles"]["Padrao"], {"bf4.exe": "Alta"})
+
+    def test_vinculo_muitos_para_muitos(self):
+        data = {"profiles": {"Jogo": {"bf4.exe": "Alta"},
+                             "Chat": {"discord.exe": "Normal"},
+                             "Padrao": {}},
+                "links": {"Battlefield solo": ["Jogo", "Chat"],
+                          "Estudo": ["Chat"]},
+                "selected": "Padrao"}
+        self.assertEqual(set(mf.linked_levels(data, "Battlefield solo")),
+                         {"bf4.exe", "discord.exe"})
+        self.assertEqual(set(mf.linked_levels(data, "Estudo")),
+                         {"discord.exe"})

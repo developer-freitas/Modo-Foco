@@ -14,7 +14,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-VERSION = "1.7.3.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
+VERSION = "1.7.4"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases?per_page=20"
 
 if getattr(sys, "frozen", False):
@@ -1038,11 +1038,15 @@ class ModoFoco(tk.Tk):
         notebook.add(config_tab, text="Configurações")
         help_tab = ttk.Frame(notebook)
         notebook.add(help_tab, text="Ajuda")
-        self.build_config_tab(config_tab)
+        self.build_config_tab(self.scrollable(config_tab))
         self.build_priority_tab(prio_tab)
         help_text = tk.Text(help_tab, wrap="word", bg="#0d1117", fg="#e6edf3",
                             font=("Segoe UI", 11), borderwidth=0, padx=14, pady=12)
-        help_text.pack(fill="both", expand=True)
+        help_scroll = ttk.Scrollbar(help_tab, orient="vertical",
+                                    command=help_text.yview)
+        help_text.configure(yscrollcommand=help_scroll.set)
+        help_text.pack(side="left", fill="both", expand=True)
+        help_scroll.pack(side="right", fill="y")
         help_text.insert("1.0", HELP_TEXT)
         help_text.configure(state="disabled")
 
@@ -1073,8 +1077,9 @@ class ModoFoco(tk.Tk):
         self.canvas.configure(yscrollcommand=scrollbar.set)
         self.canvas.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
-        self.canvas.bind_all("<MouseWheel>",
-                             lambda e: self.canvas.yview_scroll(-int(e.delta / 120), "units"))
+        self.canvas.bind("<Enter>", lambda _e: self.canvas.bind_all(
+            "<MouseWheel>",
+            lambda e: self.canvas.yview_scroll(-int(e.delta / 120), "units")))
 
         actions = ttk.Frame(tab, padding=10)
         actions.pack(fill="x")
@@ -1103,6 +1108,26 @@ class ModoFoco(tk.Tk):
         except Exception:
             pass
         return {}
+
+
+    def scrollable(self, tab):
+        """Conteudo rolavel: se nao couber na janela, da para rolar para baixo."""
+        canvas = tk.Canvas(tab, highlightthickness=0, bg="#0d1117")
+        scrollbar = ttk.Scrollbar(tab, orient="vertical", command=canvas.yview)
+        inner = ttk.Frame(canvas)
+        inner.bind("<Configure>",
+                   lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+        janela = canvas.create_window((0, 0), window=inner, anchor="nw")
+        canvas.bind("<Configure>",
+                    lambda e: canvas.itemconfigure(janela, width=e.width))
+        canvas.configure(yscrollcommand=scrollbar.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+        def rolar(event):
+            if canvas.winfo_ismapped():
+                canvas.yview_scroll(-int(event.delta / 120), "units")
+        canvas.bind("<Enter>", lambda _e: canvas.bind_all("<MouseWheel>", rolar))
+        return inner
 
     def build_config_tab(self, tab):
         self.config = self.load_config()
@@ -1138,21 +1163,50 @@ class ModoFoco(tk.Tk):
             tab, variable=self.update_open_var,
             text="Perguntar atualização com o "
                  "aplicativo aberto",
-            command=self.save_config).pack(anchor="w", padx=12, pady=(14, 2))
-        ttk.Label(
+            command=self._update_open_changed).pack(anchor="w", padx=12, pady=(14, 2))
+        self.update_interval_anchor = ttk.Label(
             tab, foreground="#8b949e", padding=(12, 0),
             text="Desligada, ele só pergunta ao abrir. O tempo entre "
                  "perguntas é escolhido abaixo.\nNa caixinha, "
                  "\"Não perguntar mais desta versão\" fica salvo e\n"
                  "persiste entre aberturas e atualizações: só volta a "
                  "perguntar quando sair versão mais nova.").pack(anchor="w")
+        row = ttk.Frame(tab)
+        self.update_interval_row = row
+        row.pack(anchor="w", padx=12, pady=(10, 2))
+        ttk.Label(row, text="Perguntar a cada").pack(side="left")
+        current = update_interval_minutes(self.config)
+        self.update_interval_var = tk.StringVar(
+            value=str(current) if current in UPDATE_INTERVALS
+            else "Personalizado")
+        box = ttk.Combobox(
+            row, width=13, state="readonly",
+            textvariable=self.update_interval_var,
+            values=[str(m) for m in UPDATE_INTERVALS] + ["Personalizado"])
+        box.pack(side="left", padx=6)
+        self.update_custom_var = tk.StringVar(value=str(current))
+        self.update_custom_entry = ttk.Entry(
+            row, width=6, textvariable=self.update_custom_var)
+        self.update_custom_entry.pack(side="left", padx=(0, 6))
+        if current in UPDATE_INTERVALS:
+            self.update_custom_entry.pack_forget()
+        ttk.Label(row, text="minutos").pack(side="left")
+        box.bind("<<ComboboxSelected>>", self._on_interval_choice)
+        self.update_custom_entry.bind(
+            "<FocusOut>", lambda _e: self.save_config())
+        self.update_custom_entry.bind(
+            "<Return>", lambda _e: self.save_config())
+        if not self.update_open_var.get():
+            row.pack_forget()
+
         ram_limit = int(self.config.get("limitador_ram_mb", 0))
         ram_options = {"Desligado": 0, "250 MB": 250, "500 MB": 500,
                        "1 GB": 1024, "2 GB": 2048}
         ram_label = next((k for k, v in ram_options.items()
                           if v == ram_limit), "Personalizado")
-        ttk.Label(tab, padding=(12, 14),
-                  text="Limitador de RAM do guarda").pack(anchor="w")
+        self.update_interval_next = ttk.Label(
+            tab, padding=(12, 14), text="Limitador de RAM do guarda")
+        self.update_interval_next.pack(anchor="w")
         ram_row = ttk.Frame(tab)
         ram_row.pack(anchor="w", padx=12)
         ttk.Label(ram_row, text="Fechar quem voltar com mais de").pack(
@@ -1237,30 +1291,13 @@ class ModoFoco(tk.Tk):
                  "ícones ocultos, perto do relógio.\n"
                  "Duplo clique no ícone abre de volta; botão direito "
                  "tem Abrir, Configurações, Ativar/Desativar foco e Fechar.").pack(anchor="w")
-        row = ttk.Frame(tab)
-        row.pack(anchor="w", padx=12, pady=(10, 2))
-        ttk.Label(row, text="Perguntar a cada").pack(side="left")
-        current = update_interval_minutes(self.config)
-        self.update_interval_var = tk.StringVar(
-            value=str(current) if current in UPDATE_INTERVALS
-            else "Personalizado")
-        box = ttk.Combobox(
-            row, width=13, state="readonly",
-            textvariable=self.update_interval_var,
-            values=[str(m) for m in UPDATE_INTERVALS] + ["Personalizado"])
-        box.pack(side="left", padx=6)
-        self.update_custom_var = tk.StringVar(value=str(current))
-        self.update_custom_entry = ttk.Entry(
-            row, width=6, textvariable=self.update_custom_var)
-        self.update_custom_entry.pack(side="left", padx=(0, 6))
-        if current in UPDATE_INTERVALS:
-            self.update_custom_entry.pack_forget()
-        ttk.Label(row, text="minutos").pack(side="left")
-        box.bind("<<ComboboxSelected>>", self._on_interval_choice)
-        self.update_custom_entry.bind(
-            "<FocusOut>", lambda _e: self.save_config())
-        self.update_custom_entry.bind(
-            "<Return>", lambda _e: self.save_config())
+    def _update_open_changed(self):
+        if self.update_open_var.get():
+            self.update_interval_row.pack(anchor="w", padx=12, pady=(6, 2),
+                                          before=self.update_interval_next)
+        else:
+            self.update_interval_row.pack_forget()
+        self.save_config()
 
     def _on_interval_choice(self, _event=None):
         if self.update_interval_var.get() == "Personalizado":
@@ -1348,6 +1385,9 @@ class ModoFoco(tk.Tk):
                 scrollregion=self.prio_canvas.bbox("all")))
         self.prio_canvas.create_window((0, 0), window=self.prio_frame, anchor="nw")
         self.prio_canvas.configure(yscrollcommand=scrollbar.set)
+        self.prio_canvas.bind("<Enter>", lambda _e: self.prio_canvas.bind_all(
+            "<MouseWheel>",
+            lambda e: self.prio_canvas.yview_scroll(-int(e.delta / 120), "units")))
         self.prio_canvas.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
         self.prio_rows = {}

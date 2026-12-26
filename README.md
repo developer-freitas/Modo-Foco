@@ -98,3 +98,18 @@ py -m PyInstaller --windowed --icon=modo_foco.ico --add-data "modo_foco.ico;." -
 - Widgets do Windows são a maior fonte de renascimento de processos em segundo plano (WebView, feed de notícias). Desligar em **Configurações → Personalização → Barra de tarefas → Widgets** corta o problema na raiz.
 - Licença MIT.
 
+
+## Privacidade
+
+O Modo Foco não coleta, não envia e não vende dado nenhum. Perfis,
+prioridades e configurações ficam em arquivos JSON na própria pasta do
+aplicativo, no seu computador. A única conexão de rede é a conferência de
+versão nova no GitHub, que só acontece com a sua permissão para atualizar
+e não manda informação sua.
+
+## Desinstalação
+
+Não há instalador: apague a pasta do Modo Foco e o atalho da Área de
+Trabalho, se tiver criado. Nada fica no registro do Windows nem em outra
+pasta, fora os arquivos JSON de perfil dentro da própria pasta, que vão
+junto.

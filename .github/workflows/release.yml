@@ -56,7 +56,10 @@ jobs:
           $codigo = $codigo -replace 'VERSION\s*=\s*"[^"]+"', 'VERSION = "${{ steps.versao.outputs.versao }}"'
           Set-Content modo_foco.pyw $codigo -Encoding utf8
           [IO.File]::WriteAllBytes("modo_foco.ico", [Convert]::FromBase64String((Get-Content modo_foco.ico.b64 -Raw)))
-          pyinstaller --onefile --windowed --icon=modo_foco.ico --add-data "modo_foco.ico;." --name ModoFoco modo_foco.pyw
+          pyinstaller --windowed --icon=modo_foco.ico --add-data "modo_foco.ico;." --name ModoFoco modo_foco.pyw
+          Compress-Archive -Path dist/ModoFoco/* -DestinationPath dist/ModoFoco.zip
+          pyinstaller --onefile --windowed --icon=modo_foco.ico --add-data "modo_foco.ico;." --name ModoFocoUnico modo_foco.pyw
+          Move-Item dist/ModoFocoUnico.exe dist/ModoFoco.exe
 
       - name: Publicar release
         if: steps.existe.outputs.existe == 'nao'
@@ -68,6 +71,6 @@ jobs:
           ## O que mudou
           ${{ github.event.head_commit.message }}
 
-          Baixe o ModoFoco.exe abaixo ou pela pagina do projeto. Quem ja tem o Modo Foco recebe a oferta de atualizar ao abrir, com os perfis preservados.
+          Baixe o ModoFoco.zip abaixo, extraia a pasta e abra o ModoFoco.exe ou pela pagina do projeto. Quem ja tem o Modo Foco recebe a oferta de atualizar ao abrir, com os perfis preservados.
           "@
-          gh release create "v${{ steps.versao.outputs.versao }}" dist/ModoFoco.exe --title "Modo Foco v${{ steps.versao.outputs.versao }}" --notes $notas
+          gh release create "v${{ steps.versao.outputs.versao }}" dist/ModoFoco.zip dist/ModoFoco.exe --title "Modo Foco v${{ steps.versao.outputs.versao }}" --notes $notas

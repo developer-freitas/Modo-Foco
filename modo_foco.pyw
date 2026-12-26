@@ -13,7 +13,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-VERSION = "1.1.0.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
+VERSION = "1.1.1.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases/latest"
 
 if getattr(sys, "frozen", False):
@@ -359,8 +359,12 @@ class ModoFoco(tk.Tk):
             with urllib.request.urlopen(req, timeout=10) as resp:
                 data = json.load(resp)
             latest = str(data.get("tag_name", "")).lstrip("v")
-            url = next((a["browser_download_url"] for a in data.get("assets", [])
-                        if a.get("name", "").lower().endswith(".exe")), None)
+            assets = data.get("assets", [])
+            url = next((a["browser_download_url"] for a in assets
+                        if a.get("name", "").lower().endswith(".zip")), None)
+            if not url:
+                url = next((a["browser_download_url"] for a in assets
+                            if a.get("name", "").lower().endswith(".exe")), None)
             if not latest or not url:
                 return
             def parts(v):
@@ -381,36 +385,46 @@ class ModoFoco(tk.Tk):
                          daemon=True).start()
 
     def do_update(self, url):
+        # Pacote em pasta (.zip): nada de extrair DLL em pasta temporaria
+        # a cada abertura, que era a causa do erro "Failed to load Python DLL".
         try:
             import tempfile
             import urllib.request
+            import zipfile
             self.after(0, self.write_log, "Baixando atualizacao...")
-            fd, new_exe = tempfile.mkstemp(suffix=".exe", prefix="ModoFoco-")
+            fd, pacote = tempfile.mkstemp(suffix=".zip", prefix="ModoFoco-")
             os.close(fd)
             req = urllib.request.Request(url, headers={"User-Agent": "ModoFoco"})
-            with urllib.request.urlopen(req, timeout=120) as resp, \
-                    open(new_exe, "wb") as fh:
+            with urllib.request.urlopen(req, timeout=180) as resp, \
+                    open(pacote, "wb") as fh:
                 while True:
                     chunk = resp.read(1 << 16)
                     if not chunk:
                         break
                     fh.write(chunk)
-            current = (os.path.abspath(sys.executable)
-                       if getattr(sys, "frozen", False)
-                       else os.path.join(APP_DIR, "ModoFoco.exe"))
+            destino = tempfile.mkdtemp(prefix="ModoFoco-novo-")
+            with zipfile.ZipFile(pacote) as zf:
+                zf.extractall(destino)
+            origem = destino
+            for raiz, _dirs, arquivos in os.walk(destino):
+                if "ModoFoco.exe" in arquivos:
+                    origem = raiz
+                    break
+            current = os.path.join(APP_DIR, "ModoFoco.exe")
             bat = os.path.join(tempfile.gettempdir(), "modofoco-atualizar.bat")
             with open(bat, "w", encoding="ascii") as fh:
                 fh.write("@echo off\r\n"
                          "timeout /t 3 /nobreak >nul\r\n"
                          ":tentar\r\n"
-                         f'copy /y "{new_exe}" "{current}" >nul 2>nul\r\n'
+                         f'xcopy /e /y /q "{origem}\\*" "{APP_DIR}\\" >nul 2>nul\r\n'
                          "if errorlevel 1 (\r\n"
                          "timeout /t 2 /nobreak >nul\r\n"
                          "goto tentar\r\n"
                          ")\r\n"
-                         "timeout /t 5 /nobreak >nul\r\n"
+                         "timeout /t 2 /nobreak >nul\r\n"
                          f'start "" "{current}"\r\n'
-                         f'del "{new_exe}"\r\n'
+                         f'rmdir /s /q "{destino}"\r\n'
+                         f'del "{pacote}"\r\n'
                          'del "%~f0"\r\n')
             subprocess.Popen(["cmd", "/c", bat],
                              creationflags=0x08000000)

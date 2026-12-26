@@ -62,3 +62,11 @@ py -m PyInstaller --windowed --icon=modo_foco.ico --add-data "modo_foco.ico;." -
 
 - Windows 10/11. Não roda em macOS, Linux ou Android.
 - Widgets do Windows são a maior fonte de renascimento de processos em segundo plano (WebView, feed de notícias). Desligar em **Configurações → Personalização → Barra de tarefas → Widgets** corta o problema na raiz.
+
+## Code signing policy
+
+Free code signing provided by SignPath.io, certificate by SignPath Foundation.
+
+- Author: Josue Gabriel Freitas da Silva
+- Reviewer: Josue Gabriel Freitas da Silva
+- Approver: Josue Gabriel Freitas da Silva

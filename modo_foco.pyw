@@ -13,7 +13,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-VERSION = "1.0.7"
+VERSION = "1.0.8"
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases/latest"
 
 if getattr(sys, "frozen", False):
@@ -326,6 +326,14 @@ class ModoFoco(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title(f"Modo Foco v{VERSION}")
+        for _ico in (os.path.join(getattr(sys, "_MEIPASS", APP_DIR), "modo_foco.ico"),
+                     os.path.join(APP_DIR, "modo_foco.ico")):
+            if os.path.exists(_ico):
+                try:
+                    self.iconbitmap(_ico)
+                except Exception:
+                    pass
+                break
         _icon = os.path.join(APP_DIR, "modo_foco.ico")
         if os.path.exists(_icon):
             self.iconbitmap(_icon)
@@ -437,6 +445,18 @@ class ModoFoco(tk.Tk):
         pinned = os.path.join(
             os.environ.get("APPDATA", ""), "Microsoft", "Internet Explorer",
             "Quick Launch", "User Pinned", "TaskBar", "Modo Foco.lnk")
+        # So na primeira abertura de cada versao: depois de atualizar,
+        # confere o atalho uma vez e nao incomoda mais.
+        marker_dir = os.path.join(os.environ.get("APPDATA", APP_DIR), "ModoFoco")
+        marker = os.path.join(marker_dir, f"atalho_verificado_{VERSION}")
+        if os.path.exists(marker):
+            return
+        try:
+            os.makedirs(marker_dir, exist_ok=True)
+            with open(marker, "w", encoding="utf-8") as fh:
+                fh.write("1")
+        except OSError:
+            pass
         if getattr(sys, "frozen", False):
             for path in (shortcut, pinned):
                 if os.path.exists(path):
@@ -447,16 +467,8 @@ class ModoFoco(tk.Tk):
                                 "Atalho antigo corrigido para esta versao.")
                     except Exception:
                         pass
-        marker_dir = os.path.join(os.environ.get("APPDATA", APP_DIR), "ModoFoco")
-        marker = os.path.join(marker_dir, "atalho_perguntado")
-        if os.path.exists(marker) or os.path.exists(shortcut):
+        if os.path.exists(shortcut) or os.path.exists(pinned):
             return
-        try:
-            os.makedirs(marker_dir, exist_ok=True)
-            with open(marker, "w", encoding="utf-8") as fh:
-                fh.write("1")
-        except OSError:
-            pass
         if not messagebox.askyesno(
                 "Modo Foco",
                 "Quer criar um atalho do Modo Foco na Area de Trabalho?"):

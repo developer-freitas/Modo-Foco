@@ -13,7 +13,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-VERSION = "1.3.0.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
+VERSION = "1.3.1.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases?per_page=20"
 
 if getattr(sys, "frozen", False):
@@ -730,13 +730,9 @@ class ModoFoco(tk.Tk):
         for proc in list_processes():
             if proc["pid"] in (os.getpid(), os.getppid()):
                 continue
-            path = (proc["path"] or "").lower()
-            if path.startswith("c:\\windows\\") and proc["lower"] not in CLOSEABLE:
-                continue
-            if proc["lower"] in PROTECTED or proc["lower"] in (
-                    "cmd.exe", "conhost.exe", "dllhost.exe", "svchost.exe",
-                    "shellexperiencehost.exe", "applicationframehost.exe",
-                    "runtimebroker.exe", "searchhost.exe", "startmenuexperiencehost.exe"):
+            # So aplicativo conhecido da lista fechada, igual a aba Foco.
+            # Sistema, driver, AMD, SmartScreen e afins nunca aparecem.
+            if proc["lower"] not in CLOSEABLE or proc["lower"] in PROTECTED:
                 continue
             group = groups.setdefault(proc["lower"], {
                 "name": proc["name"], "pids": [], "memory": 0})

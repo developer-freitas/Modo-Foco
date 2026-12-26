@@ -13,7 +13,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-VERSION = "1.0.4"
+VERSION = "1.0.5"
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases/latest"
 
 if getattr(sys, "frozen", False):
@@ -543,7 +543,6 @@ class ModoFoco(tk.Tk):
                                         values=list(self.profiles), state="readonly", width=26)
         self.profile_box.pack(side="left", padx=6)
         self.profile_box.bind("<<ComboboxSelected>>", lambda _e: self.apply_profile_checks())
-        ttk.Button(top, text="Atualizar", command=self.refresh).pack(side="left", padx=3)
         ttk.Button(top, text="Salvar perfil", command=self.save_current_profile).pack(side="left", padx=3)
         ttk.Button(top, text="Novo perfil", command=self.new_profile).pack(side="left", padx=3)
 

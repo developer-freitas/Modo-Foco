@@ -13,7 +13,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-VERSION = "1.5.0.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
+VERSION = "1.5.1.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases?per_page=20"
 
 if getattr(sys, "frozen", False):
@@ -368,6 +368,21 @@ class ModoFoco(tk.Tk):
         # Com o aplicativo aberto tambem confere, a cada 30 minutos:
         # lancou versao nova, a caixinha aparece na hora, sem reabrir.
         self.after(30 * 60 * 1000, self._periodic_update_check)
+        self.after(30 * 1000, self._apply_priority_profile)
+
+    def _apply_priority_profile(self):
+        # Perfil de Prioridade reaplicado a cada 30 segundos: pega
+        # aplicativo que abriu depois, sem brigar a cada 4 segundos
+        # com ajuste manual feito no Gerenciador de Tarefas.
+        try:
+            for lower, level in self.priority_profile.items():
+                row = self.prio_rows.get(lower)
+                if row:
+                    for pid in row[2]:
+                        set_priority(pid, PRIORITY_LEVELS[level])
+        except Exception:
+            pass
+        self.after(30 * 1000, self._apply_priority_profile)
 
     def _periodic_update_check(self):
         threading.Thread(target=self.check_update, args=(True,), daemon=True).start()
@@ -601,6 +616,9 @@ class ModoFoco(tk.Tk):
         dialog.resizable(False, False)
         dialog.transient(self)
         dialog.grab_set()
+        dialog.attributes("-topmost", True)
+        dialog.lift()
+        dialog.focus_force()
         ttk.Label(dialog, padding=(16, 14),
                   text="Quer criar um atalho do Modo Foco na Área de Trabalho?"
                   ).pack()
@@ -939,11 +957,6 @@ class ModoFoco(tk.Tk):
             if signature != getattr(self, "_signature", None):
                 self.refresh(groups=groups, signature=signature, quiet=True)
             self.refresh_priority()
-            for lower, level in self.priority_profile.items():
-                row = self.prio_rows.get(lower)
-                if row:
-                    for pid in row[2]:
-                        set_priority(pid, PRIORITY_LEVELS[level])
         except Exception:
             pass
         self.after(4000, self.auto_refresh)

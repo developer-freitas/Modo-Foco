@@ -16,7 +16,7 @@ conteudo = f"""VSVersionInfo(
       StringStruct('FileDescription', 'Modo Foco'),
       StringStruct('FileVersion', '{versao}'),
       StringStruct('InternalName', 'ModoFoco'),
-      StringStruct('LegalCopyright', 'Copyright (c) 2026 Josue Gabriel Freitas da Silva. Licenca MIT.'),
+      StringStruct('LegalCopyright', 'Copyright (c) 2026 Josue Gabriel Freitas da Silva. PolyForm Noncommercial 1.0.0.'),
       StringStruct('OriginalFilename', 'ModoFoco.exe'),
       StringStruct('ProductName', 'Modo Foco'),
       StringStruct('ProductVersion', '{versao}')])]),

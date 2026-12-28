@@ -1,33 +1,80 @@
 """Atualiza docs/index.html para uma versao nova: seletor, botao de
 baixar e historico. Chamado pelo robo de release; tambem roda na mao:
-python scripts/atualizar_site.py v1.7.3.31 "texto do historico"
+python scripts/atualizar_site.py v1.12.0.39 "texto do historico"
+
+Regras que nao podem quebrar de novo:
+- versao compara por numero, nunca como texto ("1.12" > "1.9" > "1.7");
+- a opcao marcada "(mais nova)" e a de maior versao da lista;
+- o botao principal de baixar aponta para essa mesma opcao;
+- se seletor, botao ou historico nao forem encontrados, o script
+  falha alto em vez de publicar site errado calado.
 """
 import pathlib
 import re
 import sys
 
-def atualizar(html, tag, nota):
-    if f'data-tag="{tag}"' in html:
-        return html
-    url = ("https://github.com/developer-freitas/Modo-Foco/releases/"
-           f"download/{tag}/ModoFoco.zip")
-    # rebaixa a anterior marcada como mais nova
-    html = re.sub(r'(<option data-tag="v[\d.]+" value="[^"]+">v[\d.]+)'
-                  r' \(mais nova\)</option>', r'\1</option>', html, count=1)
-    opcao = (f'<option data-tag="{tag}" value="{url}">'
-             f'{tag} (mais nova)</option>\n      ')
-    html, n = re.subn(r'(<select id="versao"[^>]*>\s*)', r'\1' + opcao,
-                      html, count=1)
-    if not n:
+OPCAO = re.compile(
+    r'<option data-tag="(?P<tag>v[\d.]+)" value="(?P<url>[^"]+)">'
+    r'(?P<rotulo>[^<]*)</option>')
+
+
+def chave_versao(tag):
+    """v1.12.0.39 -> (1, 12, 0, 39). Comparacao numerica, nao de texto."""
+    return tuple(int(parte) for parte in tag.lstrip("v").split("."))
+
+
+def _normalizar_opcoes(html):
+    """Ordena o seletor da maior versao para a menor, marca a maior
+    como (mais nova) e aponta o botao de baixar para ela."""
+    seletor = re.search(r'(<select id="versao"[^>]*>)(.*?)(</select>)',
+                        html, re.S)
+    if not seletor:
         raise SystemExit("seletor de versao nao encontrado")
-    html = re.sub(r'(<a id="baixar" href=")[^"]+(")',
-                  r'\g<1>' + url + r'\g<2>', html, count=1)
-    nota = nota.replace('"', "'").replace("\n", " ").strip()
-    html, n = re.subn(r'(const NOTAS = \{)',
-                      r'\1' + f'"{tag}": "{nota}", ', html, count=1)
+    opcoes = [m.groupdict() for m in OPCAO.finditer(seletor.group(2))]
+    if not opcoes:
+        raise SystemExit("seletor de versao sem opcoes")
+    opcoes.sort(key=lambda o: chave_versao(o["tag"]), reverse=True)
+    linhas = []
+    for i, opcao in enumerate(opcoes):
+        rotulo = re.sub(r"\s*\(mais nova\)\s*$", "", opcao["rotulo"])
+        if i == 0:
+            rotulo += " (mais nova)"
+        linhas.append(f'      <option data-tag="{opcao["tag"]}" '
+                      f'value="{opcao["url"]}">{rotulo}</option>')
+    novo_seletor = (seletor.group(1) + "\n" + "\n".join(linhas)
+                    + "\n    " + seletor.group(3))
+    html = html[:seletor.start()] + novo_seletor + html[seletor.end():]
+    # Botao principal: a classe vem antes do id no HTML real
+    # (<a class="baixar" id="baixar" href=...>), entao a busca aceita
+    # qualquer atributo antes/depois do id. Sem casamento, falha alto:
+    # foi assim que o botao ficou preso numa versao antiga sem ninguem ver.
+    html, n = re.subn(r'(<a\b[^>]*\bid="baixar"[^>]*\bhref=")[^"]+(")',
+                      r"\g<1>" + opcoes[0]["url"] + r"\g<2>", html, count=1)
     if not n:
-        raise SystemExit("historico NOTAS nao encontrado")
+        raise SystemExit("botao de baixar nao encontrado")
     return html
+
+
+def atualizar(html, tag, nota):
+    if f'data-tag="{tag}"' not in html:
+        url = ("https://github.com/developer-freitas/Modo-Foco/releases/"
+               f"download/{tag}/ModoFoco.zip")
+        opcao = (f'<option data-tag="{tag}" value="{url}">'
+                 f'{tag}</option>\n      ')
+        html, n = re.subn(r'(<select id="versao"[^>]*>\s*)',
+                          r"\1" + opcao, html, count=1)
+        if not n:
+            raise SystemExit("seletor de versao nao encontrado")
+    if f'"{tag}":' not in html:
+        nota = nota.replace('"', "'").replace("\n", " ").strip()
+        html, n = re.subn(r"(const NOTAS = \{)",
+                          r"\1" + f'"{tag}": "{nota}", ', html, count=1)
+        if not n:
+            raise SystemExit("historico NOTAS nao encontrado")
+    # Mesmo se a versao ja estava na lista, normaliza ordem, rotulo
+    # "(mais nova)" e botao: rodar de novo conserta site torto.
+    return _normalizar_opcoes(html)
+
 
 if __name__ == "__main__":
     tag, nota = sys.argv[1], sys.argv[2]

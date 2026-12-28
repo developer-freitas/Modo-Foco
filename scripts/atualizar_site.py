@@ -5,17 +5,20 @@ python scripts/atualizar_site.py v1.12.0.39 "texto do historico"
 Regras que nao podem quebrar de novo:
 - versao compara por numero, nunca como texto ("1.12" > "1.9" > "1.7");
 - a opcao marcada "(mais nova)" e a de maior versao da lista;
-- o botao principal de baixar aponta para essa mesma opcao;
-- se seletor, botao ou historico nao forem encontrados, o script
-  falha alto em vez de publicar site errado calado.
+- o botao principal de baixar aponta para o executavel dessa mesma
+  opcao, nunca para o zip quando ha executavel: baixar e abrir, sem
+  extrair nada. O zip fica como opcao secundaria (data-zip na opcao,
+  link discreto no site), so nas versoes que tem zip de verdade;
+- se seletor, botao, link do zip ou historico nao forem encontrados,
+  o script falha alto em vez de publicar site errado calado.
 """
 import pathlib
 import re
 import sys
 
 OPCAO = re.compile(
-    r'<option data-tag="(?P<tag>v[\d.]+)" value="(?P<url>[^"]+)">'
-    r'(?P<rotulo>[^<]*)</option>')
+    r'<option data-tag="(?P<tag>v[\d.]+)" value="(?P<url>[^"]+)"'
+    r'(?: data-zip="(?P<zip>[^"]+)")?>(?P<rotulo>[^<]*)</option>')
 
 
 def chave_versao(tag):
@@ -34,13 +37,24 @@ def _normalizar_opcoes(html):
     if not opcoes:
         raise SystemExit("seletor de versao sem opcoes")
     opcoes.sort(key=lambda o: chave_versao(o["tag"]), reverse=True)
+    for opcao in opcoes:
+        # Opcao antiga apontando para o zip: o executavel da mesma
+        # release vira o caminho principal e o zip desce para opcao
+        # secundaria. Toda release com zip tambem tem executavel
+        # (conferido release a release); versao so com executavel
+        # nao ganha data-zip, para nao inventar link quebrado.
+        if opcao["url"].endswith(".zip"):
+            opcao["zip"] = opcao.get("zip") or opcao["url"]
+            opcao["url"] = opcao["url"][:-len(".zip")] + ".exe"
     linhas = []
     for i, opcao in enumerate(opcoes):
         rotulo = re.sub(r"\s*\(mais nova\)\s*$", "", opcao["rotulo"])
         if i == 0:
             rotulo += " (mais nova)"
+        zip_attr = (f' data-zip="{opcao["zip"]}"'
+                    if opcao.get("zip") else "")
         linhas.append(f'      <option data-tag="{opcao["tag"]}" '
-                      f'value="{opcao["url"]}">{rotulo}</option>')
+                      f'value="{opcao["url"]}"{zip_attr}>{rotulo}</option>')
     novo_seletor = (seletor.group(1) + "\n" + "\n".join(linhas)
                     + "\n    " + seletor.group(3))
     html = html[:seletor.start()] + novo_seletor + html[seletor.end():]
@@ -52,15 +66,29 @@ def _normalizar_opcoes(html):
                       r"\g<1>" + opcoes[0]["url"] + r"\g<2>", html, count=1)
     if not n:
         raise SystemExit("botao de baixar nao encontrado")
+    # Link secundario do zip acompanha a mesma versao do botao; sem
+    # zip na versao mais nova, ele nasce escondido em vez de apontar
+    # para arquivo que nao existe.
+    zip_url = opcoes[0].get("zip") or opcoes[0]["url"]
+    html, n = re.subn(r'(<a\b[^>]*\bid="baixar-zip"[^>]*\bhref=")[^"]+(")',
+                      r"\g<1>" + zip_url + r"\g<2>", html, count=1)
+    if not n:
+        raise SystemExit("link do zip nao encontrado")
+    if opcoes[0].get("zip"):
+        html = re.sub(r'(<a\b[^>]*\bid="baixar-zip"[^>]*?) hidden(>)',
+                      r"\1\2", html, count=1)
+    else:
+        html = re.sub(r'(<a\b[^>]*\bid="baixar-zip"[^>]*?)(>)',
+                      r"\1 hidden\2", html, count=1)
     return html
 
 
 def atualizar(html, tag, nota):
     if f'data-tag="{tag}"' not in html:
-        url = ("https://github.com/developer-freitas/Modo-Foco/releases/"
-               f"download/{tag}/ModoFoco.zip")
-        opcao = (f'<option data-tag="{tag}" value="{url}">'
-                 f'{tag}</option>\n      ')
+        base = ("https://github.com/developer-freitas/Modo-Foco/"
+                f"releases/download/{tag}/ModoFoco")
+        opcao = (f'<option data-tag="{tag}" value="{base}.exe" '
+                 f'data-zip="{base}.zip">{tag}</option>\n      ')
         html, n = re.subn(r'(<select id="versao"[^>]*>\s*)',
                           r"\1" + opcao, html, count=1)
         if not n:

@@ -123,10 +123,6 @@ produto baseado neste código — só com licença comercial escrita do
 autor. Para pedir, fale com o autor pelo
 [GitHub](https://github.com/developer-freitas).
 
-As versões até a v1.11.0.37 saíram com licença MIT, e quem baixou
-aquelas versões mantém os direitos da MIT sobre elas. A regra nova vale
-para o código a partir desta mudança e para as próximas versões.
-
 
 ## Privacidade
 

@@ -71,10 +71,19 @@ jobs:
           Set-Content modo_foco.pyw $codigo -Encoding utf8
           [IO.File]::WriteAllBytes("modo_foco.ico", [Convert]::FromBase64String((Get-Content modo_foco.ico.b64 -Raw)))
           python scripts/gerar_metadados.py "${{ steps.versao.outputs.versao }}"
-          pyinstaller --windowed --icon=modo_foco.ico --version-file version_info.txt --add-data "modo_foco.ico;." --name ModoFoco modo_foco.pyw
-          Compress-Archive -Path dist/ModoFoco/* -DestinationPath dist/ModoFoco.zip
-          pyinstaller --onefile --windowed --icon=modo_foco.ico --version-file version_info.txt --add-data "modo_foco.ico;." --name ModoFocoUnico modo_foco.pyw
-          Move-Item dist/ModoFocoUnico.exe dist/ModoFoco.exe
+          # Aplicativo de verdade, em pasta com _internal: esse
+          # pacote vai DENTRO do executavel visivel, nunca do
+          # lado dele. Na primeira abertura o lancador monta as
+          # pecas em %APPDATA%\ModoFoco\_internal e abre de la;
+          # nas seguintes, reutiliza sem extrair de novo.
+          pyinstaller --windowed --icon=modo_foco.ico --version-file version_info.txt --add-data "modo_foco.ico;." --name ModoFoco --distpath dist/interno modo_foco.pyw
+          Compress-Archive -Path dist/interno/ModoFoco/* -DestinationPath modo-foco-pacote.zip
+          # Executavel visivel: lancador leve, sem interface, com
+          # o pacote dentro. E o unico arquivo que a pessoa ve.
+          pyinstaller --onefile --windowed --icon=modo_foco.ico --version-file version_info.txt --add-data "modo-foco-pacote.zip;." --name ModoFoco lancador.py
+          # O zip da release leva SO o executavel visivel: nada
+          # de _internal do lado dele na pasta da pessoa.
+          Compress-Archive -Path dist/ModoFoco.exe -DestinationPath dist/ModoFoco.zip
 
       - name: Conferir arquivos gerados
         if: steps.existe.outputs.existe == 'nao'
@@ -97,7 +106,7 @@ jobs:
         shell: pwsh
         run: |
           $proibido = 'teste-limitador|teste-perfil|test_modo_foco'
-          $naPasta = Get-ChildItem dist/ModoFoco -Recurse -File |
+          $naPasta = Get-ChildItem dist/interno/ModoFoco -Recurse -File |
             Where-Object { $_.Name -match $proibido }
           if ($naPasta) { throw "Arquivo de teste no pacote: $($naPasta.FullName -join ', ')" }
           Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -105,8 +114,22 @@ jobs:
           try {
             $noZip = $zip.Entries | Where-Object { $_.FullName -match $proibido }
             if ($noZip) { throw "Arquivo de teste no zip: $($noZip.FullName -join ', ')" }
+            # Pasta visivel limpa: o zip so pode levar o
+            # executavel visivel, sem _internal do lado dele.
+            $nomes = @($zip.Entries | ForEach-Object { $_.FullName })
+            if ($nomes.Count -ne 1 -or $nomes[0] -ne 'ModoFoco.exe') {
+              throw "Zip da release tem que levar so ModoFoco.exe, levou: $($nomes -join ', ')"
+            }
           } finally { $zip.Dispose() }
-          Write-Host "Pacote limpo: nenhum arquivo de teste na instalacao."
+          $pacote = [IO.Compression.ZipFile]::OpenRead((Resolve-Path modo-foco-pacote.zip))
+          try {
+            $noPacote = $pacote.Entries | Where-Object { $_.FullName -match $proibido }
+            if ($noPacote) { throw "Arquivo de teste no pacote interno: $($noPacote.FullName -join ', ')" }
+            if (-not ($pacote.Entries | Where-Object { $_.FullName -eq 'ModoFoco.exe' })) {
+              throw "Pacote interno sem o aplicativo dentro."
+            }
+          } finally { $pacote.Dispose() }
+          Write-Host "Pacote limpo: nenhum arquivo de teste e zip so com o executavel visivel."
 
       - name: Publicar release
         if: steps.existe.outputs.existe == 'nao'
@@ -118,7 +141,7 @@ jobs:
           ## O que mudou
           ${{ github.event.head_commit.message }}
 
-          Baixe o ModoFoco.zip abaixo, extraia a pasta e abra o ModoFoco.exe ou pela pagina do projeto. Quem ja tem o Modo Foco recebe a oferta de atualizar ao abrir, com os perfis preservados.
+          Baixe o ModoFoco.zip abaixo, extraia e abra o ModoFoco.exe ou pela pagina do projeto. E um arquivo so: as pecas internas moram na pasta de dados do usuario do Windows, junto dos perfis. Quem ja tem o Modo Foco recebe a oferta de atualizar ao abrir, com os perfis preservados.
           "@
           gh release create "v${{ steps.versao.outputs.versao }}" dist/ModoFoco.zip dist/ModoFoco.exe --title "Modo Foco v${{ steps.versao.outputs.versao }}" --notes $notas
 

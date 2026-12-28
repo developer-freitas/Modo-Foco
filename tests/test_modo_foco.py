@@ -1908,7 +1908,11 @@ class TestPopupCopiasAntigas(unittest.TestCase):
         # pacote; mencionar para barrar nao e empacotar.
         self.assertIn("Conferir pacote sem arquivos de teste",
                       workflow)
-        self.assertIn("--name ModoFoco modo_foco.pyw", workflow)
+        # Pacote interno do aplicativo e lancador visivel:
+        # nenhum dos dois empacota arquivo de teste.
+        self.assertIn("--name ModoFoco --distpath dist/interno "
+                      "modo_foco.pyw", workflow)
+        self.assertIn("--name ModoFoco lancador.py", workflow)
         with open(os.path.join(ROOT, "docs", "index.html"),
                   encoding="utf-8") as fh:
             site = fh.read()

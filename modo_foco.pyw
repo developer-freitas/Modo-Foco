@@ -2,6 +2,7 @@
 # Modo Foco do Josue - perfis de aplicativos permitidos no Windows.
 # Sem dependencias externas: so biblioteca padrao do Python 3.
 # Release so sai com a suite de testes verde: porteiro no workflow.
+# Desinstalar e limpar sao botoes separados em Configuracoes.
 import ctypes
 import ctypes.wintypes as wt
 import json

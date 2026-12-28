@@ -4,7 +4,7 @@ Aplicativo para Windows que deixa rodando só o que você deixar. Feito para jog
 
 Você escolhe um perfil, marca o que **pode** rodar e clica no botão azul **ATIVAR FOCO**. O resto fecha. Para voltar ao normal, clica no mesmo botão, agora vermelho: **DESATIVAR FOCO**. Ele restaura o plano de energia e reabre o que tinha fechado, se você quiser.
 
-**[Baixar o Modo Foco](https://developer-freitas.github.io/Modo-Foco/)** — página de download com seletor de versão, avisos e o histórico completo de cada versão, com o que mudou e a dificuldade de cada uma. Pacote pronto para Windows, sem instalar nada. Versão atual: **v1.12**.
+**[Baixar o Modo Foco](https://developer-freitas.github.io/Modo-Foco/)** — página de download com seletor de versão, avisos e o histórico completo de cada versão, com o que mudou e a dificuldade de cada uma. Pacote pronto para Windows, sem instalar nada. Versão atual: **v1.13**.
 
 ## O que ele faz
 
@@ -47,7 +47,8 @@ Você escolhe um perfil, marca o que **pode** rodar e clica no botão azul **ATI
 - Oferecer ativar o foco quando um jogo abrir.
 - Fechar de novo quem reabrir durante o foco, com limite de memória e número máximo de fechamentos, incluindo valor personalizado.
 - Perguntar atualização com o aplicativo aberto, com tempo escolhível ou personalizado, e opção de não perguntar mais daquela versão, que persiste entre aberturas.
-- **Minimizar para os ícones ocultos**, com duplo clique para abrir e menu no botão direito: Abrir o Modo Foco, Configurações, Ativar/Desativar foco e Fechar.
+- **Minimizar fica na barra de tarefas; fechar vai para os ícones ocultos** e o Modo Foco continua rodando, do jeito que você já conhece. Duplo clique no ícone abre de volta e o botão direito tem Abrir o Modo Foco, Configurações, Ativar/Desativar foco e Fechar, que é sair de verdade. Quem preferir o outro jeito desliga o fechar para os ícones ocultos ou liga o minimizar para eles, em Configurações. Quem já tinha escolhido minimizar para os ícones ocultos mantém a escolha.
+- **Limpar perfis e configurações** e **Desinstalar o Modo Foco**, botões vermelhos separados em Configurações: Limpar apaga só perfis e configurações e deixa o aplicativo como novo, continuando instalado; Desinstalar tira de vez peças internas, atalhos, perfis, configurações e o executável visível. Os dois explicam o que sai, pedem confirmação antes e mandam tudo para a Lixeira, recuperável. Nada é apagado sem confirmação e perfil nunca sai em silêncio.
 - **Texto que se ajusta à janela**: encolher a janela faz a palavra que não cabe descer para a linha de baixo, em todas as abas, sem cortar o texto na lateral.
 - **Caixas de texto validadas**: caixa de número só aceita número, na digitação e ao colar. Letra onde só entra número simplesmente não entra, e valor fora da faixa é corrigido ao sair do campo.
 
@@ -57,7 +58,7 @@ Você escolhe um perfil, marca o que **pode** rodar e clica no botão azul **ATI
 
 ### Atualização e atalho
 
-- **Atualização própria com permissão**: ao abrir, sempre pergunta se quer atualizar quando sai versão nova. Com o aplicativo aberto, pergunta no intervalo que você escolher, com opção de silenciar aquela versão. Ao aceitar, baixa o pacote, troca os arquivos e reabre, preservando perfis e configurações. Nunca atualiza calado. Perfis, prioridades e configurações moram na **pasta de dados do usuário do Windows** (`%APPDATA%\ModoFoco`), fora da pasta do aplicativo: na pasta fica só o executável e o `_internal`, e atualizar nunca apaga perfil nenhum, porque o dado nem está lá. Na primeira abertura depois dessa mudança, o que estava na pasta antiga é copiado para o lugar novo sem apagar o antigo, que fica como reserva; se os dois lugares tiverem arquivo, o lugar novo manda. Com a migração conferida, um aviso curto explica a casa nova e pergunta se quer excluir as cópias antigas da pasta do aplicativo para deixar a pasta limpa: excluir manda só essas cópias conhecidas para a Lixeira, recuperável, e manter lembra a escolha sem perguntar de novo a cada abertura. Dá para limpar depois em **Configurações → Limpar cópias antigas da pasta**. Durante o foco o aviso espera desativar, para não aparecer no meio do jogo.
+- **Atualização própria com permissão**: ao abrir, sempre pergunta se quer atualizar quando sai versão nova. Com o aplicativo aberto, pergunta no intervalo que você escolher, com opção de silenciar aquela versão. Ao aceitar, baixa o pacote, troca os arquivos e reabre, preservando perfis e configurações. Nunca atualiza calado. Perfis, prioridades e configurações moram na **pasta de dados do usuário do Windows** (`%APPDATA%\ModoFoco`), fora da pasta do aplicativo: na pasta visível fica só o executável, as peças internas (`_internal`) moram junto dos dados na pasta de dados do usuário e são montadas na primeira abertura, e atualizar nunca apaga perfil nenhum, porque o dado nem está lá. Na primeira abertura depois dessa mudança, o que estava na pasta antiga é copiado para o lugar novo sem apagar o antigo, que fica como reserva; se os dois lugares tiverem arquivo, o lugar novo manda. Com a migração conferida, um aviso curto explica a casa nova e pergunta se quer excluir as cópias antigas da pasta do aplicativo para deixar a pasta limpa: excluir manda só essas cópias conhecidas para a Lixeira, recuperável, e manter lembra a escolha sem perguntar de novo a cada abertura. Dá para limpar depois em **Configurações → Limpar cópias antigas da pasta**. Durante o foco o aviso espera desativar, para não aparecer no meio do jogo.
 - **Atalho na Área de Trabalho**: toda abertura confere se há atalho ou fixado na barra de tarefas. Se não houver, pergunta com Sim, Não e Não perguntar novamente. Atalho existente é corrigido para o executável atual.
 
 ## Segurança
@@ -74,7 +75,7 @@ O risco que sobra é fechar aplicativo com trabalho não salvo. Por isso há con
 
 ### Executável
 
-Baixe pela [página do Modo Foco](https://developer-freitas.github.io/Modo-Foco/), escolhendo a versão no seletor, ou direto da [última release](https://github.com/developer-freitas/Modo-Foco/releases/latest/download/ModoFoco.zip). Extraia o pacote numa pasta e abra o `ModoFoco.exe`. Para trocar de versão, extraia por cima da pasta atual: substitui por completo e seus perfis ficam como estão, porque eles moram na pasta de dados do usuário do Windows (`%APPDATA%\ModoFoco`), fora da pasta do aplicativo. Não precisa instalar Python. Se o Windows mostrar "aplicativo não reconhecido", clique em **Mais informações → Executar assim mesmo**.
+Baixe pela [página do Modo Foco](https://developer-freitas.github.io/Modo-Foco/), escolhendo a versão no seletor, ou direto da [última release](https://github.com/developer-freitas/Modo-Foco/releases/latest/download/ModoFoco.zip). Extraia e abra o `ModoFoco.exe`: é um arquivo só. Na primeira abertura ele monta as peças internas na pasta de dados do usuário do Windows (`%APPDATA%\ModoFoco\_internal`), junto dos perfis, e nas seguintes abre direto de lá, sem pasta `_internal` do lado do executável. Se você mover só o executável para outro computador ou apagar as peças, a próxima abertura monta tudo de novo sozinha. Para trocar de versão, extraia por cima do executável atual: seus perfis ficam como estão, porque eles moram fora das peças. Apagar o executável pela pasta não apaga perfil nenhum; para sair de vez, use Desinstalar em Configurações; para começar do zero sem desinstalar, use Limpar perfis e configurações. Não precisa instalar Python. Se o Windows mostrar "aplicativo não reconhecido", clique em **Mais informações → Executar assim mesmo**.
 
 ### Pelo código
 
@@ -90,7 +91,7 @@ pythonw modo_foco.pyw
 python -m unittest discover -s tests
 ```
 
-Os testes rodam sem Windows e sem abrir janela, cobrindo a lista fechada, o agrupamento, a comparação de versão, os níveis de prioridade, o silêncio de atualização, a estimativa de RAM, a detecção de jogo, a vigilância durante o foco, as páginas dentro de aplicativos (WebView2), o limite do limitador de CPU por núcleo e por porcentagem, a quebra de texto conforme a janela, a validação das caixas de texto, o corte de nome longo, a migração dos dados para a pasta do usuário, o aviso de limpar as cópias antigas só com migração conferida e a exportação/importação de perfil com arquivo inválido recusado. O robô de testes roda a cada envio.
+Os testes rodam sem Windows e sem abrir janela, cobrindo a lista fechada, o agrupamento, a comparação de versão, os níveis de prioridade, o silêncio de atualização, a estimativa de RAM, a detecção de jogo, a vigilância durante o foco, as páginas dentro de aplicativos (WebView2), o limite do limitador de CPU por núcleo e por porcentagem, a quebra de texto conforme a janela, a validação das caixas de texto, o corte de nome longo, a migração dos dados para a pasta do usuário, o aviso de limpar as cópias antigas só com migração conferida, a exportação/importação de perfil com arquivo inválido recusado, a montagem das peças internas na pasta de dados pelo lançador, os planos dos botões vermelhos de limpar e desinstalar e o comportamento novo de minimizar e fechar. O robô de testes roda a cada envio.
 
 ## Gerar o executável
 
@@ -101,6 +102,7 @@ py -m PyInstaller --windowed --icon=modo_foco.ico --add-data "modo_foco.ico;." -
 ## Estrutura
 
 - `modo_foco.pyw` — aplicativo inteiro, interface tkinter e chamadas Win32 via ctypes.
+- `lancador.py` — executável visível: monta as peças internas em `%APPDATA%\ModoFoco\_internal` na primeira abertura e abre o aplicativo de lá.
 - `tests/test_modo_foco.py` — testes automatizados.
 - `%APPDATA%\ModoFoco\perfis.json` — perfis salvos, na pasta de dados do usuário do Windows.
 - `%APPDATA%\ModoFoco\prioridades.json` — perfis de prioridade e vínculos salvos.

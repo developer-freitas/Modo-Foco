@@ -17,19 +17,30 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-VERSION = "1.12.0.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
+VERSION = "1.13.0.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases?per_page=20"
 
 if getattr(sys, "frozen", False):
-    APP_DIR = os.path.dirname(os.path.abspath(sys.executable))
+    # O executavel que a pessoa ve e o lancador; o aplicativo de
+    # verdade roda das pecas montadas na pasta de dados. Quem
+    # manda em atalho, atualizacao e pasta limpa e o executavel
+    # visivel, que o lancador entrega por variavel de ambiente.
+    # Sem ela (versao antiga em pasta, com _internal do lado),
+    # o executavel atual e o visivel, como sempre foi.
+    EXECUTAVEL_VISIVEL = os.path.abspath(
+        os.environ.get("MODOFOCO_EXECUTAVEL_VISIVEL")
+        or sys.executable)
+    APP_DIR = os.path.dirname(EXECUTAVEL_VISIVEL)
 else:
+    EXECUTAVEL_VISIVEL = None
     APP_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # Dados do usuario (perfis, prioridades, configuracoes, estado e
 # log) moram na pasta de dados do usuario do Windows
-# (%APPDATA%\ModoFoco), nao na pasta do aplicativo: na pasta fica
-# so o executavel e o _internal, e atualizar o aplicativo nunca
-# apaga perfil de ninguem, porque o dado nem esta la.
+# (%APPDATA%\ModoFoco), nao na pasta do aplicativo. As pecas
+# internas (_internal) moram la tambem, montadas pelo lancador:
+# na pasta visivel fica so o executavel, e atualizar nunca apaga
+# perfil de ninguem, porque o dado nem esta la.
 ARQUIVOS_DADOS = ("perfis.json", "prioridades.json",
                   "configuracoes.json", "estado.json",
                   "icone-oculto.log")
@@ -271,6 +282,167 @@ def excluir_copias_antigas(pasta_app, pasta_usuario, nomes,
                 "O resto foi para a Lixeira e seus perfis "
                 "continuam no lugar novo.")
     return excluidos, nao_excluidos + ficaram, erro
+
+
+def comportamento_janela(config):
+    """Como minimizar e fechar se comportam, com o padrao novo.
+
+    Padrao: minimizar fica na barra de tarefas; fechar no X vai
+    para os icones ocultos e o Modo Foco continua rodando, do
+    jeito que a pessoa ja conhece de aplicativo de conversa.
+    Quem ja tinha escolhido minimizar para os icones ocultos
+    mantem a escolha: a chave antiga continua valendo e nada
+    muda em silencio. Fechar para os icones ocultos so desliga
+    se a pessoa desligar na aba Configuracoes."""
+    config = config if isinstance(config, dict) else {}
+    return {
+        "minimizar_ocultos": bool(
+            config.get("minimizar_ocultos", False)),
+        "fechar_ocultos": bool(
+            config.get("fechar_ocultos", True)),
+    }
+
+
+def pasta_pecas_internas(pasta_dados):
+    """Onde as pecas internas moram: _internal junto dos dados."""
+    if not pasta_dados:
+        return None
+    return os.path.join(pasta_dados, "_internal")
+
+
+def plano_remocao_completa(pasta_dados, apagar_dados=False,
+                           atalhos=()):
+    """O que o botao vermelho pode mandar para a Lixeira.
+
+    So caminho conhecido e dentro do lugar certo: a pasta de
+    pecas internas dentro da pasta de dados, os arquivos de
+    dado conhecidos (so se a pessoa escolher apagar tudo) e
+    atalhos conhecidos do Modo Foco. Nada fora disso entra,
+    mesmo que alguem monte a lista errado. Devolve so o que
+    existe agora, sem repetir."""
+    if not pasta_dados:
+        return []
+    pasta_dados = os.path.abspath(pasta_dados)
+    candidatos = [pasta_pecas_internas(pasta_dados)]
+    if apagar_dados:
+        candidatos += [os.path.join(pasta_dados, nome)
+                       for nome in ARQUIVOS_DADOS]
+    for atalho in atalhos or ():
+        if os.path.basename(str(atalho)).lower() == \
+                "modo foco.lnk":
+            candidatos.append(str(atalho))
+    plano = []
+    for caminho in candidatos:
+        if not caminho:
+            continue
+        caminho = os.path.abspath(caminho)
+        dentro = caminho == pasta_dados or caminho.startswith(
+            pasta_dados + os.sep)
+        atalho_conhecido = os.path.basename(caminho).lower() == \
+            "modo foco.lnk"
+        if not dentro and not atalho_conhecido:
+            continue
+        if caminho == pasta_dados:
+            continue
+        if os.path.exists(caminho) and caminho not in plano:
+            plano.append(caminho)
+    return plano
+
+
+def plano_limpeza_dados(pasta_dados):
+    """O que o botao Limpar pode mandar para a Lixeira.
+
+    So os arquivos de dado conhecidos dentro da pasta de
+    dados: perfis, prioridades, configuracoes, estado e
+    registro. Pecas internas, atalhos e executavel ficam:
+    limpar e formatar o aplicativo, nao desinstalar."""
+    if not pasta_dados:
+        return []
+    pasta_dados = os.path.abspath(pasta_dados)
+    plano = []
+    for nome in ARQUIVOS_DADOS:
+        caminho = os.path.join(pasta_dados, nome)
+        if os.path.exists(caminho) and caminho not in plano:
+            plano.append(caminho)
+    return plano
+
+
+def plano_desinstalacao(pasta_dados, atalhos=()):
+    """Desinstalar de verdade: pecas, atalhos e todos os dados."""
+    return plano_remocao_completa(
+        pasta_dados, apagar_dados=True, atalhos=atalhos)
+
+
+def executavel_para_desinstalar(caminho):
+    """Executavel visivel que o ajudante pode mandar para a
+    Lixeira depois que o aplicativo fechar: so o ModoFoco.exe
+    conhecido, nunca outro arquivo que alguem aponte."""
+    if not caminho:
+        return None
+    caminho = os.path.abspath(str(caminho))
+    if os.path.basename(caminho).lower() != "modofoco.exe":
+        return None
+    return caminho if os.path.exists(caminho) else None
+
+
+def _aspas_powershell(texto):
+    return "'" + str(texto).replace("'", "''") + "'"
+
+
+def script_remocao_apos_fechar(pid, caminhos):
+    """Ajudante que espera o Modo Foco fechar e manda as pecas
+    para a Lixeira.
+
+    As pecas internas estao em uso enquanto o aplicativo esta
+    aberto, entao nao da para excluir na hora do clique: este
+    ajudante espera o processo terminar e so entao manda cada
+    caminho conhecido para a Lixeira, recuperavel, nunca apagar
+    permanente. Caminho que nao sair fica onde estava, sem
+    travar nada; abrir o Modo Foco de novo remonta as pecas."""
+    lista = ", ".join(_aspas_powershell(c) for c in caminhos)
+    return (
+        "$ErrorActionPreference = 'SilentlyContinue'\r\n"
+        f"$pidAlvo = {int(pid)}\r\n"
+        "for ($i = 0; $i -lt 120; $i++) {\r\n"
+        "  if (-not (Get-Process -Id $pidAlvo "
+        "-ErrorAction SilentlyContinue)) { break }\r\n"
+        "  Start-Sleep -Milliseconds 500\r\n"
+        "}\r\n"
+        "Start-Sleep -Milliseconds 500\r\n"
+        "Add-Type -TypeDefinition @'\r\n"
+        "using System;\r\n"
+        "using System.Runtime.InteropServices;\r\n"
+        "public static class LixeiraModoFoco {\r\n"
+        "  [StructLayout(LayoutKind.Sequential, "
+        "CharSet = CharSet.Unicode)]\r\n"
+        "  public struct Operacao {\r\n"
+        "    public IntPtr hwnd; public uint wFunc;\r\n"
+        "    public string pFrom; public string pTo;\r\n"
+        "    public ushort fFlags;\r\n"
+        "    public bool fAnyOperationsAborted;\r\n"
+        "    public IntPtr hNameMappings;\r\n"
+        "    public string lpszProgressTitle;\r\n"
+        "  }\r\n"
+        "  [DllImport(\"shell32.dll\", "
+        "CharSet = CharSet.Unicode)]\r\n"
+        "  public static extern int SHFileOperationW("
+        "ref Operacao op);\r\n"
+        "  public static void Mandar(string caminho) {\r\n"
+        "    Operacao op = new Operacao();\r\n"
+        "    op.wFunc = 0x0003;\r\n"
+        "    op.pFrom = caminho + \"\\0\\0\";\r\n"
+        "    op.fFlags = 0x0040 | 0x0010 | 0x0004 | 0x0400;\r\n"
+        "    SHFileOperationW(ref op);\r\n"
+        "  }\r\n"
+        "}\r\n"
+        "'@\r\n"
+        f"foreach ($caminho in @({lista})) {{\r\n"
+        "  if (Test-Path -LiteralPath $caminho) {\r\n"
+        "    [LixeiraModoFoco]::Mandar($caminho)\r\n"
+        "  }\r\n"
+        "}\r\n"
+        "Remove-Item -LiteralPath $PSCommandPath -Force\r\n"
+    )
 
 
 DATA_DIR, AVISO_PASTA_DADOS, ARQUIVOS_MIGRADOS = preparar_pasta_dados(
@@ -1576,6 +1748,8 @@ TITULOS_EXPLICACOES = {
     "config_jogo_abrir": "Quando um jogo abrir",
     "config_icones_ocultos": "Ícones ocultos",
     "config_copias_antigas": "Cópias antigas na pasta",
+    "config_desinstalar": "Desinstalar o Modo Foco",
+    "config_limpar_dados": "Limpar perfis e configurações",
     "cpu_como_trabalha": "Como o limitador trabalha",
     "cpu_desligado_padrao": "Desligado é o padrão",
     "cpu_limite_aplicativo": "Limite por aplicativo",
@@ -1658,6 +1832,23 @@ def abrir_site_modo_foco():
 
 
 NOVIDADES = (
+    ("v1.13", (
+        ("Pasta só com o executável",
+         "Na pasta visível fica só o ModoFoco.exe. As peças "
+         "internas moram escondidas na pasta de dados do "
+         "usuário, junto dos perfis, e se montam sozinhas na "
+         "primeira abertura, mesmo depois de atualizar."),
+        ("Desinstalar e limpar, separados",
+         "Em Configurações, Desinstalar tira o Modo Foco de "
+         "vez, com peças, atalhos e perfis. Limpar apaga só "
+         "perfis e configurações e deixa o aplicativo como "
+         "novo. Os dois perguntam antes e mandam para a "
+         "Lixeira."),
+        ("Minimizar e fechar",
+         "Minimizar fica na barra de tarefas. Fechar no X vai "
+         "para os ícones ocultos e o Modo Foco continua "
+         "rodando; sair de verdade é pelo menu do ícone."),
+    )),
     ("v1.12", (
         ("Perfis mudaram de casa",
          "Perfis e configurações agora moram na pasta de dados "
@@ -1700,19 +1891,6 @@ NOVIDADES = (
          "assunto e a linguagem ficou simples. O aviso do "
          "Indefinidamente abre sozinho ao escolher a opção e "
          "fecha ao sair dela."),
-    )),
-    ("v1.9.0.35", (
-        ("Perfis de prioridade com nome",
-         "Dá para salvar conjuntos de prioridade com nome, com "
-         "seletor, salvar, novo e excluir, e ligar cada um a "
-         "vários perfis de foco, e o contrário também."),
-        ("Barra de tarefas quieta",
-         "Durante o foco a barra de tarefas fica quieta, sem "
-         "pesquisa e Widgets chamando o Edge de volta. Ao "
-         "desativar, tudo volta ao normal."),
-        ("Foco ativa mesmo sem nada para fechar",
-         "Se já estiver tudo limpo, o foco liga do mesmo jeito, "
-         "com vigilância, energia e prioridade valendo."),
     )),
 )
 
@@ -3595,23 +3773,46 @@ class ModoFoco(tk.Tk):
         self.tray_state = {"active": bool(getattr(self, "focus_active", False))}
         self.tray = None
         self.bind("<Unmap>", self._on_minimize)
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
         self._games_seen = set()
         threading.Thread(target=self._hotkey_worker, daemon=True).start()
         self.after(300, self._poll_tray)
 
+    def _mostrar_nos_ocultos(self):
+        self.withdraw()
+        if self.tray is None:
+            icon = next((c for c in (
+                os.path.join(getattr(sys, "_MEIPASS", APP_DIR),
+                             "modo_foco.ico"),
+                os.path.join(APP_DIR, "modo_foco.ico"))
+                if os.path.exists(c)), "")
+            self.tray = TrayIcon(self.tray_events, icon,
+                                 self.tray_state)
+
     def _on_minimize(self, _event=None):
-        # Minimizar manda para os icones ocultos, se a opcao estiver
-        # ligada nas Configuracoes. Fechar no X continua fechando.
+        # Padrao novo: minimizar fica na barra de tarefas, como
+        # a pessoa ja espera. So some para os icones ocultos se
+        # ela ligou essa opcao nas Configuracoes.
         config = getattr(self, "config", None) or self.load_config()
-        if self.state() == "iconic" and config.get("minimizar_ocultos"):
-            self.withdraw()
-            if self.tray is None:
-                icon = next((c for c in (
-                    os.path.join(APP_DIR, "modo_foco.ico"),
-                    os.path.join(getattr(sys, "_MEIPASS", APP_DIR),
-                                 "modo_foco.ico"))
-                    if os.path.exists(c)), "")
-                self.tray = TrayIcon(self.tray_events, icon, self.tray_state)
+        comportamento = comportamento_janela(config)
+        if self.state() == "iconic" and \
+                comportamento["minimizar_ocultos"]:
+            self._mostrar_nos_ocultos()
+
+    def _on_close(self):
+        # Fechar no X vai para os icones ocultos e continua
+        # rodando (padrao novo): o foco, a vigilancia e o
+        # limitador nao param porque a janela fechou. Sair de
+        # verdade e pelo menu do icone, em Fechar. Quem desligar
+        # a opcao nas Configuracoes volta ao fechar de verdade.
+        config = getattr(self, "config", None) or self.load_config()
+        if comportamento_janela(config)["fechar_ocultos"]:
+            self._mostrar_nos_ocultos()
+            return
+        if self.tray is not None:
+            self.tray.remove()
+            self.tray = None
+        self.destroy()
 
     def _hotkey_worker(self):
         # Atalho global Ctrl+Alt+F: liga/desliga o foco de qualquer
@@ -3770,8 +3971,10 @@ class ModoFoco(tk.Tk):
                          daemon=True).start()
 
     def do_update(self, url):
-        # Pacote em pasta (.zip): nada de extrair DLL em pasta temporaria
-        # a cada abertura, que era a causa do erro "Failed to load Python DLL".
+        # Pacote novo e so o executavel visivel (o lancador, com
+        # o aplicativo dentro dele). Ao reabrir, ele monta as
+        # pecas novas na pasta de dados e limpa as antigas;
+        # perfis e configuracoes nao sao tocados.
         try:
             import tempfile
             import urllib.request
@@ -3795,7 +3998,8 @@ class ModoFoco(tk.Tk):
                 if "ModoFoco.exe" in arquivos:
                     origem = raiz
                     break
-            current = os.path.join(APP_DIR, "ModoFoco.exe")
+            current = EXECUTAVEL_VISIVEL or os.path.join(
+                APP_DIR, "ModoFoco.exe")
             bat = os.path.join(tempfile.gettempdir(), "modofoco-atualizar.bat")
             with open(bat, "w", encoding="ascii") as fh:
                 fh.write("@echo off\r\n"
@@ -3806,6 +4010,12 @@ class ModoFoco(tk.Tk):
                          "timeout /t 2 /nobreak >nul\r\n"
                          "goto tentar\r\n"
                          ")\r\n"
+                         # Versao antiga em pasta deixava _internal
+                         # do lado do executavel. O pacote novo e
+                         # so o executavel visivel e as pecas moram
+                         # na pasta de dados: o _internal antigo da
+                         # pasta visivel sai, perfil nao e tocado.
+                         f'rmdir /s /q "{APP_DIR}\\_internal" >nul 2>nul\r\n' 
                          "timeout /t 2 /nobreak >nul\r\n"
                          f'start "" "{current}"\r\n'
                          f'rmdir /s /q "{destino}"\r\n'
@@ -3858,8 +4068,10 @@ class ModoFoco(tk.Tk):
             for path in (shortcut, pinned):
                 if os.path.exists(path):
                     try:
-                        old = self.write_shortcut(path, sys.executable, "")
-                        if old and os.path.abspath(sys.executable) not in old:
+                        old = self.write_shortcut(
+                            path, EXECUTAVEL_VISIVEL, "")
+                        if old and os.path.abspath(
+                                EXECUTAVEL_VISIVEL) not in old:
                             self.write_log(
                                 "Atalho antigo corrigido para esta versao.")
                     except Exception:
@@ -3882,7 +4094,7 @@ class ModoFoco(tk.Tk):
         if resposta != "sim":
             return
         if getattr(sys, "frozen", False):
-            target, arguments = sys.executable, ""
+            target, arguments = EXECUTAVEL_VISIVEL, ""
         else:
             target = sys.executable.replace("python.exe", "pythonw.exe")
             arguments = f'"{os.path.abspath(__file__)}"'
@@ -4671,18 +4883,32 @@ class ModoFoco(tk.Tk):
                  "confirmação de ativar aparece na hora. "
                  "Atalho no teclado: Ctrl+Alt+F liga e desliga o "
                  "foco de qualquer lugar.")
+        comportamento = comportamento_janela(self.config)
+        self.close_tray_var = tk.BooleanVar(
+            value=comportamento["fechar_ocultos"])
+        ttk.Checkbutton(
+            tab, variable=self.close_tray_var,
+            text="Fechar vai para os ícones ocultos",
+            command=self.save_config).pack(
+                anchor="w", padx=12, pady=(14, 2))
         self.tray_var = tk.BooleanVar(
-            value=bool(self.config.get("minimizar_ocultos", False)))
+            value=comportamento["minimizar_ocultos"])
         ttk.Checkbutton(
             tab, variable=self.tray_var,
             text="Minimizar para os ícones ocultos",
-            command=self.save_config).pack(anchor="w", padx=12, pady=(14, 2))
+            command=self.save_config).pack(
+                anchor="w", padx=12, pady=(6, 2))
         self._rotulo_explicativo(
             tab, chave="config_icones_ocultos", margem=74,
-            text="Minimizar esconde a janela e deixa o Modo Foco nos "
-                 "ícones ocultos, perto do relógio. Duplo clique no "
-                 "ícone abre de volta; o botão direito tem Abrir, "
-                 "Configurações, Ativar ou Desativar foco e Fechar.")
+            text="Do jeito que você já conhece: minimizar fica na "
+                 "barra de tarefas; fechar no X vai para os ícones "
+                 "ocultos, perto do relógio, e o Modo Foco continua "
+                 "rodando. Duplo clique no ícone abre de volta; o "
+                 "botão direito tem Abrir, Configurações, Ativar ou "
+                 "Desativar foco e Fechar, que é sair de verdade. "
+                 "Se preferir o outro jeito, desligue o fechar "
+                 "para os ícones ocultos ou ligue o minimizar "
+                 "para eles.")
         ttk.Button(
             tab, text="Limpar cópias antigas da pasta",
             command=lambda: self._oferecer_limpeza_copias_antigas(
@@ -4696,6 +4922,239 @@ class ModoFoco(tk.Tk):
                  "aplicativo, este botão pergunta se quer mandar "
                  "para a Lixeira. Sem cópia antiga, ele só avisa "
                  "que a pasta já está limpa.")
+        ttk.Button(
+            tab, text="Limpar perfis e configurações",
+            style="Danger.TButton",
+            command=self._limpar_dados).pack(
+                anchor="w", padx=12, pady=(18, 2))
+        self._rotulo_explicativo(
+            tab, chave="config_limpar_dados", margem=74,
+            text="Apaga só perfis e configurações, mandando "
+                 "para a Lixeira, e deixa o Modo Foco como novo, "
+                 "igual à primeira abertura. O aplicativo "
+                 "continua instalado, com peças e atalhos no "
+                 "lugar. Nada é apagado sem você confirmar.")
+        ttk.Button(
+            tab, text="Desinstalar o Modo Foco",
+            style="Danger.TButton",
+            command=self._desinstalar).pack(
+                anchor="w", padx=12, pady=(14, 2))
+        self._rotulo_explicativo(
+            tab, chave="config_desinstalar", margem=74,
+            text="Desinstala de verdade: remove peças internas, "
+                 "atalhos, perfis e configurações, mandando "
+                 "para a Lixeira, e o executável visível sai "
+                 "junto depois que o aplicativo fechar. Nada é "
+                 "apagado sem você confirmar, e perfil nunca "
+                 "sai em silêncio.")
+    def _atalhos_conhecidos(self):
+        desktop = os.path.join(os.path.expanduser("~"), "Desktop")
+        try:
+            import winreg
+            with winreg.OpenKey(
+                    winreg.HKEY_CURRENT_USER,
+                    r"Software\Microsoft\Windows\CurrentVersion"
+                    r"\Explorer\Shell Folders") as key:
+                desktop = winreg.QueryValueEx(key, "Desktop")[0]
+        except Exception:
+            pass
+        return [
+            os.path.join(desktop, "Modo Foco.lnk"),
+            os.path.join(
+                os.environ.get("APPDATA", ""), "Microsoft",
+                "Internet Explorer", "Quick Launch", "User Pinned",
+                "TaskBar", "Modo Foco.lnk"),
+        ]
+
+    def _desinstalar(self):
+        """Botao vermelho: desinstalar de verdade.
+
+        Confirmacao antes de qualquer exclusao, tudo para a
+        Lixeira, recuperavel. Dados e atalhos saem na hora e
+        conferidos; pecas internas e o executavel visivel
+        estao em uso com o aplicativo aberto, entao um
+        ajudante espera ele fechar e so entao manda para a
+        Lixeira."""
+        if getattr(self, "focus_active", False):
+            messagebox.showinfo(
+                "Modo Foco",
+                "O foco está ativo, então não vou desinstalar "
+                "nada agora. Desative o foco e tente de novo.")
+            return
+        if not self._perguntar_confirmacao_destrutiva(
+                titulo="Desinstalar o Modo Foco",
+                texto="Isto desinstala o Modo Foco de verdade: "
+                      "remove as peças internas, os atalhos, "
+                      "os perfis e as configurações. Tudo vai "
+                      "para a Lixeira, dá para recuperar.\n\n"
+                      "O executável visível sai junto depois "
+                      "que o aplicativo fechar. Se quiser só "
+                      "começar do zero sem desinstalar, cancele "
+                      "e use Limpar perfis e configurações.",
+                botao="Desinstalar"):
+            return
+        plano = plano_desinstalacao(
+            DATA_DIR, atalhos=self._atalhos_conhecidos())
+        pecas = pasta_pecas_internas(DATA_DIR)
+        depois = [c for c in plano if c == pecas]
+        executavel = executavel_para_desinstalar(
+            EXECUTAVEL_VISIVEL)
+        if executavel and executavel not in depois:
+            depois.append(executavel)
+        agora = [c for c in plano if c != pecas]
+        if agora:
+            try:
+                _enviar_para_lixeira(agora)
+            except Exception:
+                messagebox.showwarning(
+                    "Modo Foco",
+                    "Não consegui mandar para a Lixeira agora, "
+                    "então não desinstalei nada. Tente de novo "
+                    "depois.")
+                return
+            if [c for c in agora if os.path.exists(c)]:
+                messagebox.showwarning(
+                    "Modo Foco",
+                    "Alguma coisa não saiu do lugar, então "
+                    "parei por aqui sem fechar o Modo Foco. O "
+                    "que já foi para a Lixeira dá para "
+                    "recuperar de lá.")
+                return
+        if depois:
+            try:
+                import tempfile
+                fd, ajudante = tempfile.mkstemp(
+                    suffix=".ps1", prefix="modofoco-remover-")
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(script_remocao_apos_fechar(
+                        os.getpid(), depois))
+                subprocess.Popen(
+                    ["powershell", "-NoProfile",
+                     "-ExecutionPolicy", "Bypass",
+                     "-WindowStyle", "Hidden", "-File", ajudante],
+                    creationflags=0x08000000)
+            except Exception:
+                messagebox.showwarning(
+                    "Modo Foco",
+                    "Não consegui preparar a remoção das peças "
+                    "internas, então o Modo Foco continua "
+                    "aberto e nada mais foi removido.")
+                return
+        messagebox.showinfo(
+            "Modo Foco",
+            "Pronto. Vou fechar o Modo Foco e as peças "
+            "internas e o executável vão para a Lixeira logo "
+            "em seguida. Perfis e configurações já foram "
+            "para lá e dá para recuperar se mudar de ideia.")
+        if self.tray is not None:
+            self.tray.remove()
+            self.tray = None
+        self.destroy()
+
+    def _limpar_dados(self):
+        """Botao vermelho: limpar perfis e configuracoes.
+
+        Formata o aplicativo sem desinstalar: so os arquivos
+        de dado conhecidos vao para a Lixeira, com
+        confirmacao antes. Pecas, atalhos e executavel
+        ficam. Fecha no fim para a memoria nao regravar dado
+        velho por cima; abrir de novo e como a primeira vez."""
+        if getattr(self, "focus_active", False):
+            messagebox.showinfo(
+                "Modo Foco",
+                "O foco está ativo, então não vou limpar nada "
+                "agora. Desative o foco e tente de novo.")
+            return
+        if not self._perguntar_confirmacao_destrutiva(
+                titulo="Limpar perfis e configurações",
+                texto="Isto apaga só os perfis e as "
+                      "configurações, mandando para a Lixeira, "
+                      "e deixa o Modo Foco como novo, igual à "
+                      "primeira abertura.\n\n"
+                      "O aplicativo continua instalado: peças, "
+                      "atalhos e executável ficam no lugar. "
+                      "Para tirar o Modo Foco de vez, cancele "
+                      "e use Desinstalar o Modo Foco.",
+                botao="Limpar"):
+            return
+        plano = plano_limpeza_dados(DATA_DIR)
+        if plano:
+            try:
+                _enviar_para_lixeira(plano)
+            except Exception:
+                messagebox.showwarning(
+                    "Modo Foco",
+                    "Não consegui mandar para a Lixeira agora, "
+                    "então não limpei nada. Tente de novo "
+                    "depois.")
+                return
+            if [c for c in plano if os.path.exists(c)]:
+                messagebox.showwarning(
+                    "Modo Foco",
+                    "Alguma coisa não saiu do lugar, então "
+                    "parei por aqui sem fechar o Modo Foco. O "
+                    "que já foi para a Lixeira dá para "
+                    "recuperar de lá.")
+                return
+        messagebox.showinfo(
+            "Modo Foco",
+            "Pronto, perfis e configurações foram para a "
+            "Lixeira e o aplicativo continua instalado. Vou "
+            "fechar agora; abrir de novo é como a primeira "
+            "vez.")
+        if self.tray is not None:
+            self.tray.remove()
+            self.tray = None
+        self.destroy()
+
+    def _perguntar_confirmacao_destrutiva(self, titulo, texto,
+                                          botao):
+        """Explica o que sai e deixa a escolha com a pessoa:
+        confirmar no botao vermelho ou cancelar. Fechar no X
+        ou Esc cancela, sem apagar nada."""
+        dialog = tk.Toplevel(self)
+        dialog.title("Modo Foco")
+        dialog.configure(bg="#0d1117")
+        dialog.resizable(False, False)
+        dialog.transient(self)
+        dialog.grab_set()
+        ttk.Label(
+            dialog, padding=(18, 16, 18, 4),
+            text=titulo,
+            font=("Segoe UI", 14, "bold"),
+            foreground="#f85149").pack(anchor="w")
+        ttk.Label(
+            dialog, padding=(18, 2, 18, 10), wraplength=440,
+            justify="left", text=texto).pack(anchor="w")
+        result = {"value": False}
+        def choose(value):
+            result["value"] = value
+            dialog.destroy()
+        row = ttk.Frame(dialog, padding=(18, 0, 18, 16))
+        row.pack(fill="x")
+        ttk.Button(
+            row, text=botao,
+            style="Danger.TButton",
+            command=lambda: choose(True)).pack(
+                side="left", padx=(0, 8))
+        ttk.Button(
+            row, text="Cancelar",
+            command=lambda: choose(False)).pack(side="left")
+        dialog.protocol("WM_DELETE_WINDOW",
+                        lambda: choose(False))
+        dialog.bind("<Escape>", lambda _e: choose(False))
+        dialog.update_idletasks()
+        x = self.winfo_rootx() + max(
+            0, (self.winfo_width() - dialog.winfo_reqwidth()) // 2)
+        y = self.winfo_rooty() + max(
+            0, (self.winfo_height()
+                - dialog.winfo_reqheight()) // 3)
+        dialog.geometry(f"+{x}+{y}")
+        dialog.lift()
+        dialog.focus_force()
+        self.wait_window(dialog)
+        return result["value"]
+
     def _update_open_changed(self):
         if self.update_open_var.get():
             self.update_interval_row.pack(anchor="w", padx=12, pady=(6, 2),
@@ -4759,6 +5218,9 @@ class ModoFoco(tk.Tk):
             self.config["ativar_ao_abrir_jogo"] = bool(self.game_var.get())
         if hasattr(self, "tray_var"):
             self.config["minimizar_ocultos"] = bool(self.tray_var.get())
+        if hasattr(self, "close_tray_var"):
+            self.config["fechar_ocultos"] = bool(
+                self.close_tray_var.get())
         if hasattr(self, "update_open_var"):
             self.config["perguntar_atualizacao_aberto"] = bool(
                 self.update_open_var.get())

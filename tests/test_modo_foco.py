@@ -1560,7 +1560,7 @@ class TestNovidades(unittest.TestCase):
         versoes = [versao for versao, _assuntos
                    in mf.novidades_recentes()]
         self.assertEqual(
-            versoes, ["v1.12", "v1.11.0.37", "v1.9.0.35"])
+            versoes, ["v1.13", "v1.12", "v1.11.0.37"])
 
     def test_limite_de_tres(self):
         # Release nova entra no topo e a mais antiga cai fora:
@@ -1583,10 +1583,17 @@ class TestNovidades(unittest.TestCase):
                 self.assertLessEqual(len(texto), 320, titulo)
                 self.assertNotIn("explica", titulo.lower(), titulo)
 
-    def test_v112_conta_o_que_saiu_nela(self):
-        # A v1.12 e a release destes recursos: dados na pasta
-        # do usuario, exportar varios, aba Novidades e licenca.
+    def test_v113_conta_o_que_saiu_nela(self):
+        # A v1.13 e a release destes recursos: pasta so com o
+        # executavel, desinstalar e limpar separados e o
+        # minimizar novo. A v1.12 continua contada em seguida.
         versao, assuntos = mf.novidades_recentes()[0]
+        self.assertEqual(versao, "v1.13")
+        tudo13 = " ".join(t + " " + x for t, x in assuntos).lower()
+        self.assertIn("desinstalar", tudo13)
+        self.assertIn("limpar", tudo13)
+        self.assertIn("minimizar", tudo13)
+        versao, assuntos = mf.novidades_recentes()[1]
         self.assertEqual(versao, "v1.12")
         tudo = " ".join(t + " " + x for t, x in assuntos).lower()
         self.assertIn("exportar", tudo)
@@ -2242,3 +2249,225 @@ class TestExportarImportarPerfil(unittest.TestCase):
         self.assertIsNone(exportacoes)
         self.assertIn("qualquercoisa.exe", erro)
         self.assertIn("lista conhecida", erro)
+
+
+# Lancador importado do arquivo, igual ao aplicativo.
+spec_lanc = importlib.util.spec_from_loader(
+    "lancador",
+    SourceFileLoader("lancador", os.path.join(ROOT, "lancador.py")))
+lanc = importlib.util.module_from_spec(spec_lanc)
+spec_lanc.loader.exec_module(lanc)
+
+
+class TestLancadorPecasInternas(unittest.TestCase):
+    """_internal mora na pasta de dados, montado pelo lancador."""
+
+    def _pacote(self, pasta, conteudo=b"exe-de-verdade"):
+        import zipfile
+        caminho = os.path.join(pasta, "modo-foco-pacote.zip")
+        with zipfile.ZipFile(caminho, "w") as zf:
+            zf.writestr("ModoFoco.exe", conteudo)
+            zf.writestr("_internal/python313.dll", b"dll")
+        return caminho
+
+    def test_monta_na_pasta_de_dados_e_reutiliza(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            pacote = self._pacote(tmp)
+            base = os.path.join(tmp, "AppData", "ModoFoco",
+                                "_internal")
+            exe = lanc.montar_pecas(pacote, base)
+            self.assertTrue(os.path.isfile(exe))
+            self.assertTrue(exe.startswith(base))
+            # Segunda abertura: ja montado, nao extrai de novo.
+            marca = os.path.getmtime(exe)
+            self.assertEqual(lanc.montar_pecas(pacote, base), exe)
+            self.assertEqual(os.path.getmtime(exe), marca)
+
+    def test_peca_apagada_remonta_sozinha(self):
+        import shutil
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            pacote = self._pacote(tmp)
+            base = os.path.join(tmp, "_internal")
+            exe = lanc.montar_pecas(pacote, base)
+            shutil.rmtree(os.path.dirname(exe))
+            exe2 = lanc.montar_pecas(pacote, base)
+            self.assertTrue(os.path.isfile(exe2))
+
+    def test_pacote_novo_monta_pasta_nova_e_limpa_antiga(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            base = os.path.join(tmp, "_internal")
+            exe1 = lanc.montar_pecas(self._pacote(tmp, b"v1"),
+                                     base)
+            pacote2 = self._pacote(tmp, b"v2-diferente")
+            exe2 = lanc.montar_pecas(pacote2, base)
+            self.assertNotEqual(os.path.dirname(exe1),
+                                os.path.dirname(exe2))
+            removidas = lanc.limpar_pecas_antigas(
+                base, lanc.identidade_pacote(pacote2))
+            self.assertEqual(len(removidas), 1)
+            self.assertFalse(os.path.exists(os.path.dirname(exe1)))
+            self.assertTrue(os.path.isfile(exe2))
+
+    def test_item_fora_da_pasta_e_recusado(self):
+        import tempfile
+        import zipfile
+        with tempfile.TemporaryDirectory() as tmp:
+            caminho = os.path.join(tmp, "pacote.zip")
+            with zipfile.ZipFile(caminho, "w") as zf:
+                zf.writestr("ModoFoco.exe", b"exe")
+                zf.writestr("../fora.txt", b"x")
+            with self.assertRaises(ValueError):
+                lanc.montar_pecas(caminho,
+                                  os.path.join(tmp, "_internal"))
+            self.assertFalse(os.path.exists(
+                os.path.join(tmp, "fora.txt")))
+
+    def test_pasta_pecas_junto_dos_dados(self):
+        self.assertEqual(
+            lanc.pasta_pecas({"APPDATA": "C:/Users/x/AppData/Roaming"}),
+            os.path.join("C:/Users/x/AppData/Roaming", "ModoFoco",
+                         "_internal"))
+        # Sem APPDATA, reserva do lado do executavel, sem falhar.
+        self.assertEqual(
+            lanc.pasta_pecas({}, pasta_executavel="C:/Apps"),
+            os.path.join("C:/Apps", "_internal"))
+
+
+class TestRemocaoCompleta(unittest.TestCase):
+    """Botao vermelho: plano so com caminho conhecido."""
+
+    def _dados(self, tmp):
+        dados = os.path.join(tmp, "ModoFoco")
+        os.makedirs(os.path.join(dados, "_internal", "abc"))
+        for nome in mf.ARQUIVOS_DADOS:
+            with open(os.path.join(dados, nome), "w") as fh:
+                fh.write("{}")
+        return dados
+
+    def test_guardar_perfis_so_pecas_e_atalho(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            dados = self._dados(tmp)
+            atalho = os.path.join(tmp, "Modo Foco.lnk")
+            open(atalho, "w").close()
+            plano = mf.plano_remocao_completa(
+                dados, apagar_dados=False, atalhos=[atalho])
+            self.assertIn(os.path.join(dados, "_internal"), plano)
+            self.assertIn(atalho, plano)
+            self.assertNotIn(os.path.join(dados, "perfis.json"),
+                             plano)
+
+    def test_apagar_tudo_inclui_dados_conhecidos(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            dados = self._dados(tmp)
+            plano = mf.plano_remocao_completa(
+                dados, apagar_dados=True)
+            for nome in mf.ARQUIVOS_DADOS:
+                self.assertIn(os.path.join(dados, nome), plano)
+            self.assertNotIn(dados, plano)
+
+    def test_atalho_desconhecido_nao_entra(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            dados = self._dados(tmp)
+            outro = os.path.join(tmp, "Outro.lnk")
+            open(outro, "w").close()
+            plano = mf.plano_remocao_completa(
+                dados, apagar_dados=True, atalhos=[outro])
+            self.assertNotIn(outro, plano)
+
+    def test_script_espera_fechar_e_manda_para_lixeira(self):
+        script = mf.script_remocao_apos_fechar(
+            4242, ["C:/Users/x/AppData/Roaming/ModoFoco/_internal"])
+        self.assertIn("4242", script)
+        self.assertIn("Get-Process", script)
+        self.assertIn("SHFileOperationW", script)
+        self.assertIn("0x0040", script)  # ALLOWUNDO: Lixeira
+        self.assertNotIn("Remove-Item -LiteralPath $caminho",
+                         script)
+
+    def test_dois_botoes_vermelhos_em_configuracoes(self):
+        with open(os.path.join(ROOT, "modo_foco.pyw"),
+                  encoding="utf-8") as fh:
+            fonte = fh.read()
+        self.assertIn("Desinstalar o Modo Foco", fonte)
+        self.assertIn("Limpar perfis e configurações", fonte)
+        self.assertNotIn("Remover tudo deste computador", fonte)
+        self.assertIn('style="Danger.TButton"', fonte)
+        self.assertIn("config_desinstalar", fonte)
+        self.assertIn("config_limpar_dados", fonte)
+        self.assertIn("command=self._desinstalar", fonte)
+        self.assertIn("command=self._limpar_dados", fonte)
+
+    def test_limpar_so_dados_conhecidos(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            dados = self._dados(tmp)
+            plano = mf.plano_limpeza_dados(dados)
+            for nome in mf.ARQUIVOS_DADOS:
+                self.assertIn(os.path.join(dados, nome), plano)
+            # Formatar nao desinstala: pecas ficam.
+            self.assertNotIn(os.path.join(dados, "_internal"),
+                             plano)
+            self.assertNotIn(dados, plano)
+
+    def test_desinstalar_inclui_pecas_dados_e_atalho(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            dados = self._dados(tmp)
+            atalho = os.path.join(tmp, "Modo Foco.lnk")
+            open(atalho, "w").close()
+            plano = mf.plano_desinstalacao(
+                dados, atalhos=[atalho])
+            self.assertIn(os.path.join(dados, "_internal"), plano)
+            self.assertIn(atalho, plano)
+            for nome in mf.ARQUIVOS_DADOS:
+                self.assertIn(os.path.join(dados, nome), plano)
+
+    def test_executavel_desinstalar_so_o_conhecido(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = os.path.join(tmp, "ModoFoco.exe")
+            open(exe, "w").close()
+            self.assertEqual(
+                mf.executavel_para_desinstalar(exe), exe)
+            outro = os.path.join(tmp, "Outro.exe")
+            open(outro, "w").close()
+            self.assertIsNone(
+                mf.executavel_para_desinstalar(outro))
+            self.assertIsNone(mf.executavel_para_desinstalar(None))
+            self.assertIsNone(mf.executavel_para_desinstalar(
+                os.path.join(tmp, "ModoFoco.exe", "x")))
+
+
+class TestComportamentoJanela(unittest.TestCase):
+    """Minimizar fica na barra; fechar vai para os ocultos."""
+
+    def test_padrao_novo(self):
+        comportamento = mf.comportamento_janela({})
+        self.assertFalse(comportamento["minimizar_ocultos"])
+        self.assertTrue(comportamento["fechar_ocultos"])
+
+    def test_escolha_antiga_de_minimizar_e_mantida(self):
+        comportamento = mf.comportamento_janela(
+            {"minimizar_ocultos": True})
+        self.assertTrue(comportamento["minimizar_ocultos"])
+
+    def test_desligar_fechar_ocultos_e_respeitado(self):
+        comportamento = mf.comportamento_janela(
+            {"fechar_ocultos": False})
+        self.assertFalse(comportamento["fechar_ocultos"])
+
+    def test_sem_nome_de_aplicativo_de_conversa(self):
+        # O comportamento e descrito, nunca comparado a um
+        # aplicativo especifico em texto ou codigo.
+        for nome in ("modo_foco.pyw", "lancador.py", "README.md"):
+            with open(os.path.join(ROOT, nome),
+                      encoding="utf-8") as fh:
+                fonte = fh.read().lower()
+            trecho = fonte[fonte.find("minimizar fica"):]
+            self.assertNotIn("whatsapp", trecho[:2000], nome)

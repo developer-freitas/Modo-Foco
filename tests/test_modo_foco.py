@@ -1896,8 +1896,11 @@ class TestPopupCopiasAntigas(unittest.TestCase):
                 ROOT, ".github", "workflows", "release.yml"),
                 encoding="utf-8") as fh:
             workflow = fh.read()
-        self.assertNotIn("teste-limitador", workflow)
-        self.assertNotIn("teste-perfil", workflow)
+        # O workflow novo menciona os arquivos de teste na
+        # trava que reprova a release se eles entrarem no
+        # pacote; mencionar para barrar nao e empacotar.
+        self.assertIn("Conferir pacote sem arquivos de teste",
+                      workflow)
         self.assertIn("--name ModoFoco modo_foco.pyw", workflow)
         with open(os.path.join(ROOT, "docs", "index.html"),
                   encoding="utf-8") as fh:
@@ -2204,10 +2207,17 @@ class TestExportarImportarPerfil(unittest.TestCase):
             "Battlefield solo", []))
 
     def test_arquivos_de_teste_valido_importa_invalido_recusa(self):
-        with open(os.path.join(
-                ROOT, "teste-perfil-valido-para-importar.json"),
-                encoding="utf-8") as fh:
-            valido = json.load(fh)
+        # Conteudo igual ao dos arquivos de teste que ficam
+        # na pasta do Josue, embutido aqui para a suite rodar
+        # igual no GitHub, onde esses arquivos nao existem.
+        valido = {
+            "formato": "modo-foco-perfil",
+            "versao_formato": 1,
+            "tipo": "foco",
+            "nome": "Teste válido do Chrome",
+            "aplicativos": ["chrome.exe"],
+            "prioridades_vinculadas": [],
+        }
         exportacoes, erro = mf.validar_importacoes(
             valido, self.FOCO, self.PRIO["profiles"])
         self.assertIsNone(erro)
@@ -2215,10 +2225,18 @@ class TestExportarImportarPerfil(unittest.TestCase):
                          "Teste válido do Chrome")
         self.assertEqual(exportacoes[0]["aplicativos"],
                          ["chrome.exe"])
-        with open(os.path.join(
-                ROOT, "teste-perfil-invalido-nao-importar.json"),
-                encoding="utf-8") as fh:
-            invalido = json.load(fh)
+        invalido = {
+            "formato": "modo-foco-perfil",
+            "versao_formato": 1,
+            "tipo": "prioridade",
+            "nome": "Teste inválido - não deve importar",
+            "niveis": {
+                "qualquercoisa.exe": "Alta",
+                "C:/Windows/System32/cmd.exe": "Turbo",
+                "chrome.exe": "Turbo",
+            },
+            "perfis_foco_vinculados": [],
+        }
         exportacoes, erro = mf.validar_importacoes(
             invalido, self.FOCO, self.PRIO["profiles"])
         self.assertIsNone(exportacoes)

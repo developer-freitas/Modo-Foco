@@ -11,7 +11,22 @@ permissions:
   contents: write
 
 jobs:
+  # Porteiro da release: roda a mesma suite do workflow Testes.
+  # Se qualquer teste falhar, o job de release nem comeca:
+  # nao sai release, nao atualiza o site, nada pela metade.
+  testes:
+    name: Testes (porteiro da release)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Rodar testes automatizados
+        run: python -m unittest discover -s tests -v
+
   release:
+    needs: testes
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -61,6 +76,17 @@ jobs:
           pyinstaller --onefile --windowed --icon=modo_foco.ico --version-file version_info.txt --add-data "modo_foco.ico;." --name ModoFocoUnico modo_foco.pyw
           Move-Item dist/ModoFocoUnico.exe dist/ModoFoco.exe
 
+      - name: Conferir arquivos gerados
+        if: steps.existe.outputs.existe == 'nao'
+        shell: pwsh
+        run: |
+          foreach ($arquivo in @("dist/ModoFoco.zip", "dist/ModoFoco.exe")) {
+            if (-not (Test-Path $arquivo)) { throw "Arquivo nao gerado: $arquivo" }
+            $tamanho = (Get-Item $arquivo).Length
+            if ($tamanho -le 0) { throw "Arquivo vazio: $arquivo" }
+            Write-Host "$arquivo : $tamanho bytes"
+          }
+
       - name: Publicar release
         if: steps.existe.outputs.existe == 'nao'
         shell: pwsh
@@ -74,6 +100,20 @@ jobs:
           Baixe o ModoFoco.zip abaixo, extraia a pasta e abra o ModoFoco.exe ou pela pagina do projeto. Quem ja tem o Modo Foco recebe a oferta de atualizar ao abrir, com os perfis preservados.
           "@
           gh release create "v${{ steps.versao.outputs.versao }}" dist/ModoFoco.zip dist/ModoFoco.exe --title "Modo Foco v${{ steps.versao.outputs.versao }}" --notes $notas
+
+      - name: Conferir release publicada
+        if: steps.existe.outputs.existe == 'nao'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $json = gh release view "v${{ steps.versao.outputs.versao }}" --json assets | ConvertFrom-Json
+          foreach ($nome in @("ModoFoco.zip", "ModoFoco.exe")) {
+            $anexo = $json.assets | Where-Object { $_.name -eq $nome }
+            if (-not $anexo) { throw "Anexo faltando na release: $nome" }
+            if ($anexo.size -le 0) { throw "Anexo vazio na release: $nome" }
+            Write-Host "$nome publicado: $($anexo.size) bytes"
+          }
 
       - name: Atualizar o site
         if: steps.existe.outputs.existe == 'nao'

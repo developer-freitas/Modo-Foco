@@ -347,8 +347,94 @@ class TestLimitadorCpu(unittest.TestCase):
                  path=r"C:\Apps\ajudante.exe"),
         ]
         key, name, pids = mf.cpu_family(processes[2], processes, set())
-        self.assertEqual((key, name, pids), ("pid:10", "coisa.exe",
-                                            [10, 11]))
+        # Desconhecido leva o pid no nome: instancia se distingue.
+        self.assertEqual((key, name, pids),
+                         ("pid:10", "coisa.exe (cópia 10)", [10, 11]))
+
+    def test_dez_instancias_mesmo_nome_dez_familias(self):
+        # Log real de 2026-12-28: dez node.exe filhos do mesmo
+        # lancador viraram UMA familia e dividiram um teto de
+        # 6,2% (depois somado 6,72% contra 62% esperados).
+        # Desconhecido e por arvore, nunca pelo nome nem pelo pai
+        # comum: dez instancias, dez familias, dez tetos.
+        processes = [proc("pyw.exe", pid=1,
+                          path=r"C:\Python\pyw.exe")]
+        for i in range(10):
+            processes.append(proc(
+                "node.exe", pid=100 + i, parent=1,
+                path=r"C:\Program Files\nodejs\node.exe"))
+        familias = {}
+        for node in processes[1:]:
+            key, name, pids = mf.cpu_family(node, processes, set())
+            familias[key] = (name, pids)
+            self.assertEqual(pids, [node["pid"]])
+            self.assertEqual(
+                name, f"node.exe (cópia {node['pid']})")
+        self.assertEqual(len(familias), 10)
+        # O lancador pyw.exe e protegido, igual ao pythonw.exe:
+        # nunca e limitado nem vira a familia do que lancou.
+        self.assertIn("pyw.exe", mf.PROTECTED)
+        self.assertIsNone(mf.cpu_family(processes[0], processes,
+                                        set()))
+        # Supervisor desconhecido tambem nao junta os filhos:
+        # cada instancia continua familia propria, e o supervisor
+        # e a familia dele, sem os filhos dentro.
+        processes[0] = proc("supervisor.exe", pid=1,
+                            path=r"C:\Apps\supervisor.exe")
+        chaves = {mf.cpu_family(node, processes, set())[0]
+                  for node in processes[1:]}
+        self.assertEqual(len(chaves), 10)
+        key, _name, pids = mf.cpu_family(processes[0], processes,
+                                         set())
+        self.assertEqual((key, pids), ("pid:1", [1]))
+
+    def test_mesmo_nome_pai_filho_soma_na_arvore(self):
+        # Filho com o mesmo nome do pai e o mesmo aplicativo:
+        # soma na arvore da raiz, nao vira teto separado.
+        processes = [
+            proc("coisa.exe", pid=10, path=r"C:\Apps\coisa.exe"),
+            proc("coisa.exe", pid=11, parent=10,
+                 path=r"C:\Apps\coisa.exe"),
+            proc("coisa.exe", pid=12, parent=10,
+                 path=r"C:\Apps\coisa.exe"),
+        ]
+        for filho in processes[1:]:
+            key, name, pids = mf.cpu_family(filho, processes, set())
+            self.assertEqual((key, name, pids),
+                             ("pid:10", "coisa.exe (cópia 10)",
+                              [10, 11, 12]))
+
+    def test_instancias_distintas_no_historico_e_desistido(self):
+        # Historico e lista distinguem instancias pelo pid; o
+        # renasce desiste pelo nome base, pid novo incluido.
+        historico = mf.HistoricoLimitadosCpu()
+        historico.registrar_limitado(
+            "node.exe (cópia 100)", [100], 25.0, 6.2, agora=1000.0)
+        historico.registrar_limitado(
+            "node.exe (cópia 101)", [101], 24.0, 6.2, agora=1000.0)
+        self.assertEqual(len(historico), 2)
+        historico.atualizar(
+            {"node.exe (cópia 100)": ("node.exe (cópia 100)", [100],
+                                    6.1)},
+            limitados=("node.exe (cópia 100)",))
+        linhas = mf.linhas_status_cpu(
+            {}, historico=historico.snapshot())
+        self.assertEqual(len(linhas), 2)
+        self.assertTrue(any("cópia 100" in linha
+                            and "limitado agora" in linha
+                            for linha in linhas))
+        self.assertTrue(any("cópia 101" in linha
+                            and "fechado" in linha
+                            for linha in linhas))
+        # Nome base desistido barra instancia nova com pid novo.
+        familias = {"pid:200": ("node.exe (cópia 200)", [200], 25.0)}
+        status, para = mf.status_cpu_ciclo(
+            familias, {}, 6.2, mf.GatilhoCpu(6.2, 0), agora=0,
+            desistidos={"node.exe"})
+        self.assertEqual(para, [])
+        self.assertIn("desistiu", status["pid:200"]["motivo"])
+        self.assertEqual(mf.nome_base_cpu("node.exe (cópia 200)"),
+                         "node.exe")
 
     def test_gatilho_de_tres_segundos(self):
         gatilho = mf.GatilhoCpu(12.5, segundos=3)
@@ -366,6 +452,173 @@ class TestLimitadorCpu(unittest.TestCase):
         self.assertFalse(gatilho.update("b", 30, 2))
         self.assertFalse(gatilho.update("b", 30, 4))
         self.assertTrue(gatilho.update("b", 30, 5))
+
+    def test_motivo_de_nao_limitar(self):
+        # Cada camada que exclui diz o motivo: lista vazia com
+        # processo abusando na tela nunca mais.
+        allowed = {"chrome.exe", "code.exe"}
+        base = dict(path=r"C:\Apps\bf4.exe")
+        self.assertIsNone(mf.motivo_nao_limitar(
+            proc("bf4.exe", pid=70, **base), allowed))
+        self.assertEqual(mf.motivo_nao_limitar(
+            proc("bf4.exe", pid=71, **base), {"bf4.exe"}),
+            "está no perfil, pode rodar")
+        self.assertIn("protegido", mf.motivo_nao_limitar(
+            proc("svchost.exe", pid=72, **base), allowed))
+        self.assertIn("parte interna do Windows", mf.motivo_nao_limitar(
+            proc("bf4.exe", pid=73, session=0, **base), allowed))
+        self.assertIn("parte interna do Windows", mf.motivo_nao_limitar(
+            proc("bf4.exe", pid=74, is_system=True, **base), allowed))
+        self.assertIn("não deu para confirmar", mf.motivo_nao_limitar(
+            proc("bf4.exe", pid=75, is_system=None, **base), allowed))
+        self.assertIn("não deu para confirmar", mf.motivo_nao_limitar(
+            proc("bf4.exe", pid=76, path=""), allowed))
+        filho = proc("bf4.exe", pid=77, parent=78, **base)
+        by_pid = {78: proc("chrome.exe", pid=78)}
+        self.assertEqual(mf.motivo_nao_limitar(filho, allowed, by_pid),
+                         "ajudante de aplicativo do perfil, pode rodar")
+
+    def test_ciclo_mostra_quem_esta_acima_e_por_que_nao_limitou(self):
+        # Cenario do print: BF4 a 26,9%, teto 6,25%, gatilho 1s,
+        # perfil sem ele. Primeiro ciclo: aguardando gatilho, mas
+        # VISIVEL. Segundo: entra para limitar.
+        gatilho = mf.GatilhoCpu(6.25, segundos=1)
+        familias = {"bf4.exe": ("bf4.exe", [6176], 26.9)}
+        status, para = mf.status_cpu_ciclo(
+            familias, {}, 6.25, gatilho, agora=100.0)
+        self.assertEqual(para, [])
+        self.assertIn("esperando o tempo escolhido",
+                      status["bf4.exe"]["motivo"])
+        status, para = mf.status_cpu_ciclo(
+            familias, {}, 6.25, gatilho, agora=101.1)
+        self.assertEqual(para, ["bf4.exe"])
+        self.assertEqual(status["bf4.exe"]["motivo"], "")
+        # Excluido acima do teto aparece com o motivo; abaixo, nao.
+        excluidos = {
+            "fora:bf4.exe": ("bf4.exe", [6176], 26.9,
+                             "está no perfil, pode rodar"),
+            "fora:coisa.exe": ("coisa.exe", [80], 2.0, "protegido"),
+        }
+        status, para = mf.status_cpu_ciclo(
+            {}, excluidos, 6.25, mf.GatilhoCpu(6.25, 1), agora=0)
+        self.assertEqual(para, [])
+        self.assertEqual(status["fora:bf4.exe"]["motivo"],
+                         "está no perfil, pode rodar")
+        self.assertNotIn("fora:coisa.exe", status)
+
+    def test_lista_ao_vivo_nao_mente(self):
+        self.assertIn("Foco desativado", mf.linhas_status_cpu(
+            {}, foco_ativo=False)[0])
+        self.assertIn("Limitador desligado", mf.linhas_status_cpu(
+            {}, limitador_ligado=False)[0])
+        self.assertIn("encontrou um erro", mf.linhas_status_cpu(
+            {}, erro="ValueError: x")[0])
+        self.assertIn("parou de vigiar", mf.linhas_status_cpu(
+            {}, idade_heartbeat=30)[0])
+        self.assertIn("ninguém acima do limite",
+                      mf.linhas_status_cpu({})[0])
+        linhas = mf.linhas_status_cpu({
+            "bf4.exe": {"name": "bf4.exe", "uso": 26.9, "teto": 6.25,
+                        "processos": 1, "motivo": "está no perfil, pode rodar"}})
+        self.assertIn("26.9%", linhas[0])
+        self.assertIn("está no perfil", linhas[0])
+
+    def test_historico_limitado_fica_apos_acalmar_e_fechar(self):
+        historico = mf.HistoricoLimitadosCpu()
+        historico.registrar_limitado(
+            "bf4.exe", [6176], 26.9, 6.25, agora=1000.0)
+        # Acalmou e saiu do teto: continua na lista, com uso atual.
+        historico.atualizar(
+            {"bf4.exe": ("bf4.exe", [6176], 2.0)}, limitados=())
+        linhas = mf.linhas_status_cpu(
+            {}, historico=historico.snapshot())
+        self.assertEqual(len(linhas), 1)
+        self.assertIn("já limitado nesta ativação", linhas[0])
+        self.assertIn("usando 2.0% agora", linhas[0])
+        self.assertIn("pico 26.9%", linhas[0])
+        self.assertIn("desde", linhas[0])
+        self.assertNotIn("ninguém acima do limite", linhas[0])
+        # Fechou: continua listado como fechado, sem sumir.
+        historico.atualizar({}, limitados=())
+        linhas = mf.linhas_status_cpu(
+            {}, historico=historico.snapshot())
+        self.assertIn("já limitado nesta ativação; fechado",
+                      linhas[0])
+        self.assertIn("pico 26.9%", linhas[0])
+
+    def test_historico_estado_atual_e_sem_duplicar_status(self):
+        historico = mf.HistoricoLimitadosCpu()
+        historico.registrar_limitado(
+            "coisa.exe", [10, 11], 30.0, 12.5, agora=1000.0)
+        historico.atualizar(
+            {"coisa.exe": ("coisa.exe", [10, 11], 12.4)},
+            limitados=("coisa.exe",))
+        # Status atual ja mostra limitado: historico nao duplica.
+        linhas = mf.linhas_status_cpu(
+            {"coisa.exe": {"name": "coisa.exe", "uso": 12.4,
+                           "teto": 12.5, "processos": 2,
+                           "motivo": ""}},
+            historico=historico.snapshot())
+        self.assertEqual(len(linhas), 1)
+        self.assertIn("limitado", linhas[0])
+        # Sem status (ex.: erro de ciclo), historico mostra estado.
+        linhas = mf.linhas_status_cpu(
+            {}, erro="ValueError: x",
+            historico=historico.snapshot())
+        self.assertIn("encontrou um erro", linhas[0])
+        self.assertIn("limitado agora", linhas[1])
+        self.assertIn("usando 12.4%", linhas[1])
+        # Voltou acima com motivo: motivo aparece, sem duplicar.
+        historico.atualizar(
+            {"coisa.exe": ("coisa.exe", [10], 40.0)},
+            limitados=())
+        linhas = mf.linhas_status_cpu(
+            {"coisa.exe": {"name": "coisa.exe", "uso": 40.0,
+                           "teto": 12.5, "processos": 1,
+                           "motivo": "acima do limite, esperando o "
+                                     "tempo escolhido para limitar"}},
+            historico=historico.snapshot())
+        self.assertEqual(len(linhas), 1)
+        self.assertIn("esperando o tempo escolhido", linhas[0])
+
+    def test_historico_limpa_e_foco_desativado_nao_mostra(self):
+        historico = mf.HistoricoLimitadosCpu()
+        historico.registrar_limitado(
+            "coisa.exe", [10], 30.0, 12.5, agora=1000.0)
+        # Desativar limpa a lista da ativacao.
+        historico.limpar()
+        self.assertEqual(len(historico), 0)
+        linhas = mf.linhas_status_cpu(
+            {}, historico=historico.snapshot())
+        self.assertIn("Nada limitado nesta ativação", linhas[0])
+        # Mesmo se sobrar snapshot velho, foco desativado nao
+        # apresenta historico como se estivesse vigiando.
+        historico.registrar_limitado(
+            "coisa.exe", [10], 30.0, 12.5, agora=1000.0)
+        linhas = mf.linhas_status_cpu(
+            {}, foco_ativo=False, historico=historico.snapshot())
+        self.assertEqual(len(linhas), 1)
+        self.assertIn("Foco desativado", linhas[0])
+        # Desligar o limitador no meio do foco mantem o historico.
+        historico.marcar_inativos()
+        linhas = mf.linhas_status_cpu(
+            {}, limitador_ligado=False,
+            historico=historico.snapshot())
+        self.assertIn("Limitador desligado", linhas[0])
+        self.assertIn("já limitado nesta ativação", linhas[1])
+
+    def test_estado_para_retomar(self):
+        # Reabrir com foco ativo religa com o perfil salvo; estado
+        # sem perfil nao inventa protecao nem fechamento.
+        self.assertEqual(
+            mf.estado_para_retomar({"allowed": ["Chrome.exe",
+                                                "code.exe"]}),
+            {"chrome.exe", "code.exe"})
+        self.assertEqual(mf.estado_para_retomar({"allowed": []}),
+                         set())
+        self.assertIsNone(mf.estado_para_retomar({}))
+        self.assertIsNone(mf.estado_para_retomar(None))
+        self.assertIsNone(mf.estado_para_retomar({"allowed": "bf4"}))
 
     def test_renasce_desiste_na_sessao(self):
         rastreador = mf.RastreadorRenasce(limite=3, janela_segundos=60)
@@ -532,14 +785,15 @@ class TestNucleosFisicos(unittest.TestCase):
     def test_texto_um_nucleo_fisico_em_oito(self):
         texto = mf.texto_teto_cpu(1.0, fisicos=8, logicos=16)
         self.assertIn("12,5%", texto)
-        self.assertIn("8 núcleos físicos, 16 threads", texto)
+        self.assertIn("8 núcleos (partes do processador)", texto)
+        self.assertNotIn("threads", texto)
         self.assertIn("6,2%", mf.texto_teto_cpu(0.5, 8, 16))
         self.assertIn("25,0%", mf.texto_teto_cpu(2.0, 8, 16))
 
     def test_texto_fallback_sem_deteccao(self):
         texto = mf.texto_teto_cpu(1.0, fisicos=None, logicos=16)
         self.assertIn("6,2%", texto)
-        self.assertIn("não detectados", texto)
+        self.assertIn("Não deu para contar os núcleos", texto)
 
 
 class TestTetoPersonalizado(unittest.TestCase):
@@ -881,3 +1135,469 @@ class TestNomeExibicao(unittest.TestCase):
             self.assertLessEqual(len(exibido), 36)
         # O segundo encolhe o inicio, mas mantem o sufixo "+1".
         self.assertTrue(any(e.endswith("+1 (2)") for e in mapa))
+
+
+class TestBibliotecasCtypes(unittest.TestCase):
+    """Funcao na DLL errada foi o defeito real de 2026-12-28:
+    GetTokenInformation chamado na kernel32 levantava AttributeError
+    e derrubava o ciclo inteiro do limitador."""
+
+    def test_token_e_da_advapi32_nao_da_kernel32(self):
+        for nome in ("OpenProcessToken", "GetTokenInformation",
+                     "ConvertSidToStringSidW"):
+            self.assertIn(nome, mf.FUNCOES_CTYPES["advapi32"], nome)
+            self.assertNotIn(nome, mf.FUNCOES_CTYPES["kernel32"], nome)
+
+    def test_toda_chamada_ctypes_esta_no_mapa_da_dll_certa(self):
+        import ast
+        caminho = os.path.join(ROOT, "modo_foco.pyw")
+        with open(caminho, encoding="utf-8") as fh:
+            arvore = ast.parse(fh.read())
+        variaveis = {
+            "kernel32": "kernel32", "advapi32": "advapi32",
+            "user32": "user32", "psapi": "psapi", "ntdll": "ntdll",
+            "shell32": "shell32", "version_dll": "version",
+            "version": "version",
+        }
+        achadas = set()
+        for no in ast.walk(arvore):
+            if not isinstance(no, ast.Attribute):
+                continue
+            if isinstance(no.value, ast.Name) \
+                    and no.value.id in variaveis:
+                achadas.add((variaveis[no.value.id], no.attr))
+        self.assertTrue(achadas)
+        for dll, nome in sorted(achadas):
+            self.assertIn(
+                nome, mf.FUNCOES_CTYPES[dll],
+                f"{nome} chamado em {dll} fora do mapa")
+
+    def test_leitura_auxiliar_que_falha_vira_duvida(self):
+        def explode(*_args):
+            raise AttributeError(
+                "function 'GetTokenInformation' not found")
+        self.assertIsNone(
+            mf.leitura_auxiliar_segura(explode, None, 123))
+        self.assertEqual(
+            mf.leitura_auxiliar_segura(explode, "", 123), "")
+        self.assertEqual(
+            mf.leitura_auxiliar_segura(lambda x: x + 1, 0, 41), 42)
+
+    def test_conta_incerta_nao_levanta_excecao(self):
+        # Advapi32 fingida sem GetTokenInformation: o erro exato do
+        # print vira None (conta incerta, motivo na lista), nunca
+        # excecao que derruba o ciclo do limitador.
+        class KernelFalso:
+            def OpenProcess(self, *_args):
+                return 111
+
+            def CloseHandle(self, *_args):
+                return True
+
+            def LocalFree(self, *_args):
+                return None
+
+        class AdvapiSemFuncao:
+            def OpenProcessToken(self, _handle, _acesso, token):
+                import ctypes
+                ctypes.cast(
+                    token, ctypes.POINTER(ctypes.c_void_p))[0] = 222
+                return True
+
+            def GetTokenInformation(self, *_args):
+                raise AttributeError(
+                    "function 'GetTokenInformation' not found")
+
+        kernel_antigo, advapi_antigo = mf.kernel32, mf.advapi32
+        try:
+            mf.kernel32, mf.advapi32 = KernelFalso(), AdvapiSemFuncao()
+            self.assertIsNone(mf.process_is_system(123))
+        finally:
+            mf.kernel32, mf.advapi32 = kernel_antigo, advapi_antigo
+
+    def test_job_que_falha_vira_false_nao_excecao(self):
+        class KernelExplode:
+            def CreateJobObjectW(self, *_args):
+                raise AttributeError("function not found")
+
+            def SetInformationJobObject(self, *_args):
+                raise AttributeError("function not found")
+
+            def OpenProcess(self, *_args):
+                raise AttributeError("function not found")
+
+            def CloseHandle(self, *_args):
+                return True
+
+        kernel_antigo = mf.kernel32
+        try:
+            mf.kernel32 = KernelExplode()
+            self.assertIsNone(mf.job_criar())
+            self.assertFalse(mf.job_definir_teto(999, 6.25))
+            self.assertFalse(mf.job_adicionar(999, 123))
+            self.assertFalse(mf.terminate(123))
+            self.assertFalse(mf.set_priority(123, 0x80))
+        finally:
+            mf.kernel32 = kernel_antigo
+
+    def test_erro_de_um_ciclo_nao_esconde_quem_esta_limitado(self):
+        linhas = mf.linhas_status_cpu(
+            {"bf4.exe": {"name": "bf4.exe", "uso": 6.2, "teto": 6.25,
+                         "processos": 1, "motivo": ""}},
+            erro="AttributeError: x")
+        self.assertIn("encontrou um erro", linhas[0])
+        self.assertIn("limitado", linhas[1])
+
+
+# Teste do limitador (dez instancias): carrega o arquivo com hifen
+# do mesmo jeito, sem abrir janela.
+spec_teste = importlib.util.spec_from_loader(
+    "teste_limitador",
+    SourceFileLoader("teste_limitador",
+                     os.path.join(ROOT, "teste-limitador.pyw")))
+tl = importlib.util.module_from_spec(spec_teste)
+spec_teste.loader.exec_module(tl)
+
+
+class TestGatilhoZero(unittest.TestCase):
+    def test_zero_limita_na_primeira_amostra_acima(self):
+        gatilho = mf.GatilhoCpu(6.2, segundos=0)
+        self.assertEqual(gatilho.segundos, 0)
+        self.assertTrue(gatilho.update("a", 25, 100.0))
+        # Abaixo do teto nao limita, nem com gatilho zero.
+        self.assertFalse(gatilho.update("b", 6.2, 100.0))
+        self.assertFalse(gatilho.update("b", 1, 100.0))
+
+    def test_saida_com_zero_exige_calmaria(self):
+        # Entrada imediata, saida nao: sem entra-sai a cada oscilacao.
+        gatilho = mf.GatilhoCpu(6.2, segundos=0)
+        self.assertTrue(gatilho.update("a", 25, 0))
+        self.assertTrue(gatilho.update("a", 2, 1))
+        self.assertTrue(gatilho.update("a", 2, 3))
+        self.assertFalse(gatilho.update("a", 2, 4))
+        # Colado no teto continua limitado (limite segurando).
+        self.assertTrue(gatilho.update("a", 25, 5))
+        self.assertTrue(gatilho.update("a", 6.2, 60))
+
+    def test_zero_encurta_o_ciclo_de_vigilancia(self):
+        # Gatilho zero com ciclo de 1s virava espera de ate 1s.
+        self.assertEqual(mf.intervalo_ciclo_cpu(0), 0.25)
+        self.assertEqual(mf.intervalo_ciclo_cpu("0"), 0.25)
+        self.assertEqual(mf.intervalo_ciclo_cpu(1), 1.0)
+        self.assertEqual(mf.intervalo_ciclo_cpu(3), 1.0)
+        # Limitador desligado nao precisa de ciclo rapido.
+        self.assertEqual(
+            mf.intervalo_ciclo_cpu(0, limitador_ligado=False), 1.0)
+
+    def test_clamp_gatilho(self):
+        self.assertEqual(mf.clamp_gatilho_segundos(0), 0)
+        self.assertEqual(mf.clamp_gatilho_segundos("0"), 0)
+        self.assertEqual(mf.clamp_gatilho_segundos(3), 3)
+        self.assertEqual(mf.clamp_gatilho_segundos(99), 30)
+        self.assertEqual(mf.clamp_gatilho_segundos(-5), 0)
+        self.assertEqual(mf.clamp_gatilho_segundos("abc"), 3)
+        self.assertEqual(mf.clamp_gatilho_segundos(None), 3)
+        self.assertEqual(mf.clamp_gatilho_segundos(""), 3)
+        # Caixa de texto continua so aceitando inteiro ate 30.
+        self.assertTrue(mf.entrada_inteira_valida("0", 30))
+        self.assertFalse(mf.entrada_inteira_valida("31", 30))
+
+
+class TestTetoPercentual(unittest.TestCase):
+    def test_parse_porcentagem_virgula_e_ponto(self):
+        self.assertEqual(mf.parse_percent("6,2"), 6.2)
+        self.assertEqual(mf.parse_percent("6.2"), 6.2)
+        self.assertEqual(mf.parse_percent(" 25 "), 25.0)
+        self.assertEqual(mf.parse_percent(0.5), 0.5)
+        self.assertEqual(mf.formatar_percent(6.2), "6,2")
+        self.assertEqual(mf.formatar_percent(25.0), "25")
+
+    def test_faixa_livre_com_piso_e_teto(self):
+        self.assertEqual(mf.parse_percent("0"), 0.1)
+        self.assertEqual(mf.parse_percent("0,05"), 0.1)
+        self.assertEqual(mf.parse_percent("150"), 100.0)
+        self.assertEqual(mf.parse_percent("100"), 100.0)
+        # Abaixo de 1% vale, com aviso no texto.
+        self.assertEqual(mf.parse_percent("0,5"), 0.5)
+        self.assertIn("parecer travado",
+                      mf.texto_compensacao_teto(0.5))
+        self.assertNotIn("parecer travado",
+                         mf.texto_compensacao_teto(6.2))
+
+    def test_invalido_volta_ao_ultimo_valido(self):
+        self.assertEqual(mf.parse_percent("abc", 6.2), 6.2)
+        self.assertEqual(mf.parse_percent("", 6.2), 6.2)
+        self.assertEqual(mf.parse_percent("nan", 6.2), 6.2)
+        self.assertEqual(mf.parse_percent("inf", 6.2), 6.2)
+
+    def test_equivalente_em_nucleos_ao_vivo(self):
+        self.assertEqual(mf.percent_para_nucleos(6.25, 8), 0.5)
+        self.assertAlmostEqual(mf.percent_para_nucleos(6.2, 8), 0.496)
+        texto = mf.texto_teto_percent(6.2, fisicos=8, logicos=16)
+        self.assertIn("6,2%", texto)
+        self.assertIn("0,5 núcleo(s)", texto)
+        self.assertIn("8 núcleos (partes do processador)", texto)
+        self.assertNotIn("threads", texto)
+        texto = mf.texto_teto_percent(6.2, fisicos=None, logicos=16)
+        self.assertIn("Não deu para contar os núcleos", texto)
+
+    def test_migracao_config_antiga_em_nucleos(self):
+        # Personalizado antigo de 0,5 nucleo em 8 vira 6,25%.
+        config = {"limitador_cpu_opcao": "Personalizado",
+                  "limitador_cpu_nucleos": 0.5,
+                  "limitador_cpu_personalizado": 0.5}
+        self.assertEqual(mf.teto_do_config(config, 8),
+                         ("Personalizado", 6.25, 6.25))
+        # Preset antigo continua preset; personalizado migra junto.
+        config = {"limitador_cpu_opcao": "Um núcleo",
+                  "limitador_cpu_nucleos": 1.0,
+                  "limitador_cpu_personalizado": 3.0}
+        self.assertEqual(mf.teto_do_config(config, 8),
+                         ("Um núcleo", 12.5, 37.5))
+        # Sem opcao salva: preset casa, resto e personalizado.
+        self.assertEqual(
+            mf.teto_do_config({"limitador_cpu_nucleos": 0.5}, 8),
+            ("Meio núcleo", 6.25, 6.25))
+        self.assertEqual(
+            mf.teto_do_config({"limitador_cpu_nucleos": 3.0}, 8),
+            ("Personalizado", 37.5, 37.5))
+        self.assertEqual(mf.teto_do_config({}, 8),
+                         ("Um núcleo", 12.5, 12.5))
+        self.assertEqual(mf.teto_do_config(None, 8),
+                         ("Um núcleo", 12.5, 12.5))
+
+    def test_config_nova_em_porcentagem_manda(self):
+        config = {"limitador_cpu_opcao": "Personalizado",
+                  "limitador_cpu_percent": 6.2,
+                  "limitador_cpu_personalizado_percent": 6.2,
+                  "limitador_cpu_nucleos": 0.496,
+                  "limitador_cpu_personalizado": 0.496}
+        self.assertEqual(mf.teto_do_config(config, 8),
+                         ("Personalizado", 6.2, 6.2))
+        # Porcentagem invalida cai para o migrado, sem quebrar.
+        config["limitador_cpu_personalizado_percent"] = "abc"
+        opcao, percent, _p = mf.teto_do_config(config, 8)
+        self.assertEqual(opcao, "Personalizado")
+        self.assertAlmostEqual(percent, 6.2, places=2)
+
+
+class TestCompensacaoDeclarada(unittest.TestCase):
+    def test_efetivo_abaixo_do_escolhido(self):
+        # 8% abaixo: media observada cola no valor pedido.
+        self.assertAlmostEqual(mf.teto_efetivo_percent(6.25), 5.75)
+        self.assertAlmostEqual(mf.teto_efetivo_percent(6.2), 5.704)
+        self.assertAlmostEqual(mf.teto_efetivo_percent(12.5), 11.5)
+        self.assertAlmostEqual(mf.teto_efetivo_percent(100), 92.0)
+        # CpuRate recebe o efetivo, nao o escolhido.
+        self.assertEqual(
+            mf.cpu_rate_value(mf.teto_efetivo_percent(6.25)), 575)
+
+    def test_piso_nao_trava_nem_passa_do_escolhido(self):
+        # Escolhido pequeno: compensacao nao empurra para baixo do
+        # piso de 0,5% nem acima do que o usuario pediu.
+        self.assertEqual(mf.teto_efetivo_percent(0.5), 0.5)
+        self.assertEqual(mf.teto_efetivo_percent(0.1), 0.1)
+        self.assertGreaterEqual(mf.teto_efetivo_percent(0.54), 0.5)
+        for escolhido in (0.1, 0.5, 1.0, 6.2, 50.0, 100.0):
+            self.assertLessEqual(
+                mf.teto_efetivo_percent(escolhido), escolhido)
+
+    def test_texto_declara_sem_prometer_o_impossivel(self):
+        texto = mf.texto_compensacao_teto(6.2)
+        self.assertIn("Windows recebe um valor um pouco menor", texto)
+        self.assertIn("média", texto)
+        self.assertIn("pode passar um pouco do limite", texto)
+        self.assertNotIn("amostra", texto)
+
+
+class TestTextoReativoELinguagem(unittest.TestCase):
+    def test_largura_acompanha_a_janela(self):
+        # Janela padrao e janela minima: a quebra encolhe junto,
+        # para a palavra descer em vez de cortar na lateral.
+        self.assertEqual(mf.largura_texto_reativo(640), 586)
+        self.assertEqual(mf.largura_texto_reativo(520), 466)
+        self.assertLess(mf.largura_texto_reativo(520),
+                        mf.largura_texto_reativo(640))
+        # Aba com barra de rolagem desconta margem maior.
+        self.assertEqual(mf.largura_texto_reativo(520, margem=74),
+                         446)
+        # Largura invalida ou do primeiro instante da janela nao
+        # espreme o texto: quem chama mantem a anterior.
+        self.assertIsNone(mf.largura_texto_reativo(0))
+        self.assertIsNone(mf.largura_texto_reativo(100))
+        self.assertIsNone(mf.largura_texto_reativo(None))
+        self.assertIsNone(mf.largura_texto_reativo("abc"))
+
+    def test_ajuda_sem_jargao_e_sem_quebra_fixa(self):
+        ajuda = mf.HELP_TEXT.lower()
+        for jargao in ("família", "gatilho", "amostra", "órfão",
+                       "job object", "worker", "instância"):
+            self.assertNotIn(jargao, ajuda)
+        self.assertIn("limite vale para o aplicativo somado",
+                      ajuda)
+        self.assertIn("esperar zero segundo", ajuda)
+        # Paragrafo longo e uma linha so no texto: quem quebra e a
+        # janela (wrap="word"), nao uma quebra fixa pensada para
+        # uma largura so.
+        longas = [linha for linha in mf.HELP_TEXT.splitlines()
+                  if len(linha) > 120]
+        self.assertTrue(longas)
+
+    def test_lista_do_limitador_sem_jargao(self):
+        linhas = mf.linhas_status_cpu({
+            "node.exe": {"name": "node.exe (cópia 100)", "uso": 25.0,
+                         "teto": 6.2, "processos": 2, "motivo": ""}})
+        self.assertIn("cópia 100", linhas[0])
+        self.assertIn("limite 6.2%", linhas[0])
+        self.assertIn("parte(s) do aplicativo", linhas[0])
+        self.assertNotIn("pid", linhas[0])
+        self.assertNotIn("processo(s)", linhas[0])
+        # Sufixo antigo continua reconhecido no nome base.
+        self.assertEqual(mf.nome_base_cpu("node.exe (pid 100)"),
+                         "node.exe")
+
+
+class TestExplicacoesComSetinha(unittest.TestCase):
+    def test_nasce_fechada_e_alterna(self):
+        # Padrao: conjunto vazio, toda explicacao fechada, so
+        # setinha e nome do assunto na tela.
+        abertas = set()
+        self.assertEqual(mf.setinha_explicacao(
+            "cpu_limite_aplicativo" in abertas), "\u25b6")
+        # Clicou: abre, setinha para baixo.
+        self.assertTrue(mf.alternar_explicacao(
+            abertas, "cpu_limite_aplicativo"))
+        self.assertEqual(mf.setinha_explicacao(
+            "cpu_limite_aplicativo" in abertas), "\u25bc")
+        # Outra explicacao nao mexe nesta: estado por assunto.
+        mf.alternar_explicacao(abertas, "cpu_esperar")
+        self.assertIn("cpu_limite_aplicativo", abertas)
+        # Clicou de novo: fecha.
+        self.assertFalse(mf.alternar_explicacao(
+            abertas, "cpu_limite_aplicativo"))
+        self.assertNotIn("cpu_limite_aplicativo", abertas)
+        self.assertIn("cpu_esperar", abertas)
+
+    def test_indefinidamente_abre_aviso_ao_selecionar(self):
+        abertas = set()
+        chave = "config_aviso_indefinidamente"
+        # Selecionou "Indefinidamente": o aviso abre na hora.
+        self.assertTrue(
+            mf.registrar_escolha_fechamentos(abertas, -1))
+        self.assertIn(chave, abertas)
+        # A pessoa pode fechar na setinha...
+        self.assertFalse(mf.alternar_explicacao(abertas, chave))
+        # ...e selecionar outra opcao mantem o aviso fechado.
+        self.assertFalse(
+            mf.registrar_escolha_fechamentos(abertas, 3))
+        self.assertNotIn(chave, abertas)
+        # Selecionar "Indefinidamente" de novo reabre.
+        self.assertTrue(
+            mf.registrar_escolha_fechamentos(abertas, -1))
+        self.assertIn(chave, abertas)
+        # Sair de "Indefinidamente" fecha o aviso aberto.
+        self.assertFalse(
+            mf.registrar_escolha_fechamentos(abertas, 0))
+        self.assertNotIn(chave, abertas)
+        # Voltar para "Indefinidamente" reabre de novo.
+        self.assertTrue(
+            mf.registrar_escolha_fechamentos(abertas, -1))
+        self.assertIn(chave, abertas)
+
+    def test_indefinidamente_salvo_nasce_com_aviso_aberto(self):
+        chave = "config_aviso_indefinidamente"
+        self.assertEqual(
+            mf.explicacoes_iniciais_fechamentos(-1), {chave})
+        self.assertEqual(
+            mf.explicacoes_iniciais_fechamentos(0), set())
+        self.assertEqual(
+            mf.explicacoes_iniciais_fechamentos(5), set())
+        self.assertEqual(
+            mf.explicacoes_iniciais_fechamentos(None), set())
+
+    def test_titulo_e_o_assunto_sem_palavra_explicacao(self):
+        titulos = mf.TITULOS_EXPLICACOES
+        # As quatro abas tem explicacao com setinha; a Ajuda
+        # continua aberta e nao entra aqui.
+        for prefixo in ("foco_", "config_", "cpu_", "prioridade_"):
+            self.assertTrue(any(
+                chave.startswith(prefixo) for chave in titulos),
+                prefixo)
+        for chave, titulo in titulos.items():
+            self.assertNotIn("explica", titulo.lower(), chave)
+            for jargao in ("família", "gatilho", "amostra",
+                           "órfão", "job object", "worker",
+                           "instância", "pid"):
+                self.assertNotIn(jargao, titulo.lower(), chave)
+            # Titulo curto de assunto, nao frase inteira.
+            self.assertLessEqual(len(titulo), 42, chave)
+        # Exemplos do pedido: o limite e o "quanto isso e".
+        self.assertEqual(titulos["cpu_limite_aplicativo"],
+                         "Limite por aplicativo")
+        self.assertEqual(titulos["cpu_quanto_nesta_maquina"],
+                         "Quanto isso é nesta máquina")
+        self.assertEqual(titulos["cpu_esperar"],
+                         "Esperar antes de limitar")
+
+    def test_toda_chamada_tem_titulo_conhecido(self):
+        # Chave digitada errada na interface nao pode virar
+        # explicacao sem setinha em silencio: toda chave usada
+        # no codigo existe no mapa de titulos, e todo titulo do
+        # mapa esta em uso.
+        import re
+        with open(os.path.join(ROOT, "modo_foco.pyw"),
+                  encoding="utf-8") as fh:
+            fonte = fh.read()
+        usadas = re.findall(r'chave="([a-z_]+)"', fonte)
+        self.assertEqual(sorted(usadas),
+                         sorted(mf.TITULOS_EXPLICACOES))
+
+
+class TestTesteDezInstancias(unittest.TestCase):
+    def test_dez_instancias_dois_workers(self):
+        self.assertEqual(tl.INSTANCIAS, 10)
+        self.assertEqual(tl.WORKERS_POR_INSTANCIA, 2)
+        self.assertEqual(tl.DURACAO, 30.0)
+        self.assertEqual(tl.INTERVALO_LOG, 0.5)
+
+    def test_soma_e_teto_somado(self):
+        self.assertEqual(tl.uso_somado([6.2] * 10), 62.0)
+        self.assertEqual(tl.teto_somado_esperado(6.2), 62.0)
+        self.assertEqual(tl.teto_somado_esperado(6.25), 62.5)
+        # Teto alto: soma esperada nao passa de 100% da maquina.
+        self.assertEqual(tl.teto_somado_esperado(25.0), 100.0)
+        self.assertEqual(
+            tl.instancias_no_teto([6.0, 7.0, 25.0], 6.2), 2)
+
+    def test_veredito_compara_soma_com_dez_vezes_teto(self):
+        # Curva esperada: livre perto de 100, limitado perto de 62.
+        self.assertIn("PASSOU", tl.veredito_teste(98.0, 62.5, 6.2))
+        self.assertIn("PASSOU", tl.veredito_teste(98.0, 68.0, 6.2))
+        self.assertIn("PARCIAL", tl.veredito_teste(98.0, 80.0, 6.2))
+        self.assertIn("NAO LIMITOU",
+                      tl.veredito_teste(98.0, 97.0, 6.2))
+        # Antes ja perto do esperado: nao prova nada.
+        self.assertIn("INCONCLUSIVO",
+                      tl.veredito_teste(63.0, 62.0, 6.2))
+
+    def test_veredito_faixa_dos_dois_lados(self):
+        # Faixa de 70% a 115% do teto somado esperado (62%).
+        minimo, maximo = tl.faixa_veredito(6.2)
+        self.assertAlmostEqual(minimo, 43.4)
+        self.assertAlmostEqual(maximo, 71.3)
+        self.assertIn("PASSOU", tl.veredito_teste(98.0, 43.4, 6.2))
+        self.assertIn("PASSOU", tl.veredito_teste(98.0, 71.3, 6.2))
+        # Log real de 2026-12-28: depois 6,72 contra 62 esperados
+        # saiu PASSOU e era estrangulamento. Nunca mais.
+        veredito = tl.veredito_teste(79.62, 6.72, 6.2,
+                                     gatilho_seg=0)
+        self.assertIn("NAO PASSOU (abaixo demais)", veredito)
+        self.assertIn("estrangulamento", veredito)
+        self.assertNotIn("PASSOU:", veredito)
+        # Gatilho zero entra rapido: pico inicial baixo nao
+        # invalida depois dentro da faixa.
+        self.assertIn("PASSOU", tl.veredito_teste(
+            63.0, 62.0, 6.2, gatilho_seg=0))
+        # Teto alto demais encosta no livre: nao prova nada.
+        self.assertIn("INCONCLUSIVO",
+                      tl.veredito_teste(98.0, 90.0, 9.0))

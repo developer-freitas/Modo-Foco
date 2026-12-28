@@ -14,7 +14,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-VERSION = "1.10.0.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
+VERSION = "1.11.0.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases?per_page=20"
 
 if getattr(sys, "frozen", False):
@@ -40,6 +40,11 @@ PROTECTED = {
     "eaanticheat.gameservicelauncher.exe", "eabackgroundservice.exe",
     "easyanticheat.exe", "easyanticheat_eos.exe", "beservice.exe",
     "vgc.exe", "vgk.exe", "python.exe", "pythonw.exe", "py.exe",
+    # pyw.exe e o lancador do Python sem console (o proprio Modo
+    # Foco e o teste do limitador rodam por ele). Sem proteger,
+    # ele virava a "familia" de tudo que lancava: dez node.exe
+    # filhos dele somavam num teto so, estrangulando as dez.
+    "pyw.exe",
 }
 
 # SEGURANCA: so fecha aplicativo conhecido desta lista. Qualquer processo
@@ -129,18 +134,231 @@ DEFAULT_PROFILES = {
     "Estudo": ["code.exe", "chrome.exe"],
 }
 
-try:
-    kernel32 = ctypes.windll.kernel32
-    user32 = ctypes.windll.user32
-    psapi = ctypes.windll.psapi
-except AttributeError:
-    # Fora do Windows (testes automatizados): sem DLL, sem fechar nada.
-    kernel32 = user32 = psapi = None
+def _carregar_dll(nome):
+    """Uma DLL ausente nao pode derrubar as outras nem o aplicativo."""
+    try:
+        return getattr(ctypes.windll, nome)
+    except (AttributeError, OSError):
+        return None
+
+
+# Token e conta sao da advapi32. OpenProcessToken e
+# GetTokenInformation NAO existem na kernel32: chamar na DLL errada
+# levantava AttributeError e derrubava o ciclo inteiro do limitador.
+kernel32 = _carregar_dll("kernel32")
+advapi32 = _carregar_dll("advapi32")
+user32 = _carregar_dll("user32")
+psapi = _carregar_dll("psapi")
+ntdll = _carregar_dll("ntdll")
+shell32 = _carregar_dll("shell32")
+version_dll = _carregar_dll("version")
+
+# Mapa funcao -> DLL de TODAS as chamadas ctypes do aplicativo.
+# Funcao na biblioteca errada e defeito da mesma classe do
+# GetTokenInformation; o teste automatizado confere este mapa
+# contra o codigo-fonte para nao voltar.
+FUNCOES_CTYPES = {
+    "kernel32": (
+        "OpenProcess", "CreateToolhelp32Snapshot", "CreateJobObjectW",
+        "CreateMutexW", "CloseHandle", "AssignProcessToJobObject",
+        "SetInformationJobObject", "GetProcessTimes",
+        "QueryFullProcessImageNameW", "ProcessIdToSessionId",
+        "LocalFree", "GetLogicalProcessorInformationEx",
+        "TerminateProcess", "SetPriorityClass", "GlobalMemoryStatusEx",
+        "GetModuleHandleW", "Process32FirstW", "Process32NextW",
+        "GetLastError",
+    ),
+    "advapi32": (
+        "OpenProcessToken", "GetTokenInformation",
+        "ConvertSidToStringSidW",
+    ),
+    "user32": (
+        "EnumWindows", "IsWindowVisible", "GetWindowTextLengthW",
+        "GetWindowThreadProcessId", "SendMessageTimeoutW",
+        "CreateWindowExW", "LoadImageW", "LoadIconW",
+        "DefWindowProcW", "CreatePopupMenu", "AppendMenuW",
+        "TrackPopupMenu", "SetForegroundWindow", "DestroyMenu",
+        "RegisterClassW", "GetMessageW", "TranslateMessage",
+        "DispatchMessageW", "GetCursorPos", "RegisterHotKey",
+        "PostMessageW",
+    ),
+    "psapi": ("GetProcessMemoryInfo",),
+    "ntdll": ("NtQueryInformationProcess",),
+    "shell32": ("Shell_NotifyIconW",),
+    "version": (
+        "GetFileVersionInfoSizeW", "GetFileVersionInfoW",
+        "VerQueryValueW",
+    ),
+}
 
 TH32CS_SNAPPROCESS = 0x00000002
 PROCESS_TERMINATE = 0x0001
+PROCESS_QUERY_INFORMATION = 0x0400
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 PROCESS_SET_INFORMATION = 0x0200
+
+
+def _assinatura(dll, nome, argtypes, restype):
+    """Declara argtypes/restype sem derrubar a abertura do app se a
+    funcao nao existir: quem chama trata a ausencia como leitura
+    incerta, nunca como erro fatal."""
+    if dll is None:
+        return
+    try:
+        funcao = getattr(dll, nome)
+    except AttributeError:
+        return
+    funcao.argtypes = argtypes
+    funcao.restype = restype
+
+
+def _configurar_assinaturas():
+    """Handles sao ponteiros: sem restype, o ctypes trunca o retorno
+    para int de 32 bits e um handle grande vira invalido em silencio
+    no Windows 64 bits. Toda funcao que devolve handle declara isso,
+    e token/conta declara a assinatura na advapi32, a DLL certa."""
+    ponteiro = ctypes.c_void_p
+    _assinatura(kernel32, "OpenProcess",
+                [wt.DWORD, wt.BOOL, wt.DWORD], ponteiro)
+    _assinatura(kernel32, "CreateToolhelp32Snapshot",
+                [wt.DWORD, wt.DWORD], ponteiro)
+    _assinatura(kernel32, "CreateJobObjectW",
+                [ponteiro, wt.LPCWSTR], ponteiro)
+    _assinatura(kernel32, "CreateMutexW",
+                [ponteiro, wt.BOOL, wt.LPCWSTR], ponteiro)
+    _assinatura(kernel32, "CloseHandle", [ponteiro], wt.BOOL)
+    _assinatura(kernel32, "AssignProcessToJobObject",
+                [ponteiro, ponteiro], wt.BOOL)
+    _assinatura(kernel32, "SetInformationJobObject",
+                [ponteiro, ctypes.c_int, ponteiro, wt.DWORD], wt.BOOL)
+    _assinatura(kernel32, "GetProcessTimes",
+                [ponteiro, ctypes.POINTER(wt.FILETIME),
+                 ctypes.POINTER(wt.FILETIME),
+                 ctypes.POINTER(wt.FILETIME),
+                 ctypes.POINTER(wt.FILETIME)], wt.BOOL)
+    _assinatura(kernel32, "QueryFullProcessImageNameW",
+                [ponteiro, wt.DWORD, wt.LPWSTR,
+                 ctypes.POINTER(wt.DWORD)], wt.BOOL)
+    _assinatura(kernel32, "ProcessIdToSessionId",
+                [wt.DWORD, ctypes.POINTER(wt.DWORD)], wt.BOOL)
+    _assinatura(kernel32, "LocalFree", [ponteiro], ponteiro)
+    _assinatura(kernel32, "GetLogicalProcessorInformationEx",
+                [ctypes.c_int, ponteiro, ctypes.POINTER(wt.DWORD)],
+                wt.BOOL)
+    _assinatura(kernel32, "TerminateProcess",
+                [ponteiro, wt.UINT], wt.BOOL)
+    _assinatura(kernel32, "SetPriorityClass",
+                [ponteiro, wt.DWORD], wt.BOOL)
+    _assinatura(kernel32, "GlobalMemoryStatusEx", [ponteiro], wt.BOOL)
+    _assinatura(kernel32, "GetModuleHandleW", [wt.LPCWSTR], ponteiro)
+    _assinatura(kernel32, "Process32FirstW",
+                [ponteiro, ponteiro], wt.BOOL)
+    _assinatura(kernel32, "Process32NextW",
+                [ponteiro, ponteiro], wt.BOOL)
+    _assinatura(kernel32, "GetLastError", [], wt.DWORD)
+    # Token/conta: advapi32, nao kernel32.
+    _assinatura(advapi32, "OpenProcessToken",
+                [ponteiro, wt.DWORD, ctypes.POINTER(wt.HANDLE)],
+                wt.BOOL)
+    _assinatura(advapi32, "GetTokenInformation",
+                [ponteiro, ctypes.c_int, ponteiro, wt.DWORD,
+                 ctypes.POINTER(wt.DWORD)], wt.BOOL)
+    _assinatura(advapi32, "ConvertSidToStringSidW",
+                [ponteiro, ctypes.POINTER(wt.LPWSTR)], wt.BOOL)
+    _assinatura(psapi, "GetProcessMemoryInfo",
+                [ponteiro, ponteiro, wt.DWORD], wt.BOOL)
+    _assinatura(ntdll, "NtQueryInformationProcess",
+                [ponteiro, ctypes.c_int, ponteiro, wt.ULONG,
+                 ctypes.POINTER(wt.ULONG)], ctypes.c_long)
+    _assinatura(shell32, "Shell_NotifyIconW",
+                [wt.DWORD, ponteiro], wt.BOOL)
+    _assinatura(version_dll, "GetFileVersionInfoSizeW",
+                [wt.LPCWSTR, ctypes.POINTER(wt.DWORD)], wt.DWORD)
+    _assinatura(version_dll, "GetFileVersionInfoW",
+                [wt.LPCWSTR, wt.DWORD, wt.DWORD, ponteiro], wt.BOOL)
+    _assinatura(version_dll, "VerQueryValueW",
+                [ponteiro, wt.LPCWSTR, ctypes.POINTER(ponteiro),
+                 ctypes.POINTER(wt.UINT)], wt.BOOL)
+    _assinatura(user32, "EnumWindows", [ponteiro, wt.LPARAM], wt.BOOL)
+    _assinatura(user32, "IsWindowVisible", [wt.HWND], wt.BOOL)
+    _assinatura(user32, "GetWindowTextLengthW", [wt.HWND], ctypes.c_int)
+    _assinatura(user32, "GetWindowThreadProcessId",
+                [wt.HWND, ctypes.POINTER(wt.DWORD)], wt.DWORD)
+    _assinatura(user32, "SendMessageTimeoutW",
+                [wt.HWND, wt.UINT, wt.WPARAM, wt.LPCWSTR, wt.UINT,
+                 wt.UINT, ctypes.POINTER(ctypes.c_size_t)],
+                ctypes.c_ssize_t)
+    _assinatura(user32, "CreateWindowExW",
+                [wt.DWORD, wt.LPCWSTR, wt.LPCWSTR, wt.DWORD,
+                 ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                 ctypes.c_int, ponteiro, ponteiro, ponteiro, ponteiro],
+                ponteiro)
+    _assinatura(user32, "LoadImageW",
+                [ponteiro, wt.LPCWSTR, wt.UINT, ctypes.c_int,
+                 ctypes.c_int, wt.UINT], ponteiro)
+    _assinatura(user32, "LoadIconW", [ponteiro, ponteiro], ponteiro)
+    _assinatura(user32, "DefWindowProcW",
+                [ponteiro, wt.UINT, ctypes.c_size_t, ctypes.c_ssize_t],
+                ctypes.c_ssize_t)
+    _assinatura(user32, "CreatePopupMenu", [], ponteiro)
+    _assinatura(user32, "AppendMenuW",
+                [ponteiro, wt.UINT, ctypes.c_size_t, wt.LPCWSTR],
+                wt.BOOL)
+    _assinatura(user32, "TrackPopupMenu",
+                [ponteiro, wt.UINT, ctypes.c_int, ctypes.c_int,
+                 ctypes.c_int, ponteiro, ponteiro], wt.BOOL)
+    _assinatura(user32, "SetForegroundWindow", [ponteiro], wt.BOOL)
+    _assinatura(user32, "DestroyMenu", [ponteiro], wt.BOOL)
+    _assinatura(user32, "RegisterClassW", [ponteiro], wt.WORD)
+    _assinatura(user32, "GetMessageW",
+                [ctypes.POINTER(wt.MSG), wt.HWND, wt.UINT, wt.UINT],
+                ctypes.c_int)
+    _assinatura(user32, "TranslateMessage",
+                [ctypes.POINTER(wt.MSG)], wt.BOOL)
+    _assinatura(user32, "DispatchMessageW",
+                [ctypes.POINTER(wt.MSG)], ctypes.c_ssize_t)
+    _assinatura(user32, "GetCursorPos",
+                [ctypes.POINTER(wt.POINT)], wt.BOOL)
+    _assinatura(user32, "RegisterHotKey",
+                [wt.HWND, ctypes.c_int, wt.UINT, wt.UINT], wt.BOOL)
+    _assinatura(user32, "PostMessageW",
+                [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM], wt.BOOL)
+
+
+_configurar_assinaturas()
+
+
+def leitura_auxiliar_segura(funcao, padrao, *args):
+    """Checagem auxiliar (conta, caminho, sessao, linha de comando,
+    tempo de CPU) NUNCA derruba o ciclo do limitador: se a leitura
+    falhar, devolve o padrao de duvida daquele campo e quem decide
+    registra o motivo na lista. O resto continua vigiando."""
+    try:
+        return funcao(*args)
+    except Exception:
+        return padrao
+
+
+def _fechar_handle(handle):
+    if handle and kernel32 is not None:
+        leitura_auxiliar_segura(kernel32.CloseHandle, None, handle)
+
+
+def _open_process_query(pid):
+    """Handle de consulta: QUERY_INFORMATION e o direito documentado
+    para token/tempos; LIMITED e o reserva para processo protegido
+    ou elevado, que recusa o primeiro. None se nao der para abrir."""
+    if kernel32 is None:
+        return None
+    handle = leitura_auxiliar_segura(
+        kernel32.OpenProcess, None,
+        PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION,
+        False, pid)
+    if not handle:
+        handle = leitura_auxiliar_segura(
+            kernel32.OpenProcess, None,
+            PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    return handle
 HIGH_PRIORITY_CLASS = 0x00000080
 NORMAL_PRIORITY_CLASS = 0x00000020
 PRIORITY_LEVELS = {
@@ -207,31 +425,40 @@ class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
 
 
 def process_path(pid):
-    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    """Caminho do executavel; vazio quando nao da para ler. Falha
+    aqui vira motivo "caminho nao lido", nunca erro do ciclo."""
+    handle = _open_process_query(pid)
     if not handle:
         return ""
     try:
         size = wt.DWORD(32768)
         buf = ctypes.create_unicode_buffer(size.value)
-        if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+        if kernel32.QueryFullProcessImageNameW(
+                handle, 0, buf, ctypes.byref(size)):
             return buf.value
         return ""
+    except Exception:
+        return ""
     finally:
-        kernel32.CloseHandle(handle)
+        _fechar_handle(handle)
 
 
 def process_memory(pid):
-    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
-    if not handle:
+    handle = _open_process_query(pid)
+    if not handle or psapi is None:
+        _fechar_handle(handle)
         return 0
     try:
         counters = PROCESS_MEMORY_COUNTERS()
         counters.cb = ctypes.sizeof(counters)
-        if psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
+        if psapi.GetProcessMemoryInfo(
+                handle, ctypes.byref(counters), counters.cb):
             return counters.WorkingSetSize
         return 0
+    except Exception:
+        return 0
     finally:
-        kernel32.CloseHandle(handle)
+        _fechar_handle(handle)
 
 
 def process_session(pid):
@@ -239,9 +466,12 @@ def process_session(pid):
     None quando nao da para saber (na duvida, nao mexe)."""
     if kernel32 is None:
         return None
-    session = wt.DWORD()
-    if kernel32.ProcessIdToSessionId(pid, ctypes.byref(session)):
-        return session.value
+    try:
+        session = wt.DWORD()
+        if kernel32.ProcessIdToSessionId(pid, ctypes.byref(session)):
+            return session.value
+    except Exception:
+        pass
     return None
 
 
@@ -250,43 +480,47 @@ TOKEN_QUERY = 0x0008
 
 def process_is_system(pid):
     """True se roda como SYSTEM, False se e conta de usuario,
-    None quando nao da para saber."""
-    if kernel32 is None:
+    None quando nao da para saber. Token e advapi32; qualquer falha
+    vira None (conta incerta, motivo na lista), nunca excecao que
+    derruba o limitador inteiro."""
+    if kernel32 is None or advapi32 is None:
         return None
-    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,
-                                  False, pid)
+    handle = _open_process_query(pid)
     if not handle:
         return None
     token = wt.HANDLE()
     try:
-        if not kernel32.OpenProcessToken(handle, TOKEN_QUERY,
+        if not advapi32.OpenProcessToken(handle, TOKEN_QUERY,
                                          ctypes.byref(token)):
             return None
         try:
             # TokenUser = 1: SID do dono do processo.
             size = wt.DWORD()
-            kernel32.GetTokenInformation(token, 1, None, 0,
+            advapi32.GetTokenInformation(token, 1, None, 0,
                                          ctypes.byref(size))
             if not size.value:
                 return None
             buffer = ctypes.create_string_buffer(size.value)
-            if not kernel32.GetTokenInformation(token, 1, buffer,
+            if not advapi32.GetTokenInformation(token, 1, buffer,
                                                 size.value,
                                                 ctypes.byref(size)):
                 return None
             sid = ctypes.cast(buffer, ctypes.POINTER(ctypes.c_void_p))[0]
             text = wt.LPWSTR()
-            if not ctypes.windll.advapi32.ConvertSidToStringSidW(
+            if not advapi32.ConvertSidToStringSidW(
                     sid, ctypes.byref(text)):
                 return None
             try:
                 return text.value == "S-1-5-18"  # NT AUTHORITY\SYSTEM
             finally:
-                kernel32.LocalFree(text)
+                leitura_auxiliar_segura(
+                    kernel32.LocalFree, None, text)
         finally:
-            kernel32.CloseHandle(token)
+            _fechar_handle(token.value)
+    except Exception:
+        return None
     finally:
-        kernel32.CloseHandle(handle)
+        _fechar_handle(handle)
 
 
 class _UNICODE_STRING(ctypes.Structure):
@@ -297,14 +531,12 @@ class _UNICODE_STRING(ctypes.Structure):
 def process_command_line(pid):
     """Linha de comando via NtQueryInformationProcess (classe 60,
     ProcessCommandLineInformation). Vazio quando nao da para ler."""
-    if kernel32 is None:
+    if kernel32 is None or ntdll is None:
         return ""
-    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,
-                                  False, pid)
+    handle = _open_process_query(pid)
     if not handle:
         return ""
     try:
-        ntdll = ctypes.windll.ntdll
         size = wt.ULONG()
         ntdll.NtQueryInformationProcess(handle, 60, None, 0,
                                         ctypes.byref(size))
@@ -320,16 +552,16 @@ def process_command_line(pid):
     except Exception:
         return ""
     finally:
-        kernel32.CloseHandle(handle)
+        _fechar_handle(handle)
 
 
 def process_cpu_seconds(pid):
     """Tempo de CPU acumulado (kernel + usuario), em segundos.
-    None quando nao da para ler."""
+    None quando nao da para ler; um processo ilegivel nao derruba
+    a medicao dos outros."""
     if kernel32 is None:
         return None
-    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,
-                                  False, pid)
+    handle = _open_process_query(pid)
     if not handle:
         return None
     try:
@@ -341,22 +573,29 @@ def process_cpu_seconds(pid):
         total = (((kernel.dwHighDateTime << 32) | kernel.dwLowDateTime)
                  + ((user.dwHighDateTime << 32) | user.dwLowDateTime))
         return total / 10_000_000  # FILETIME conta intervalos de 100ns
+    except Exception:
+        return None
     finally:
-        kernel32.CloseHandle(handle)
+        _fechar_handle(handle)
 
 
 def list_processes(cache=None):
     """cache (pid -> dados estaveis) deixa o ciclo de 1 segundo do
     limitador leve: caminho, sessao e linha de comando nao mudam
     durante a vida do processo, entao le uma vez so."""
-    snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
-    if snap == -1:
+    if kernel32 is None:
+        return []
+    snap = leitura_auxiliar_segura(
+        kernel32.CreateToolhelp32Snapshot, None,
+        TH32CS_SNAPPROCESS, 0)
+    if not snap or snap == ctypes.c_void_p(-1).value:
         return []
     result = []
     try:
         entry = PROCESSENTRY32W()
         entry.dwSize = ctypes.sizeof(entry)
-        ok = kernel32.Process32FirstW(snap, ctypes.byref(entry))
+        ok = leitura_auxiliar_segura(
+            kernel32.Process32FirstW, False, snap, ctypes.byref(entry))
         while ok:
             pid = entry.th32ProcessID
             name = entry.szExeFile
@@ -366,44 +605,76 @@ def list_processes(cache=None):
                 if cached is None or cached.get("lower") != lower:
                     cached = {
                         "lower": lower,
-                        "path": process_path(pid),
-                        "session": process_session(pid),
+                        "path": leitura_auxiliar_segura(process_path, "", pid),
+                        "session": leitura_auxiliar_segura(
+                            process_session, None, pid),
                         # Linha de comando so do WebView2: e dela que
                         # sai o dono (--webview-exe-name/--user-data-dir).
-                        "command_line": (process_command_line(pid)
-                                         if lower == "msedgewebview2.exe"
-                                         else ""),
+                        "command_line": (
+                            leitura_auxiliar_segura(
+                                process_command_line, "", pid)
+                            if lower == "msedgewebview2.exe" else ""),
                     }
                     if cache is not None:
                         cache[pid] = cached
+                elif not cached.get("path") \
+                        or cached.get("session") is None \
+                        or (lower == "msedgewebview2.exe"
+                            and not cached.get("command_line")):
+                    # Leitura que falhou uma vez nao fica congelada
+                    # para sempre: caminho vazio ou sessao incerta
+                    # excluiria o processo do limitador sem motivo
+                    # visivel. Tenta de novo ate preencher.
+                    if not cached.get("path"):
+                        cached["path"] = leitura_auxiliar_segura(
+                            process_path, "", pid)
+                    if cached.get("session") is None:
+                        cached["session"] = leitura_auxiliar_segura(
+                            process_session, None, pid)
+                    if lower == "msedgewebview2.exe" \
+                            and not cached.get("command_line"):
+                        cached["command_line"] = \
+                            leitura_auxiliar_segura(
+                                process_command_line, "", pid)
                 result.append({
                     "pid": pid, "parent": entry.th32ParentProcessID,
                     "name": name, "lower": lower,
                     "path": cached["path"],
-                    "memory": 0 if cache is not None
-                    else process_memory(pid),
+                    "memory": 0 if cache is not None else
+                    leitura_auxiliar_segura(process_memory, 0, pid),
                     "session": cached["session"],
                     "command_line": cached["command_line"],
                 })
-            ok = kernel32.Process32NextW(snap, ctypes.byref(entry))
+            ok = leitura_auxiliar_segura(
+                kernel32.Process32NextW, False, snap,
+                ctypes.byref(entry))
+    except Exception:
+        # Snapshot ilegivel devolve o que ja leu; nao derruba o ciclo.
+        pass
     finally:
-        kernel32.CloseHandle(snap)
+        _fechar_handle(snap)
     return result
 
 
 def visible_windows():
     """pid -> [hwnd, ...] de janelas visiveis com titulo."""
     windows = {}
+    if user32 is None:
+        return windows
 
     @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
     def callback(hwnd, _lparam):
-        if user32.IsWindowVisible(hwnd) and user32.GetWindowTextLengthW(hwnd) > 0:
-            pid = wt.DWORD()
-            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-            windows.setdefault(pid.value, []).append(hwnd)
+        try:
+            if user32.IsWindowVisible(hwnd) and \
+                    user32.GetWindowTextLengthW(hwnd) > 0:
+                pid = wt.DWORD()
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                windows.setdefault(pid.value, []).append(hwnd)
+        except Exception:
+            pass
         return True
 
-    user32.EnumWindows(callback, 0)
+    leitura_auxiliar_segura(user32.EnumWindows, False, callback, 0)
     return windows
 
 
@@ -488,6 +759,104 @@ def aplicar_validacao_entrada(widget, tipo, maximo=None):
         lambda proposto: validar_entrada(tipo, proposto, maximo))
     widget.configure(validate="key", validatecommand=(comando, "%P"))
     return widget
+
+
+def largura_texto_reativo(largura_janela, margem=54):
+    """Largura de quebra de um texto explicativo, em pixels.
+
+    O texto acompanha a janela: encolheu, a palavra que nao cabe
+    desce para a linha de baixo em vez de cortar na lateral. A
+    margem soma notebook, barra de rolagem quando houver e o
+    respiro do proprio rotulo. Largura invalida ou pequena demais
+    (o primeiro Configure, antes da janela existir de verdade)
+    devolve None: quem chama mantem a largura anterior, sem
+    espremer o texto numa coluna de poucos pixels."""
+    try:
+        largura = int(largura_janela)
+        margem = int(margem)
+    except (TypeError, ValueError):
+        return None
+    if largura < 240 or margem < 0:
+        return None
+    return max(80, largura - margem)
+
+
+# Explicacoes das abas com setinha, na mesma logica dos ajudantes
+# da lista: fechado mostra so a setinha e o nome do assunto, sem
+# ocupar espaco; clicou, a explicacao desce embaixo. O titulo e o
+# assunto, curto e em linguagem de usuario, nunca a palavra
+# "explicacao". O controle (botao, caixa, escolha) fica sempre
+# visivel: esconder a explicacao nunca esconde o controle.
+TITULOS_EXPLICACOES = {
+    "foco_pode_rodar": "O que pode rodar",
+    "config_reabrir": "Reabrir ao desativar",
+    "config_jogo_fechar": "Quando o jogo fechar",
+    "config_atualizacao": "Perguntas de atualização",
+    "config_memoria_voltar": "Memória de quem voltar",
+    "config_fechamentos": "Quantas vezes fechar de novo",
+    "config_aviso_indefinidamente": "Aviso do Indefinidamente",
+    "config_jogo_abrir": "Quando um jogo abrir",
+    "config_icones_ocultos": "Ícones ocultos",
+    "cpu_como_trabalha": "Como o limitador trabalha",
+    "cpu_desligado_padrao": "Desligado é o padrão",
+    "cpu_limite_aplicativo": "Limite por aplicativo",
+    "cpu_quanto_nesta_maquina": "Quanto isso é nesta máquina",
+    "cpu_ajuste_media": "Ajuste para a média ficar no limite",
+    "cpu_esperar": "Esperar antes de limitar",
+    "prioridade_aplicativos": "Prioridade dos aplicativos",
+    "prioridade_perfis_ligados": "Perfis de foco ligados",
+}
+
+
+def setinha_explicacao(aberta):
+    """Setinha do menu: para baixo aberta, para o lado fechada,
+    igual a dos ajudantes na lista de aplicativos."""
+    return "\u25bc" if aberta else "\u25b6"
+
+
+def alternar_explicacao(abertas, chave):
+    """Abre se estava fechada, fecha se estava aberta.
+
+    O estado mora no conjunto de chaves abertas, fora dos
+    widgets: trocar de aba ou atualizar lista nao fecha a
+    setinha que a pessoa abriu. Padrao e conjunto vazio, ou
+    seja, toda explicacao nasce fechada."""
+    if chave in abertas:
+        abertas.discard(chave)
+    else:
+        abertas.add(chave)
+    return chave in abertas
+
+
+def registrar_escolha_fechamentos(abertas, limite):
+    """Selecionar "Indefinidamente" abre o aviso na hora.
+
+    A pessoa pode fechar depois na setinha, e ele continua
+    fechado ate ela selecionar "Indefinidamente" de novo.
+    Selecionar qualquer outra opcao fecha o aviso."""
+    try:
+        limite = int(limite)
+    except (TypeError, ValueError):
+        limite = 0
+    if limite == -1:
+        abertas.add("config_aviso_indefinidamente")
+    else:
+        abertas.discard("config_aviso_indefinidamente")
+    return "config_aviso_indefinidamente" in abertas
+
+
+def explicacoes_iniciais_fechamentos(limite):
+    """Aviso que ja nasce aberto ao abrir o aplicativo.
+
+    Se "Indefinidamente" ja estava salvo, a escolha perigosa
+    ja esta valendo: o aviso nasce aberto, nao escondido."""
+    try:
+        limite = int(limite)
+    except (TypeError, ValueError):
+        limite = 0
+    if limite == -1:
+        return {"config_aviso_indefinidamente"}
+    return set()
 
 
 # Nome de perfil nao tem limite de caracteres na digitacao: o cara
@@ -658,7 +1027,9 @@ def publisher_of(path):
         return _publisher_cache[path]
     result = ""
     try:
-        version = ctypes.windll.version
+        version = version_dll
+        if version is None:
+            return ""
         size = version.GetFileVersionInfoSizeW(path, None)
         if size:
             buffer = ctypes.create_string_buffer(size)
@@ -780,14 +1151,14 @@ def linhas_filhos(group, groups):
         mb = outro["memory"] / (1024 * 1024)
         linhas.append(
             f"\u21b3 {outro['name']}  -  {mb:.0f} MB  -  "
-            f"vai junto ({len(outro['pids'])} processo(s))")
+            f"vai junto ({len(outro['pids'])} parte(s) aberta(s))")
     for filho in group.get("filhos", []):
         if filho["lower"] in mostrados:
             continue
         mb = filho["memory"] / (1024 * 1024)
         linhas.append(
             f"\u21b3 {filho['name']}  -  {mb:.0f} MB  -  "
-            f"filho dele rodando agora ({len(filho['pids'])} processo(s))")
+            f"ajudante dele aberto agora ({len(filho['pids'])} parte(s) aberta(s))")
     return linhas
 
 
@@ -1077,9 +1448,11 @@ def webview_groups(processes):
         orphan = analise["orphan"]
         key = webview_key(owner or None)
         if orphan:
-            label = (f"WebView2 órfão do "
-                     f"{WEBVIEW_OWNER_NAMES.get(owner, owner[:-4])}"
-                     if owner else "WebView2 órfão (sem dono)")
+            label = (f"WebView2 do "
+                     f"{WEBVIEW_OWNER_NAMES.get(owner, owner[:-4])} "
+                     "(aplicativo fechado)"
+                     if owner else
+                     "WebView2 sem aplicativo principal")
         else:
             label = ("WebView2 do "
                      + WEBVIEW_OWNER_NAMES.get(
@@ -1122,6 +1495,50 @@ CPU_CORE_OPTIONS = {"Meio núcleo": 0.5, "Um núcleo": 1.0,
                     "Dois núcleos": 2.0}
 CPU_CUSTOM_LABEL = "Personalizado"
 CPU_MIN_CORES = 0.5
+# Personalizado e porcentagem direta do total da maquina (ex.: 6,2),
+# nao quantidade de nucleos: com poucos nucleos, passo de meio nucleo
+# e grosso demais para ajuste fino. Faixa livre de 0,1% a 100%; abaixo
+# de 1% a aba avisa que o aplicativo pode parecer travado, mas quem
+# decide e o usuario.
+CPU_MIN_PERCENT = 0.1
+CPU_MAX_PERCENT = 100.0
+CPU_PERCENT_AVISO = 1.0
+# Compensacao declarada do teto: o CpuRate enviado ao Job Object fica
+# 8% abaixo do teto escolhido. O Windows segura a MEDIA numa janela
+# de tempo, nao instante a instante, e a media observada vinha acima
+# do pedido (log real de 2026-12-28: teto 6,25%, media 6,72%, +7,5%).
+# Com 8% a menos no CpuRate, a media observada cola no valor
+# escolhido. Nao e promessa de nunca passar do teto numa amostra
+# curta: rajada em janela de meio segundo continua possivel, e
+# nenhum texto do app promete o contrario. Piso: a compensacao nunca
+# empurra o teto efetivo para baixo de 0,5% quando o escolhido ja e
+# maior que isso, para nao parecer congelado; escolhido menor que o
+# piso vai sem compensacao, do jeito que o usuario pediu.
+CPU_COMPENSACAO = 0.08
+CPU_TETO_EFETIVO_PISO = 0.5
+# Gatilho zero = limita na primeira amostra acima do teto. A saida
+# nao acompanha o zero: continua exigindo este tempo calmo abaixo do
+# teto, para nao ficar entra-sai a cada oscilacao.
+CPU_SAIDA_GATILHO_ZERO_SEG = 3
+# Ciclo de vigilancia do limitador. Gatilho maior que zero: ciclo
+# economico de 1 segundo. Gatilho zero promete "limita na primeira
+# amostra acima do teto", entao o ciclo encurta para 0,25s: com
+# ciclo de 1s, o zero virava espera de ate 1 segundo na pratica
+# (log real de 2026-12-28: queda so em 2,5s). Custo: o ciclo lista
+# os processos (caminho/sessao vem do cache) e le o tempo de CPU de
+# cada um; sao 4 ciclos por segundo, so enquanto o foco estiver
+# ativo, o limitador ligado E o gatilho for zero. Fora disso, 1s.
+CPU_CICLO_NORMAL_SEG = 1.0
+CPU_CICLO_GATILHO_ZERO_SEG = 0.25
+
+
+def intervalo_ciclo_cpu(segundos_gatilho, limitador_ligado=True):
+    """Intervalo entre ciclos do limitador, em segundos. Zero de
+    verdade exige ciclo rapido; o resto fica no ciclo economico."""
+    if limitador_ligado and clamp_gatilho_segundos(
+            segundos_gatilho) == 0:
+        return CPU_CICLO_GATILHO_ZERO_SEG
+    return CPU_CICLO_NORMAL_SEG
 
 
 def clamp_nucleos(valor, maximo):
@@ -1164,6 +1581,70 @@ def formatar_nucleos(valor):
     return texto.replace(".", ",")
 
 
+def clamp_percent(valor, ultimo_valido=None):
+    """Porcentagem do teto personalizado dentro da faixa livre:
+    0,1% a 100%. Valor invalido volta ao ultimo valido (ou ao
+    minimo, sem ultimo)."""
+    try:
+        valor = float(valor)
+    except (TypeError, ValueError):
+        valor = float("nan")
+    if valor != valor or valor in (float("inf"), float("-inf")):
+        if ultimo_valido is None:
+            return CPU_MIN_PERCENT
+        return clamp_percent(ultimo_valido)
+    return max(CPU_MIN_PERCENT, min(CPU_MAX_PERCENT, valor))
+
+
+def parse_percent(texto, ultimo_valido=12.5):
+    """Le a porcentagem digitada (virgula ou ponto: '6,2' e '6.2')
+    e corrige para 0,1 a 100. Texto invalido volta ao ultimo
+    valido."""
+    if isinstance(texto, (int, float)):
+        return clamp_percent(texto, ultimo_valido)
+    limpo = str(texto or "").strip().replace(",", ".")
+    try:
+        valor = float(limpo)
+    except ValueError:
+        return clamp_percent(ultimo_valido)
+    return clamp_percent(valor, ultimo_valido)
+
+
+def formatar_percent(valor):
+    """6.2 -> '6,2'; 25.0 -> '25' (como o usuario digita)."""
+    return formatar_nucleos(clamp_percent(valor))
+
+
+def percent_para_nucleos(percent, base):
+    """Equivalente em nucleos de uma porcentagem, na base dos
+    nucleos fisicos (6,25% em 8 nucleos = 0,5 nucleo)."""
+    base = max(1, int(base or 1))
+    return clamp_percent(percent) * base / 100.0
+
+
+def teto_efetivo_percent(percent_escolhido):
+    """Percentual que vai de verdade para o CpuRate do Job Object:
+    o escolhido menos a compensacao declarada (ver CPU_COMPENSACAO),
+    respeitando o piso. A lista e a aba continuam mostrando o teto
+    que o usuario escolheu; a compensacao so faz a media observada
+    colar nele."""
+    escolhido = clamp_percent(percent_escolhido)
+    efetivo = escolhido * (1.0 - CPU_COMPENSACAO)
+    piso = min(escolhido, CPU_TETO_EFETIVO_PISO)
+    return max(piso, efetivo)
+
+
+def clamp_gatilho_segundos(valor, padrao=3):
+    """Tempo do gatilho em segundos: inteiro de 0 a 30. Zero vale
+    (limita na primeira amostra acima do teto); invalido volta ao
+    padrao."""
+    try:
+        segundos = int(float(valor))
+    except (TypeError, ValueError, OverflowError):
+        segundos = padrao
+    return max(0, min(CPU_TRIGGER_MAX_SECONDS, segundos))
+
+
 def nucleos_do_config(config, maximo):
     """(opcao, nucleos efetivos, valor personalizado) a partir das
     configuracoes salvas, corrigidos para os nucleos desta maquina.
@@ -1185,6 +1666,51 @@ def nucleos_do_config(config, maximo):
         except (TypeError, ValueError):
             break
     return CPU_CUSTOM_LABEL, personalizado, personalizado
+
+
+def teto_do_config(config, base):
+    """(opcao, teto escolhido em %, personalizado em %) a partir das
+    configuracoes salvas.
+
+    Config nova guarda o personalizado em porcentagem
+    (limitador_cpu_personalizado_percent). Config antiga guardava em
+    nucleos (limitador_cpu_personalizado): migra convertendo na base
+    dos nucleos fisicos desta maquina, sem quebrar nem mudar o teto
+    que o usuario tinha (0,5 nucleo em 8 vira 6,25%)."""
+    config = config or {}
+    base = max(1, int(base or 1))
+    _opcao_antiga, _nucleos, personalizado_nucleos = nucleos_do_config(
+        config, base)
+    # Equivalente em nucleos gravado pela config nova pode ser menor
+    # que meio nucleo (6,2% = 0,496): migrar pelo valor cru, sem o
+    # piso antigo de meio nucleo, para nao mudar o teto do usuario.
+    try:
+        cru = float(config.get(
+            "limitador_cpu_personalizado", personalizado_nucleos))
+    except (TypeError, ValueError):
+        cru = personalizado_nucleos
+    if cru != cru or cru in (float("inf"), float("-inf")) or cru <= 0:
+        cru = personalizado_nucleos
+    migrado = clamp_percent(cru * 100.0 / base)
+    bruto = config.get("limitador_cpu_personalizado_percent")
+    if bruto is None:
+        personalizado = migrado
+    else:
+        personalizado = parse_percent(bruto, migrado)
+    opcao = config.get("limitador_cpu_opcao")
+    if opcao == CPU_CUSTOM_LABEL:
+        return opcao, personalizado, personalizado
+    if opcao in CPU_CORE_OPTIONS:
+        return opcao, cpu_cap_percent(
+            base, clamp_nucleos(CPU_CORE_OPTIONS[opcao], base)), \
+            personalizado
+    # Sem opcao salva: decide pelo valor antigo em nucleos, como
+    # nucleos_do_config ja fazia (preset se casar, senao personalizado).
+    opcao_antiga, nucleos_antigos, _p = nucleos_do_config(config, base)
+    if opcao_antiga == CPU_CUSTOM_LABEL:
+        return opcao_antiga, personalizado, personalizado
+    return opcao_antiga, cpu_cap_percent(base, nucleos_antigos), \
+        personalizado
 
 
 def cpu_cap_percent(cores, nucleos):
@@ -1252,15 +1778,60 @@ def base_teto_cpu():
 
 
 def texto_teto_cpu(nucleos, fisicos, logicos):
-    """Texto da aba, consistente com o teto aplicado."""
+    """Texto da aba, consistente com o limite aplicado. Nucleo e
+    uma parte do processador; o usuario nao precisa saber o que e
+    thread para entender quanto do computador o limite usa."""
     base = fisicos or logicos or 1
     percent = cpu_cap_percent(base, nucleos)
     percent_txt = f"{percent:.1f}".replace(".", ",")
     if fisicos:
-        return (f"\u2248 {percent_txt}% do total nesta máquina "
-                f"({fisicos} núcleos físicos, {logicos} threads)")
-    return (f"\u2248 {percent_txt}% do total nesta máquina "
-            f"({logicos} threads; núcleos físicos não detectados)")
+        return (f"Isso é cerca de {percent_txt}% de todo o "
+                f"processador. Esta máquina tem {fisicos} núcleos "
+                "(partes do processador).")
+    return (f"Isso é cerca de {percent_txt}% de todo o "
+            "processador. Não deu para contar os núcleos desta "
+            "máquina, então a conta usa a capacidade detectada.")
+
+
+def texto_teto_percent(percent, fisicos, logicos):
+    """Texto da aba para qualquer limite (pronto ou porcentagem
+    personalizada): quanto do computador ele usa e o equivalente
+    em nucleos. O ajuste enviado ao Windows vai em texto proprio
+    (texto_compensacao_teto), para nao esconder nada."""
+    base = fisicos or logicos or 1
+    percent = clamp_percent(percent)
+    percent_txt = f"{percent:.1f}".replace(".", ",")
+    nucleos_txt = formatar_nucleos(percent_para_nucleos(percent, base))
+    if fisicos:
+        return (f"Isso é cerca de {percent_txt}% de todo o "
+                f"processador, mais ou menos {nucleos_txt} "
+                f"núcleo(s). Esta máquina tem {fisicos} núcleos "
+                "(partes do processador).")
+    return (f"Isso é cerca de {percent_txt}% de todo o "
+            "processador. Não deu para contar os núcleos desta "
+            "máquina, então a conta usa a capacidade detectada.")
+
+
+def texto_compensacao_teto(percent):
+    """Aviso honesto embaixo do limite: ajuste declarado e, se o
+    limite for muito baixo, o risco de parecer travado. Nunca
+    promete que nenhuma medicao curta passa do limite."""
+    percent = clamp_percent(percent)
+    efetivo = teto_efetivo_percent(percent)
+    if efetivo < percent:
+        texto = ("Para a média ficar no limite escolhido, o "
+                 "Windows recebe um valor um pouco menor "
+                 f"({formatar_percent(efetivo)}%). Em medições bem "
+                 "curtas o uso pode passar um pouco do limite, "
+                 "mas a média fica nele.")
+    else:
+        texto = ("Limite tão baixo que vai sem ajuste. Em "
+                 "medições bem curtas o uso pode passar um pouco "
+                 "do limite, mas a média fica nele.")
+    if percent < CPU_PERCENT_AVISO:
+        texto += (" Abaixo de 1% o aplicativo limitado pode parecer "
+                  "travado.")
+    return texto
 
 
 def cpu_rate_value(percent):
@@ -1273,28 +1844,40 @@ def _path_in_windows(path):
     return bool(re.match(r"^[a-z]:\\windows(\\|$)", normalized))
 
 
-def pode_limitar(proc, allowed, by_pid=None):
-    """Decisao pura: este processo pode entrar no limitador?"""
+def motivo_nao_limitar(proc, allowed, by_pid=None):
+    """None se pode limitar; senao o motivo, em portugues simples.
+
+    O motivo vai para a aba: processo acima do teto que nao e
+    limitado precisa dizer por que, nunca sumir da lista em silencio
+    (foi assim que o BF4 a 26,9% apareceu como "nada limitado")."""
     lower = proc["lower"]
     if proc["pid"] in (os.getpid(), os.getppid()):
-        return False
-    if lower in PROTECTED or lower == WEBVIEW_EXE:
+        return "é o próprio Modo Foco"
+    if lower == WEBVIEW_EXE:
         # WebView2 so limita dentro do job do dono, nunca solto:
         # limitar o motor de um dono permitido quebraria o painel dele.
-        return False
+        return "parte da tela de outro aplicativo; só limita junto com ele"
+    if lower in PROTECTED:
+        return "protegido; nunca é tocado"
     if lower in allowed:
-        return False
-    if proc.get("session") in (None, 0):
-        return False
+        return "está no perfil, pode rodar"
+    if proc.get("session") is None:
+        return "não deu para confirmar se é parte do Windows; na dúvida, não limita"
+    if proc.get("session") == 0:
+        return "parte interna do Windows; nunca é tocado"
+    if proc.get("is_system") is True:
+        return "parte interna do Windows; nunca é tocado"
     if proc.get("is_system") is not False:
-        return False
-    if not proc.get("path") or _path_in_windows(proc["path"]):
-        return False
+        return "não deu para confirmar de quem ele é; na dúvida, não limita"
+    if not proc.get("path"):
+        return "não deu para confirmar onde ele está; na dúvida, não limita"
+    if _path_in_windows(proc["path"]):
+        return "parte do Windows; nunca é tocado"
     parent = (by_pid or {}).get(proc.get("parent", 0))
     if parent is not None and parent["lower"] == "services.exe":
-        return False
+        return "ajudante de um serviço do Windows; nunca é tocado"
     if proc.get("parent_lower") == "services.exe":
-        return False
+        return "ajudante de um serviço do Windows; nunca é tocado"
     # Filho de quem esta no perfil tambem esta no perfil.
     seen = set()
     atual = proc
@@ -1303,84 +1886,143 @@ def pode_limitar(proc, allowed, by_pid=None):
         if pai is None or pai["pid"] in seen:
             break
         if pai["lower"] in allowed:
-            return False
+            return "ajudante de aplicativo do perfil, pode rodar"
         seen.add(pai["pid"])
         atual = pai
-    return True
+    return None
+
+
+def pode_limitar(proc, allowed, by_pid=None):
+    """Decisao pura: este processo pode entrar no limitador?"""
+    return motivo_nao_limitar(proc, allowed, by_pid) is None
+
+
+def nome_base_cpu(nome):
+    """Nome sem o sufixo da copia: 'node.exe (cópia 123)' ->
+    'node.exe'. O historico e a lista distinguem copias abertas
+    pelo numero; quem abre de novo toda hora continua sendo
+    reconhecido pelo nome base. O sufixo antigo com pid tambem e
+    aceito, para historico ja montado nao quebrar."""
+    return re.sub(r" \((?:cópia|pid) \d+\)$", "", str(nome or ""))
+
+
+def nome_exibicao_cpu(proc):
+    """Nome na lista do limitador. Conhecido vai pelo nome, porque
+    o limite dele soma o aplicativo inteiro. Desconhecido leva o
+    numero da copia aberta, porque dez copias com o mesmo nome
+    tem limite proprio e a lista precisa distinguir uma da outra
+    sem jargao: "copia 123", nao "pid 123"."""
+    if proc["lower"] in CLOSEABLE:
+        return proc["name"]
+    return f"{proc['name']} (cópia {proc['pid']})"
+
+
+def _representante_cpu(proc, by_pid, filhos_por_pai, allowed):
+    """Chave da familia deste processo, ou None se nao pode limitar.
+
+    Conhecido: familia pelo nome. Filho de conhecido (ajudante,
+    WebView2 nao entra aqui) soma na familia do ancestral conhecido
+    mais alto da cadeia: BF4 filho da Steam soma na Steam, como
+    sempre foi.
+
+    Desconhecido: familia pela arvore dele, NUNCA pelo nome e nunca
+    pelo lancador comum. So sobe para o pai quando o pai tem o
+    mesmo nome (filho do mesmo aplicativo) ou quando ele e o unico
+    filho do pai (cadeia coisa.exe -> ajudante.exe). Dez node.exe
+    lancados pelo mesmo pai sao dez familias com teto proprio:
+    subir ate o pai comum juntava as dez num teto so e estrangulava
+    todas (log real de 2026-12-28: depois somado 6,72% contra
+    62% esperados). Na duvida entre juntar e separar, separa: teto
+    a mais por instancia nao prejudica ninguem; teto dividido entre
+    instancias estrangula todas."""
+    if not pode_limitar(proc, allowed, by_pid):
+        return None
+    # Ancestral conhecido mais alto da cadeia limitavel.
+    conhecido = proc if proc["lower"] in CLOSEABLE else None
+    atual = proc
+    vistos = {proc["pid"]}
+    while True:
+        pai = by_pid.get(atual.get("parent", 0))
+        if (pai is None or pai["pid"] in vistos
+                or not pode_limitar(pai, allowed, by_pid)):
+            break
+        vistos.add(pai["pid"])
+        if pai["lower"] in CLOSEABLE:
+            conhecido = pai
+        atual = pai
+    if conhecido is not None:
+        return conhecido["lower"]
+    # Desconhecido sem ancestral conhecido: sobe so na cadeia do
+    # mesmo nome ou de filho unico, ate a raiz da arvore dele.
+    raiz = proc
+    vistos = {proc["pid"]}
+    while True:
+        pai = by_pid.get(raiz.get("parent", 0))
+        if (pai is None or pai["pid"] in vistos
+                or pai["lower"] in CLOSEABLE
+                or not pode_limitar(pai, allowed, by_pid)):
+            break
+        unico_filho = len(filhos_por_pai.get(pai["pid"], ())) == 1
+        if pai["lower"] != raiz["lower"] and not unico_filho:
+            break
+        vistos.add(pai["pid"])
+        raiz = pai
+    return f"pid:{raiz['pid']}"
 
 
 def cpu_family(proc, processes, allowed):
     """Familia do processo para somar no job: (chave, nome, pids).
 
-    Conhecido fora do perfil: familia pelo nome, incluindo filhos e o
-    WebView2 dele. Desconhecido: familia pela raiz da arvore dele.
+    Cada processo limitavel pertence a exatamente uma familia, entao
+    nenhum pid entra em dois jobs nem e contado duas vezes. Nome de
+    exibicao de desconhecido leva o pid da raiz, para a lista e o
+    historico distinguirem instancias com o mesmo nome.
     Devolve None quando nao pode limitar.
     """
     by_pid = {p["pid"]: p for p in processes}
-    if not pode_limitar(proc, allowed, by_pid):
+    filhos_por_pai = {}
+    for outro in processes:
+        filhos_por_pai.setdefault(outro.get("parent", 0),
+                                  []).append(outro["pid"])
+    chave = _representante_cpu(proc, by_pid, filhos_por_pai, allowed)
+    if chave is None:
         return None
-    # Sobe ate a raiz limitavel: filho de aplicativo conhecido soma
-    # na familia do pai, nao vira familia separada.
-    root = proc
-    seen_root = set()
-    while True:
-        pai = by_pid.get(root.get("parent", 0))
-        if (pai is None or pai["pid"] in seen_root
-                or pai["lower"] in PROTECTED
-                or pai["lower"] == "explorer.exe"
-                or not pode_limitar(pai, allowed, by_pid)):
-            break
-        seen_root.add(root["pid"])
-        root = pai
-    if root["lower"] in CLOSEABLE:
-        key, name = root["lower"], root["name"]
-        pids = [p["pid"] for p in processes if p["lower"] == key]
-        # Filhos (ajudantes e WebView2 do dono) somam na mesma familia,
-        # menos protegido e quem esta no perfil.
-        for group in webview_groups(processes):
-            if group.get("owner") == key and not group.get("orphan"):
-                pids.extend(group["pids"])
-        seen = set(pids)
-        fila = list(pids)
-        while fila:
-            atual_pid = fila.pop()
-            for outro in processes:
-                if (outro.get("parent") == atual_pid
-                        and outro["pid"] not in seen
-                        and outro["lower"] not in PROTECTED
-                        and outro["lower"] not in allowed):
-                    seen.add(outro["pid"])
-                    pids.append(outro["pid"])
-                    fila.append(outro["pid"])
-        return key, name, sorted(set(pids))
-    # Desconhecido: familia e a arvore inteira a partir da raiz.
     pids = []
-    fila = [root["pid"]]
-    vistos = set()
-    while fila:
-        atual_pid = fila.pop()
-        if atual_pid in vistos:
+    raiz = None
+    for outro in processes:
+        if _representante_cpu(outro, by_pid, filhos_por_pai,
+                              allowed) != chave:
             continue
-        vistos.add(atual_pid)
-        atual = by_pid.get(atual_pid)
-        if atual is not None and atual["lower"] not in PROTECTED \
-                and atual["lower"] not in allowed:
-            pids.append(atual_pid)
-        for outro in processes:
-            if outro.get("parent") == atual_pid:
-                fila.append(outro["pid"])
-    return f"pid:{root['pid']}", root["name"], sorted(set(pids))
-
+        pids.append(outro["pid"])
+        if chave == f"pid:{outro['pid']}":
+            raiz = outro
+    if chave in CLOSEABLE:
+        nome = next((p["name"] for p in processes
+                     if p["lower"] == chave), chave)
+        # WebView2 do dono soma na familia dele, como sempre foi;
+        # solto ele nunca e limitado (motivo_nao_limitar barra).
+        for group in webview_groups(processes):
+            if group.get("owner") == chave and not group.get("orphan"):
+                pids.extend(group["pids"])
+        return chave, nome, sorted(set(pids))
+    if raiz is None:
+        raiz = by_pid.get(int(chave.split(":", 1)[1]), proc)
+    return chave, nome_exibicao_cpu(raiz), sorted(set(pids))
 
 class GatilhoCpu:
     """Estilo Process Lasso: so limita quem passar do teto pelo tempo
-    do gatilho, sem parar. Limitado, so sai quando o uso cair bem
-    abaixo do teto pelo mesmo tempo (uso colado no teto e o limite
-    segurando, nao calmaria)."""
+    do gatilho, sem parar. Gatilho zero limita na primeira amostra
+    acima do teto. Limitado, so sai quando o uso cair bem abaixo do
+    teto pelo tempo de saida (uso colado no teto e o limite
+    segurando, nao calmaria). Com gatilho zero a saida nao e zero:
+    exige CPU_SAIDA_GATILHO_ZERO_SEG de calmaria, para nao ficar
+    entra-sai a cada oscilacao."""
 
     def __init__(self, limite_percent, segundos=3):
         self.limite = float(limite_percent)
-        self.segundos = max(1, int(segundos))
+        self.segundos = clamp_gatilho_segundos(segundos)
+        self.segundos_saida = self.segundos or \
+            CPU_SAIDA_GATILHO_ZERO_SEG
         self._acima_desde = {}
         self._abaixo_desde = {}
         self.limitados = set()
@@ -1391,7 +2033,7 @@ class GatilhoCpu:
                 self._abaixo_desde.pop(key, None)
                 return True
             desde = self._abaixo_desde.setdefault(key, agora)
-            if agora - desde >= self.segundos:
+            if agora - desde >= self.segundos_saida:
                 self.limitados.discard(key)
                 self._abaixo_desde.pop(key, None)
                 self._acima_desde.pop(key, None)
@@ -1437,6 +2079,229 @@ class RastreadorRenasce:
         return False
 
 
+class HistoricoLimitadosCpu:
+    """Quem ja foi limitado NESTA ativacao do foco.
+
+    A lista ao vivo some quando o processo acalma; o historico nao:
+    enquanto o foco estiver ativo, quem entrou no teto continua
+    visivel, com estado atual, uso de agora (quando ainda roda),
+    pico observado e hora em que foi limitado pela primeira vez.
+    Desativar o foco limpa; reativar comeca vazio. Reabrir o app
+    com foco religado pelo estado salvo recomeca vazio, porque o
+    historico e da ativacao em memoria, nao um arquivo."""
+
+    def __init__(self):
+        self._itens = {}
+
+    def limpar(self):
+        self._itens.clear()
+
+    def registrar_limitado(self, name, pids, uso, teto, agora):
+        chave = str(name).lower()
+        item = self._itens.get(chave)
+        if item is None:
+            item = {"name": name, "uso": uso, "teto": teto,
+                    "processos": len(pids), "pico": uso,
+                    "desde": agora, "limitado_agora": True,
+                    "rodando": True}
+            self._itens[chave] = item
+        else:
+            item.update(name=name, uso=uso, teto=teto,
+                        processos=len(pids),
+                        pico=max(item.get("pico", uso), uso),
+                        limitado_agora=True, rodando=True)
+        return dict(item)
+
+    def atualizar(self, usos_atuais, limitados=()):
+        """Atualiza estado/uso de quem ja entrou no historico.
+
+        usos_atuais: nome minusculo -> (nome, pids, uso) de quem
+        esta rodando neste ciclo (familias e excluidos). Ausente
+        daqui = fechado. limitados: nomes com teto aplicado agora."""
+        limitados = {str(n).lower() for n in limitados}
+        for chave, item in self._itens.items():
+            atual = (usos_atuais or {}).get(chave)
+            if atual is None:
+                item["uso"] = None
+                item["rodando"] = False
+            else:
+                _nome, pids, uso = atual
+                item["uso"] = uso
+                item["processos"] = len(pids)
+                item["pico"] = max(item.get("pico", uso), uso)
+                item["rodando"] = True
+            item["limitado_agora"] = chave in limitados
+
+    def marcar_inativos(self):
+        """Limitador desligado no meio do foco: ninguem esta sob
+        teto agora, mas o historico da ativacao continua visivel.
+        Uso atual vira desconhecido, nao um numero velho."""
+        for item in self._itens.values():
+            item["limitado_agora"] = False
+            item["uso"] = None
+            item["rodando"] = None
+
+    def snapshot(self):
+        return [dict(item) for item in self._itens.values()]
+
+    def __len__(self):
+        return len(self._itens)
+
+    def __bool__(self):
+        return bool(self._itens)
+
+
+def status_cpu_ciclo(familias, excluidos, teto, gatilho, agora,
+                     desistidos=()):
+    """Decisao pura de um ciclo do limitador.
+
+    familias: chave -> (nome, pids, uso). excluidos: chave ->
+    (nome, pids, uso, motivo). Devolve (status, chaves_para_limitar):
+    status e o que a aba mostra, incluindo quem esta acima do teto
+    e NAO foi limitado, com o motivo. Lista vazia so quando ninguem
+    esta acima do teto de verdade."""
+    status = {}
+    para_limitar = []
+    # Desistidos sao por nome base: instancia nova de nome que
+    # renasce sem parar tambem fica de fora, mesmo com pid novo.
+    desistidos = {nome_base_cpu(n).lower() for n in desistidos}
+    for key, (name, pids, uso) in familias.items():
+        if nome_base_cpu(name).lower() in desistidos:
+            gatilho.forget(key)
+            if uso > teto:
+                status[key] = {
+                    "name": name, "uso": uso, "teto": teto,
+                    "processos": len(pids),
+                    "motivo": "abre de novo toda hora; o limitador "
+                              "desistiu desta vez"}
+            continue
+        if gatilho.update(key, uso, agora):
+            para_limitar.append(key)
+            status[key] = {"name": name, "uso": uso, "teto": teto,
+                           "processos": len(pids), "motivo": ""}
+        elif uso > teto:
+            status[key] = {
+                "name": name, "uso": uso, "teto": teto,
+                "processos": len(pids),
+                "motivo": "acima do limite, esperando o tempo "
+                          "escolhido para limitar"}
+    for key, (name, pids, uso, motivo) in excluidos.items():
+        if uso > teto:
+            status[key] = {"name": name, "uso": uso, "teto": teto,
+                           "processos": len(pids), "motivo": motivo}
+    return status, para_limitar
+
+
+def _linha_historico_cpu(info, desistido=False):
+    desde = time.strftime("%H:%M:%S",
+                          time.localtime(info.get("desde", 0)))
+    pico = info.get("pico", info.get("uso") or 0)
+    if info.get("limitado_agora"):
+        uso = info.get("uso") or 0
+        linha = (f"{info['name']}  -  limitado agora  -  usando "
+                 f"{uso:.1f}%  -  limite {info.get('teto', 0):.1f}%  "
+                 f"({info.get('processos', 0)} parte(s) do aplicativo)")
+    elif info.get("rodando") is True:
+        uso = info.get("uso") or 0
+        linha = (f"{info['name']}  -  já limitado nesta ativação  -  "
+                 f"usando {uso:.1f}% agora")
+    elif info.get("rodando") is False:
+        linha = (f"{info['name']}  -  já limitado nesta ativação; "
+                 "fechado")
+    else:
+        linha = f"{info['name']}  -  já limitado nesta ativação"
+    linha += f"  -  pico {pico:.1f}%  -  desde {desde}"
+    if desistido:
+        linha += ("  -  abre de novo toda hora; o limitador "
+                  "desistiu desta vez")
+    return linha
+
+
+def linhas_status_cpu(status, desistidos=(), foco_ativo=True,
+                      limitador_ligado=True, idade_heartbeat=None,
+                      erro="", historico=()):
+    """Texto da lista do limitador. Nunca mente: foco desligado,
+    limitador desligado, worker morto ou erro interno aparecem
+    escritos, em vez de um "nada limitado" vazio.
+
+    Quem ja foi limitado nesta ativacao continua na lista mesmo
+    depois de acalmar ou fechar (historico), sem duplicar quem o
+    status atual ja mostra acima do teto/limitado agora."""
+    if not foco_ativo:
+        return ["Foco desativado: o limitador só vigia durante o foco."]
+    historico = list(historico or ())
+    nomes_historico = {str(i.get("name", "")).lower()
+                       for i in historico}
+    bases_historico = {nome_base_cpu(n).lower()
+                       for n in nomes_historico}
+    desistidos = [str(n) for n in (desistidos or ())]
+    nomes_desistidos = {nome_base_cpu(n).lower()
+                        for n in desistidos}
+    lines = []
+    if erro:
+        lines.append(f"O limitador encontrou um erro: {erro}")
+    if idade_heartbeat is not None and idade_heartbeat > 5:
+        lines.append(
+            "O limitador parou de vigiar "
+            f"(há {idade_heartbeat:.0f} segundos sem conferir). "
+            "Desative e ative o foco; se voltar, é defeito.")
+    if not limitador_ligado:
+        lines.append("Limitador desligado na opção acima.")
+        # Historico da ativacao continua visivel com o foco ligado,
+        # mesmo se o limitador for desligado no meio dele.
+        for info in historico:
+            lines.append(_linha_historico_cpu(
+                info, nome_base_cpu(info.get("name", "")).lower()
+                in nomes_desistidos))
+        return lines
+    nomes_status = set()
+    for info in sorted((status or {}).values(),
+                       key=lambda i: -i.get("uso", 0)):
+        nomes_status.add(str(info.get("name", "")).lower())
+        linha = (f"{info['name']}  -  usando {info['uso']:.1f}%  -  "
+                 f"limite {info['teto']:.1f}%  ({info['processos']} "
+                 f"parte(s) do aplicativo)")
+        if info.get("motivo"):
+            linha += f"  -  {info['motivo']}"
+        else:
+            linha += "  -  limitado"
+        lines.append(linha)
+    bases_status = {nome_base_cpu(n).lower()
+                    for n in nomes_status}
+    for nome in desistidos:
+        if nome_base_cpu(nome).lower() not in bases_status \
+                and nome_base_cpu(nome).lower() \
+                not in bases_historico:
+            lines.append(f"{nome}  -  abre de novo toda hora; "
+                         "o limitador desistiu desta vez")
+    for info in historico:
+        nome = str(info.get("name", "")).lower()
+        if nome in nomes_status:
+            continue
+        lines.append(_linha_historico_cpu(
+            info, nome_base_cpu(nome).lower()
+            in nomes_desistidos))
+    if not lines:
+        lines = ["Nada limitado nesta ativação, e ninguém acima "
+                 "do limite."]
+    if len(lines) > 50:
+        lines = lines[:50] + [f"... e mais {len(lines) - 50} "
+                              "nesta ativação (lista cortada)"]
+    return lines
+
+def estado_para_retomar(state):
+    """Perfil salvo no estado.json para religar guarda e limitador
+    ao reabrir o aplicativo com o foco ativo. None quando o estado
+    nao traz o perfil: sem saber quem pode rodar, nao se fecha nem
+    se limita ninguem por chute."""
+    if not isinstance(state, dict):
+        return None
+    allowed = state.get("allowed")
+    if not isinstance(allowed, list):
+        return None
+    return {str(name).lower() for name in allowed}
+
+
 JOB_OBJECT_CPU_RATE_CONTROL = 15
 JOB_CPU_ENABLE = 0x00000001
 JOB_CPU_HARD_CAP = 0x00000004
@@ -1448,22 +2313,27 @@ class _JOBOBJECT_CPU_RATE_CONTROL(ctypes.Structure):
 
 
 def job_criar():
+    """Handle do job ou None. Falha aqui vira motivo visivel na aba
+    ("Windows recusou criar o controle"), nao erro do ciclo."""
     if kernel32 is None:
         return None
-    handle = kernel32.CreateJobObjectW(None, None)
+    handle = leitura_auxiliar_segura(
+        kernel32.CreateJobObjectW, None, None, None)
     return handle or None
 
 
 def job_definir_teto(job, percent):
     """percent None/0 desliga o teto (processo continua no job, sem
-    limite: nao existe sair de job, entao o mesmo job liga e desliga)."""
+    limite: nao existe sair de job, entao o mesmo job liga e desliga).
+    False quando o Windows recusa ou a chamada falha."""
     if kernel32 is None or not job:
         return False
     info = _JOBOBJECT_CPU_RATE_CONTROL()
     if percent:
         info.ControlFlags = JOB_CPU_ENABLE | JOB_CPU_HARD_CAP
         info.CpuRate = cpu_rate_value(percent)
-    return bool(kernel32.SetInformationJobObject(
+    return bool(leitura_auxiliar_segura(
+        kernel32.SetInformationJobObject, False,
         job, JOB_OBJECT_CPU_RATE_CONTROL, ctypes.byref(info),
         ctypes.sizeof(info)))
 
@@ -1471,34 +2341,45 @@ def job_definir_teto(job, percent):
 def job_adicionar(job, pid):
     if kernel32 is None or not job:
         return False
-    handle = kernel32.OpenProcess(
+    handle = leitura_auxiliar_segura(
+        kernel32.OpenProcess, None,
         PROCESS_SET_QUOTA | PROCESS_TERMINATE, False, pid)
     if not handle:
         return False
     try:
-        return bool(kernel32.AssignProcessToJobObject(job, handle))
+        return bool(leitura_auxiliar_segura(
+            kernel32.AssignProcessToJobObject, False, job, handle))
     finally:
-        kernel32.CloseHandle(handle)
+        _fechar_handle(handle)
 
 
 def terminate(pid):
-    handle = kernel32.OpenProcess(PROCESS_TERMINATE, False, pid)
+    if kernel32 is None:
+        return False
+    handle = leitura_auxiliar_segura(
+        kernel32.OpenProcess, None, PROCESS_TERMINATE, False, pid)
     if not handle:
         return False
     try:
-        return bool(kernel32.TerminateProcess(handle, 0))
+        return bool(leitura_auxiliar_segura(
+            kernel32.TerminateProcess, False, handle, 0))
     finally:
-        kernel32.CloseHandle(handle)
+        _fechar_handle(handle)
 
 
 def set_priority(pid, priority):
-    handle = kernel32.OpenProcess(PROCESS_SET_INFORMATION, False, pid)
+    if kernel32 is None:
+        return False
+    handle = leitura_auxiliar_segura(
+        kernel32.OpenProcess, None,
+        PROCESS_SET_INFORMATION, False, pid)
     if not handle:
         return False
     try:
-        return bool(kernel32.SetPriorityClass(handle, priority))
+        return bool(leitura_auxiliar_segura(
+            kernel32.SetPriorityClass, False, handle, priority))
     finally:
-        kernel32.CloseHandle(handle)
+        _fechar_handle(handle)
 
 
 class MEMORYSTATUSEX(ctypes.Structure):
@@ -1513,8 +2394,11 @@ class MEMORYSTATUSEX(ctypes.Structure):
 
 def ram_status():
     status = MEMORYSTATUSEX()
+    if kernel32 is None:
+        return None
     status.dwLength = ctypes.sizeof(status)
-    if not kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+    if not leitura_auxiliar_segura(
+            kernel32.GlobalMemoryStatusEx, False, ctypes.byref(status)):
         return None
     gb = 1024 ** 3
     total = status.ullTotalPhys / gb
@@ -1550,7 +2434,10 @@ def taskbar_quiet(on, previous=None):
                                       int(previous[name]))
     except OSError:
         return {}
-    user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, "TraySettings", 0, 1000, None)
+    if user32 is not None:
+        leitura_auxiliar_segura(
+            user32.SendMessageTimeoutW, None,
+            0xFFFF, 0x001A, 0, "TraySettings", 0, 1000, None)
     return saved
 
 
@@ -1578,76 +2465,57 @@ HELP_TEXT = """COMO USAR
 
 1. Escolha o perfil no topo: Battlefield solo, Battlefield + WhatsApp ou Estudo.
 2. Marque o que PODE rodar. O resto da lista fecha ao ativar.
-3. Clique no botao azul ATIVAR FOCO e confirme a lista do que vai fechar.
-4. Para voltar ao normal, clique no mesmo botao, agora vermelho: DESATIVAR FOCO.
+3. Clique no botão azul ATIVAR FOCO e confirme a lista do que vai fechar.
+4. Para voltar ao normal, clique no mesmo botão, agora vermelho: DESATIVAR FOCO.
 
 PERFIS
 
-Salvar perfil: ajuste as marcacoes e clique em Salvar perfil.
-Novo perfil: clique em Novo perfil, de um nome e ajuste as marcacoes.
+Salvar perfil: ajuste as marcações e clique em Salvar perfil.
+Novo perfil: clique em Novo perfil, dê um nome e ajuste as marcações.
 Exemplo: perfil "Battlefield + Discord", marcando o jogo e o Discord.
 
-Perfis que ja vem embutidos:
+Perfis que já vêm prontos:
 
-- Battlefield solo: so o Battlefield 4, o EA app e a Steam rodam. Todo o
-  resto fecha. Para jogar sem nada disputando memoria e processador.
-- Battlefield + WhatsApp: o mesmo do solo, mas o WhatsApp fica
-  aberto junto, para nao perder mensagem enquanto joga.
-- Estudo: so o VS Code e o Chrome rodam. Fecha jogo, loja, chat e
-  o resto, para estudar e programar sem distracao pesando no PC.
+- Battlefield solo: só o Battlefield 4, o EA app e a Steam rodam. Todo o resto fecha. Para jogar sem nada disputando memória e processador.
+- Battlefield + WhatsApp: o mesmo do solo, mas o WhatsApp fica aberto junto, para não perder mensagem enquanto joga.
+- Estudo: só o VS Code e o Chrome rodam. Fecha jogo, loja, conversa e o resto, para estudar e programar sem distração pesando no PC.
 
-SEGURANCA
+SEGURANÇA
 
-- So fecha aplicativo conhecido: navegador, Steam, Epic, Discord,
-  WhatsApp, VS Code, ChatGPT, BlueStacks, OneDrive e afins.
-- Servico, driver, licenca e qualquer processo desconhecido NUNCA
-  fecham, nem aparecem na lista. Acer, AMD, Realtek, AVG, CODESYS
-  e anticheat ficam intocados.
-- Aplicativo com trabalho nao salvo pede para salvar antes de fechar.
-- Antes de fechar qualquer coisa, o programa mostra a lista e pede
-  sua confirmacao.
+- Só fecha aplicativo conhecido: navegador, Steam, Epic, Discord, WhatsApp, VS Code, ChatGPT, BlueStacks, OneDrive e parecidos.
+- Serviço, parte interna do Windows, licença e qualquer aplicativo desconhecido NUNCA fecham, nem aparecem na lista. Acer, AMD, Realtek, AVG, CODESYS e proteção contra trapaça em jogo ficam intocados.
+- Aplicativo com trabalho não salvo pede para salvar antes de fechar.
+- Antes de fechar qualquer coisa, o programa mostra a lista e pede sua confirmação.
 
 DESEMPENHO
 
-Ao ativar: energia em desempenho maximo e prioridade alta no que
-ficou rodando, como o jogo.
-Ao desligar: a energia volta ao plano anterior e o que foi fechado
-reabre.
+Ao ativar: energia em desempenho máximo e prioridade alta no que ficou rodando, como o jogo.
+Ao desligar: a energia volta ao plano anterior e o que foi fechado reabre.
 
 ABA PRIORIDADE
 
-Lista tudo que esta rodando. Marque o aplicativo, escolha o nivel
-(Tempo real, Alta, Acima do normal, Normal, Abaixo do normal ou
-Baixa, igual ao Gerenciador de Tarefas) e clique em Aplicar.
-Tempo real pode travar o PC: use so se souber o que esta fazendo.
+Lista os aplicativos conhecidos que estão rodando. Marque o aplicativo, escolha o nível (Tempo real, Alta, Acima do normal, Normal, Abaixo do normal ou Baixa, igual ao Gerenciador de Tarefas) e clique em Aplicar prioridade.
+Tempo real pode travar o PC: use só se souber o que está fazendo.
 
-WEBVIEW2 POR DONO
+PÁGINAS DENTRO DE APLICATIVOS (WEBVIEW2)
 
-Alguns programas mostram pagina web por dentro usando o motor do
-Edge (WebView2). Ele aparece na lista pelo dono, por exemplo
-"WebView2 do Muse", e so fecha junto com o dono, nunca sozinho
-com ele aberto. Grupo orfao, sem dono vivo, fecha sozinho.
-WebView2 de dono do Windows (Widgets, pesquisa) nao aparece nem
-fecha; o rodape da lista mostra quanta memoria ele ocupa.
-Na lista, aplicativo com setinha ao lado tem filhos ou familia:
-clique na setinha para ver, indentado embaixo dele, quem vai
-junto com ele. Fechado, os filhos nao ocupam espaco.
+Alguns programas mostram página da internet por dentro usando uma parte do Edge chamada WebView2. Ela aparece na lista com o nome do aplicativo principal, por exemplo "WebView2 do Muse", e só fecha junto com ele, nunca sozinha com ele aberto. Se o aplicativo principal já fechou e ela ficou aberta, fecha sozinha.
+A parte do Edge usada pelo próprio Windows (Widgets, pesquisa) não aparece nem fecha; o rodapé da lista mostra quanta memória ela ocupa.
+Na lista, aplicativo com setinha ao lado tem ajudantes: clique na setinha para ver, um pouco para dentro, quem vai junto com ele. Fechado, os ajudantes não ocupam espaço.
+Nas abas, assunto com setinha ao lado tem texto escondido: clique na setinha para ler, clique de novo para esconder. Fechado, só o nome do assunto aparece e a tela fica limpa.
 
 ABA LIMITADOR DE CPU
 
-Durante o foco, quem esta fora do perfil e passar do teto pelo
-tempo do gatilho fica limitado ao teto (meio, um, dois nucleos
-fisicos ou quantidade personalizada, de meio nucleo ate o total
-de nucleos fisicos da maquina; a aba mostra o percentual),
-com a familia inteira somada. Quem esta no perfil nunca e limitado,
-e sistema, servico e processo do Windows nunca sao tocados.
-Desligado e o padrao. Sem aviso na tela: a lista de quem esta
-limitado fica na propria aba.
+Durante o foco, aplicativo fora do perfil que passar do limite pelo tempo escolhido fica segurado nesse limite. O limite vale para o aplicativo somado com os ajudantes dele. Se o mesmo programa desconhecido estiver aberto em várias cópias, cada cópia tem o próprio limite.
+Você pode escolher meio, um ou dois núcleos (núcleo é uma parte do processador), ou escrever a porcentagem de todo o processador, por exemplo 6,2. A aba mostra quanto isso representa nesta máquina.
+Esperar zero segundo limita assim que o uso passar do limite. Para liberar, o uso precisa acalmar abaixo do limite por alguns segundos.
+Para a média ficar no limite escolhido, o Windows recebe um valor um pouco menor. Em medições bem curtas o uso pode passar um pouco do limite, mas a média fica nele.
+Quem está no perfil nunca é limitado. Parte interna do Windows e serviço nunca são tocados. Na dúvida, o Modo Foco não limita e escreve o motivo na lista.
+Desligado é o padrão: quem decide é você. Sem aviso na tela durante o foco: a lista de quem está limitado fica na própria aba e mantém, enquanto o foco estiver ativo, quem já foi limitado desta vez, mesmo depois de acalmar ou fechar. Desativar o foco limpa a lista.
 
-ICONES OCULTOS
+ÍCONES OCULTOS
 
-Aqueles icones sao programas em segundo plano. Quando o Modo Foco
-fecha o programa, o icone some junto.
+Aqueles ícones são programas em segundo plano. Quando o Modo Foco fecha o programa, o ícone some junto.
 """
 
 HIGH_PERFORMANCE = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"
@@ -1685,37 +2553,11 @@ class TrayIcon:
         threading.Thread(target=self._run, daemon=True).start()
 
     def _run(self):
-        if user32 is None:
+        if user32 is None or shell32 is None or kernel32 is None:
             return
-        shell32 = ctypes.windll.shell32
-        # Sem isto o ctypes corta o endereco da janela em 32 bits e
-        # o Windows recusa o icone calado.
-        user32.CreateWindowExW.restype = ctypes.c_void_p
-        user32.LoadImageW.restype = ctypes.c_void_p
-        user32.LoadIconW.restype = ctypes.c_void_p
-        kernel32.GetModuleHandleW.restype = ctypes.c_void_p
-        user32.CreateWindowExW.argtypes = [
-            wt.DWORD, wt.LPCWSTR, wt.LPCWSTR, wt.DWORD,
-            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
-            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
-            ctypes.c_void_p]
-        user32.LoadImageW.argtypes = [
-            ctypes.c_void_p, wt.LPCWSTR, wt.UINT,
-            ctypes.c_int, ctypes.c_int, wt.UINT]
-        user32.LoadIconW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-        user32.DefWindowProcW.argtypes = [
-            ctypes.c_void_p, wt.UINT, ctypes.c_size_t, ctypes.c_ssize_t]
-        user32.DefWindowProcW.restype = ctypes.c_ssize_t
-        user32.CreatePopupMenu.restype = ctypes.c_void_p
-        user32.AppendMenuW.argtypes = [
-            ctypes.c_void_p, wt.UINT, ctypes.c_size_t, wt.LPCWSTR]
-        user32.TrackPopupMenu.argtypes = [
-            ctypes.c_void_p, wt.UINT, ctypes.c_int, ctypes.c_int,
-            ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p]
-        user32.SetForegroundWindow.argtypes = [ctypes.c_void_p]
-        user32.DestroyMenu.argtypes = [ctypes.c_void_p]
-        user32.RegisterClassW.argtypes = [ctypes.c_void_p]
-        shell32.Shell_NotifyIconW.argtypes = [wt.DWORD, ctypes.c_void_p]
+        # Assinaturas (argtypes/restype) ja configuradas na abertura
+        # do app, em _configurar_assinaturas: sem restype de ponteiro
+        # o ctypes cortaria o endereco da janela em 32 bits.
         WNDPROC = ctypes.WINFUNCTYPE(
             ctypes.c_ssize_t, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
 
@@ -1805,8 +2647,9 @@ class TrayIcon:
         user32.DestroyMenu(menu)
 
     def remove(self):
-        if self.nid is not None and user32 is not None:
-            ctypes.windll.shell32.Shell_NotifyIconW(
+        if self.nid is not None and shell32 is not None:
+            leitura_auxiliar_segura(
+                shell32.Shell_NotifyIconW, False,
                 2, ctypes.byref(self.nid))  # NIM_DELETE
             self.nid = None
 
@@ -1840,10 +2683,19 @@ class ModoFoco(tk.Tk):
         self.profiles = self.load_profiles()
         self.check_vars = {}
         self.groups = []
+        # Textos explicativos que quebram linha com a janela:
+        # encolheu, a palavra desce em vez de cortar na lateral.
+        self._textos_reativos = []
+        self._largura_janela = 640
+        self._explicacoes_abertas = set()
+        self._controles_explicacoes = {}
         self.build_ui()
+        self.bind("<Configure>", self._ajustar_textos_reativos,
+                  add="+")
         self.refresh()
         self.update_ram()
         self.auto_refresh()
+        self._retomar_foco_ativo()
         self.after(600, self.offer_desktop_shortcut)
         threading.Thread(target=self.check_update, daemon=True).start()
         # Com o aplicativo aberto tambem confere, a cada 30 minutos:
@@ -2196,6 +3048,139 @@ class ModoFoco(tk.Tk):
         with open(PROFILES_FILE, "w", encoding="utf-8") as fh:
             json.dump(self.profiles, fh, ensure_ascii=False, indent=2)
 
+    def _registrar_texto_reativo(self, widget, margem=54):
+        """Rotulo explicativo que acompanha a largura da janela.
+
+        A margem e tudo que fica entre a borda da janela e o texto:
+        respiro das abas, barra de rolagem quando houver e o
+        respiro do proprio rotulo. Ao encolher a janela, a palavra
+        que nao cabe desce para a linha de baixo, sem cortar."""
+        textos = getattr(self, "_textos_reativos", None)
+        if textos is None:
+            textos = self._textos_reativos = []
+        # Lista dinamica (filhos da aba Foco) recria rotulo a cada
+        # atualizacao: morto sai do registro, sem crescer sem fim.
+        vivos = []
+        for antigo, margem_antiga in textos:
+            try:
+                if antigo.winfo_exists():
+                    vivos.append((antigo, margem_antiga))
+            except tk.TclError:
+                pass
+        if all(antigo is not widget for antigo, _m in vivos):
+            vivos.append((widget, margem))
+        self._textos_reativos = vivos
+        largura = largura_texto_reativo(
+            getattr(self, "_largura_janela", 640), margem)
+        if largura:
+            widget.configure(wraplength=largura, justify="left")
+        return widget
+
+    def _mostrar_explicacao(self, chave):
+        """Reflete na tela o estado guardado da setinha."""
+        controle = getattr(
+            self, "_controles_explicacoes", {}).get(chave)
+        if controle is None:
+            return
+        seta, corpo = controle
+        aberta = chave in getattr(self, "_explicacoes_abertas", set())
+        if aberta:
+            if corpo.winfo_manager() != "pack":
+                corpo.pack(anchor="w", fill="x")
+        else:
+            corpo.pack_forget()
+        seta.configure(text=setinha_explicacao(aberta))
+
+    def _rotulo_explicativo(self, parent, text, chave=None,
+                            margem=54, padding=(12, 0),
+                            foreground="#8b949e", pady=None):
+        """Explicacao da aba com setinha, como os ajudantes.
+
+        Fechada (o padrao) mostra so a setinha e o nome do
+        assunto ao lado, sem a palavra "explicacao" e sem ocupar
+        o espaco do texto. Clicou na setinha ou no titulo, a
+        explicacao desce embaixo, um pouco para dentro, com
+        quebra de linha conforme a janela. O estado aberto ou
+        fechado fica guardado por chave, entao trocar de aba ou
+        atualizar lista nao fecha o que a pessoa abriu. Devolve
+        o rotulo do texto, para quem atualiza o conteudo depois
+        (o "quanto isso e nesta maquina" do limitador)."""
+        titulo = TITULOS_EXPLICACOES.get(chave)
+        if titulo is None:
+            # Sem chave nao ha setinha: texto direto, como antes.
+            label = ttk.Label(parent, text=text, padding=padding,
+                              foreground=foreground, justify="left")
+            label.pack(anchor="w", fill="x", pady=pady)
+            return self._registrar_texto_reativo(label, margem)
+        abertas = getattr(self, "_explicacoes_abertas", None)
+        if abertas is None:
+            abertas = self._explicacoes_abertas = set()
+        caixa = ttk.Frame(parent)
+        # Respiro vertical que o texto tinha continua valendo
+        # para o conjunto setinha + titulo + corpo.
+        respiro = pady
+        if respiro is None and len(padding) == 2:
+            respiro = (padding[1], padding[1])
+        elif respiro is None and len(padding) == 4:
+            respiro = (padding[1], padding[3])
+        caixa.pack(anchor="w", fill="x", pady=respiro)
+        cabecalho = ttk.Frame(caixa)
+        cabecalho.pack(anchor="w", fill="x", padx=(padding[0], 0))
+        seta = ttk.Label(cabecalho, width=2, cursor="hand2",
+                         text=setinha_explicacao(chave in abertas))
+        seta.pack(side="left")
+        # Aviso (amarelo) mantem a cor no titulo: fechado, o
+        # titulo sozinho ja chama a atencao para o risco.
+        cor_titulo = foreground if foreground != "#8b949e" \
+            else "#c9d1d9"
+        rotulo_titulo = ttk.Label(
+            cabecalho, text=titulo, cursor="hand2",
+            foreground=cor_titulo, font=("Segoe UI", 10, "bold"))
+        rotulo_titulo.pack(side="left")
+        corpo = ttk.Label(
+            caixa, text=text, foreground=foreground,
+            justify="left", padding=(padding[0] + 18, 2, 0, 4))
+        if chave in abertas:
+            corpo.pack(anchor="w", fill="x")
+        controles = getattr(self, "_controles_explicacoes", None)
+        if controles is None:
+            controles = self._controles_explicacoes = {}
+        controles[chave] = (seta, corpo)
+
+        def alternar(_evento=None):
+            alternar_explicacao(abertas, chave)
+            self._mostrar_explicacao(chave)
+
+        seta.bind("<Button-1>", alternar)
+        rotulo_titulo.bind("<Button-1>", alternar)
+        # Corpo indentado: a margem da quebra cresce junto, para
+        # a palavra continuar descendo em vez de cortar.
+        return self._registrar_texto_reativo(corpo, margem + 18)
+
+    def _ajustar_textos_reativos(self, event):
+        # So largura importa. Mudar a quebra muda a altura do
+        # rotulo e dispara Configure de novo: ignorar altura e o
+        # que impede loop de redimensionamento.
+        if event.widget is not self:
+            return
+        if event.width == getattr(self, "_largura_janela", None):
+            return
+        if largura_texto_reativo(event.width) is None:
+            return
+        self._largura_janela = event.width
+        vivos = []
+        for widget, margem in getattr(self, "_textos_reativos", []):
+            try:
+                if not widget.winfo_exists():
+                    continue
+                largura = largura_texto_reativo(event.width, margem)
+                if largura and int(widget.cget("wraplength")) != largura:
+                    widget.configure(wraplength=largura)
+            except tk.TclError:
+                continue
+            vivos.append((widget, margem))
+        self._textos_reativos = vivos
+
     def build_ui(self):
         self.configure(bg="#0d1117")
         style = ttk.Style(self)
@@ -2217,7 +3202,7 @@ class ModoFoco(tk.Tk):
         style.map("TCheckbutton", background=[("active", "#161b22")])
         style.configure("TNotebook", background="#0d1117", borderwidth=0)
         style.configure("TNotebook.Tab", background="#161b22", foreground="#8b949e",
-                        padding=(16, 7), font=("Segoe UI", 10, "bold"))
+                        padding=(11, 7), font=("Segoe UI", 10, "bold"))
         style.map("TNotebook.Tab", background=[("selected", "#1f6feb")],
                   foreground=[("selected", "white")])
         style.configure("TCombobox", fieldbackground="#161b22", foreground="#e6edf3")
@@ -2226,7 +3211,7 @@ class ModoFoco(tk.Tk):
         header.pack(fill="x")
         ttk.Label(header, text="MODO FOCO", font=("Segoe UI", 20, "bold"),
                   foreground="#58a6ff").pack(side="left")
-        ttk.Label(header, text="  so roda o que voce deixar",
+        ttk.Label(header, text="  só roda o que você deixar",
                   foreground="#8b949e").pack(side="left", pady=(8, 0))
         self.ram_var = tk.StringVar(value="RAM: ...")
         ttk.Label(header, textvariable=self.ram_var,
@@ -2249,7 +3234,7 @@ class ModoFoco(tk.Tk):
         notebook.add(help_tab, text="Ajuda")
         self.build_config_tab(self.scrollable(config_tab))
         self.build_priority_tab(prio_tab)
-        self.build_cpu_tab(cpu_tab)
+        self.build_cpu_tab(self.scrollable(cpu_tab))
         help_text = tk.Text(help_tab, wrap="word", bg="#0d1117", fg="#e6edf3",
                             font=("Segoe UI", 11), borderwidth=0, padx=14, pady=12)
         help_scroll = ttk.Scrollbar(help_tab, orient="vertical",
@@ -2275,18 +3260,29 @@ class ModoFoco(tk.Tk):
         ttk.Button(top, text="Novo perfil", command=self.new_profile).pack(side="left", padx=3)
         ttk.Button(top, text="Excluir perfil", command=self.delete_profile).pack(side="left", padx=3)
 
-        ttk.Label(tab, text="Marque o que PODE rodar. So aplicativo conhecido desta lista fecha.\n"
-                            "Servico, driver, licenca e desconhecido nunca fecham, nem aparecem aqui.",
-                  padding=(10, 0), foreground="#8b949e").pack(anchor="w")
+        self._rotulo_explicativo(
+            tab, chave="foco_pode_rodar", margem=50, padding=(10, 0),
+            text="Marque o que PODE rodar. Só aplicativo conhecido "
+                 "desta lista fecha. Parte interna do Windows, "
+                 "licença e aplicativo desconhecido nunca fecham, "
+                 "nem aparecem aqui.")
 
         container = ttk.Frame(tab, padding=10)
         container.pack(fill="both", expand=True)
-        self.canvas = tk.Canvas(container, highlightthickness=0, bg="#0d1117")
+        self.canvas = tk.Canvas(container, highlightthickness=0, bg="#0d1117",
+                                height=120)
         scrollbar = ttk.Scrollbar(container, orient="vertical", command=self.canvas.yview)
         self.list_frame = ttk.Frame(self.canvas)
         self.list_frame.bind("<Configure>",
                              lambda _e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
-        self.canvas.create_window((0, 0), window=self.list_frame, anchor="nw")
+        janela_lista = self.canvas.create_window(
+            (0, 0), window=self.list_frame, anchor="nw")
+        # A lista acompanha a largura: nada fica escondido na
+        # lateral esperando alargar a janela.
+        self.canvas.bind(
+            "<Configure>",
+            lambda e: self.canvas.itemconfigure(janela_lista,
+                                                width=e.width))
         self.canvas.configure(yscrollcommand=scrollbar.set)
         self.canvas.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
@@ -2303,11 +3299,14 @@ class ModoFoco(tk.Tk):
         self._update_toggle_btn()
 
         self.status_var = tk.StringVar(value="")
-        tk.Label(tab, textvariable=self.status_var, bg="#0d1117",
-                 fg="#e6edf3", font=("Segoe UI", 12, "bold"),
-                 anchor="w").pack(fill="x", padx=12, pady=(2, 4))
+        status_label = tk.Label(
+            tab, textvariable=self.status_var, bg="#0d1117",
+            fg="#e6edf3", font=("Segoe UI", 12, "bold"),
+            anchor="w", justify="left")
+        status_label.pack(fill="x", padx=12, pady=(2, 4))
+        self._registrar_texto_reativo(status_label, margem=54)
 
-        self.log = tk.Text(tab, height=7, state="disabled", wrap="word",
+        self.log = tk.Text(tab, height=5, state="disabled", wrap="word",
                            bg="#161b22", fg="#8b949e", font=("Consolas", 9),
                            borderwidth=0, padx=8, pady=6)
         self.log.pack(fill="x", padx=10, pady=(0, 10))
@@ -2344,6 +3343,11 @@ class ModoFoco(tk.Tk):
 
     def build_config_tab(self, tab):
         self.config = self.load_config()
+        abertas = getattr(self, "_explicacoes_abertas", None)
+        if abertas is None:
+            abertas = self._explicacoes_abertas = set()
+        abertas.update(explicacoes_iniciais_fechamentos(
+            self.config.get("limite_fechamentos", 0)))
         ttk.Label(tab, text="Configurações", font=("Segoe UI", 14, "bold"),
                   padding=(12, 12)).pack(anchor="w")
         self.reopen_var = tk.BooleanVar(
@@ -2352,24 +3356,23 @@ class ModoFoco(tk.Tk):
             tab, variable=self.reopen_var,
             text="Reabrir aplicações fechadas ao desativar o modo foco",
             command=self.save_config).pack(anchor="w", padx=12, pady=(6, 2))
-        ttk.Label(
-            tab, foreground="#8b949e", padding=(12, 0),
-            text="Esta funcionalidade só funciona se for ativada/desativada "
-                 "antes de ativar o modo foco.\n"
-                 "Desligada, o Modo Foco nem registra o que estava aberto, "
-                 "então não há o que reabrir depois.").pack(anchor="w")
+        self._rotulo_explicativo(
+            tab, chave="config_reabrir", margem=74,
+            text="Esta opção só vale se for ligada ou desligada antes "
+                 "de ativar o foco. Desligada, o Modo Foco nem anota "
+                 "o que estava aberto, então não há o que reabrir "
+                 "depois.")
         self.restore_game_var = tk.BooleanVar(
             value=bool(self.config.get("restaurar_ao_fechar_jogo", False)))
         ttk.Checkbutton(
             tab, variable=self.restore_game_var,
             text="Desativar o foco sozinho quando o jogo fechar",
             command=self.save_config).pack(anchor="w", padx=12, pady=(10, 2))
-        ttk.Label(
-            tab, foreground="#8b949e", padding=(12, 0),
+        self._rotulo_explicativo(
+            tab, chave="config_jogo_fechar", margem=74,
             text="Complemento da opção acima: o jogo fechou, o foco "
-                 "desliga sozinho e o que\n"
-                 "foi fechado reabre, se a opção de reabrir estiver "
-                 "ligada.").pack(anchor="w")
+                 "desliga sozinho e o que foi fechado reabre, se a "
+                 "opção de reabrir estiver ligada.")
         self.update_open_var = tk.BooleanVar(
             value=bool(self.config.get("perguntar_atualizacao_aberto", True)))
         ttk.Checkbutton(
@@ -2377,13 +3380,12 @@ class ModoFoco(tk.Tk):
             text="Perguntar atualização com o "
                  "aplicativo aberto",
             command=self._update_open_changed).pack(anchor="w", padx=12, pady=(14, 2))
-        self.update_interval_anchor = ttk.Label(
-            tab, foreground="#8b949e", padding=(12, 0),
+        self.update_interval_anchor = self._rotulo_explicativo(
+            tab, chave="config_atualizacao", margem=74,
             text="Desligada, ele só pergunta ao abrir. O tempo entre "
-                 "perguntas é escolhido abaixo.\nNa caixinha, "
-                 "\"Não perguntar mais desta versão\" fica salvo e\n"
-                 "persiste entre aberturas e atualizações: só volta a "
-                 "perguntar quando sair versão mais nova.").pack(anchor="w")
+                 "perguntas é escolhido abaixo. Na caixinha, "
+                 "\"Não perguntar mais desta versão\" fica salvo: "
+                 "só volta a perguntar quando sair versão mais nova.")
         row = ttk.Frame(tab)
         self.update_interval_row = row
         row.pack(anchor="w", padx=12, pady=(10, 2))
@@ -2420,7 +3422,7 @@ class ModoFoco(tk.Tk):
         ram_label = next((k for k, v in ram_options.items()
                           if v == ram_limit), "Personalizado")
         self.update_interval_next = ttk.Label(
-            tab, padding=(12, 14), text="Limitador de RAM do guarda")
+            tab, padding=(12, 14), text="Fechar de novo quem reabrir durante o foco")
         self.update_interval_next.pack(anchor="w")
         ram_row = ttk.Frame(tab)
         ram_row.pack(anchor="w", padx=12)
@@ -2446,12 +3448,12 @@ class ModoFoco(tk.Tk):
         self.ram_custom_entry.bind("<Return>", self._ram_custom_saved)
         if ram_label != "Personalizado":
             self.ram_custom_entry.configure(state="disabled")
-        ttk.Label(
-            tab, foreground="#8b949e", padding=(12, 0),
+        self._rotulo_explicativo(
+            tab, chave="config_memoria_voltar", margem=74,
             text="Vale para aplicativo conhecido fora do perfil que "
-                 "reabrir durante o foco.\n"
-                 "Desconhecido, serviço e driver nunca são tocados, "
-                 "com ou sem limitador.").pack(anchor="w")
+                 "reabrir durante o foco, usando mais memória que o "
+                 "valor acima. Aplicativo desconhecido e parte "
+                 "interna do Windows nunca são tocados.")
 
         max_att = int(self.config.get("limite_fechamentos", 0))
         att_options = {"Desligado": 0, "1 vez": 1, "3 vezes": 3,
@@ -2471,43 +3473,42 @@ class ModoFoco(tk.Tk):
             state="readonly", values=list(att_options))
         att_box.pack(side="left", padx=6)
         att_box.bind("<<ComboboxSelected>>", self._attempts_changed)
-        ttk.Label(
-            tab, foreground="#8b949e", padding=(12, 0),
+        self._rotulo_explicativo(
+            tab, chave="config_fechamentos", margem=74,
             text="Desligado é o padrão: quem decide é você. "
-                 "Desligado, o guarda não fecha\n"
-                 "de novo quem reabrir durante o foco.").pack(anchor="w")
-        ttk.Label(
-            tab, foreground="#d29922", padding=(12, 0),
-            text="Aviso do indefinidamente: aplicativo que o Windows "
-                 "reabre sozinho vai ser\n"
-                 "fechado sem parar, a cada 15 segundos. Isso pode "
-                 "gastar processador,\n"
+                 "Desligado, o Modo Foco não fecha de novo quem "
+                 "reabrir durante o foco.")
+        self._rotulo_explicativo(
+            tab, chave="config_aviso_indefinidamente", margem=74, foreground="#d29922",
+            text="Aviso do \"Indefinidamente\": aplicativo que o "
+                 "Windows reabre sozinho vai ser fechado sem parar, "
+                 "a cada 15 segundos. Isso pode gastar processador, "
                  "fazer o aplicativo perder trabalho não salvo e "
-                 "virar um loop.").pack(anchor="w")
+                 "virar um ciclo sem fim.")
         self.game_var = tk.BooleanVar(
             value=bool(self.config.get("ativar_ao_abrir_jogo", False)))
         ttk.Checkbutton(
             tab, variable=self.game_var,
             text="Oferecer ativar o foco quando um jogo abrir",
             command=self.save_config).pack(anchor="w", padx=12, pady=(14, 2))
-        ttk.Label(
-            tab, foreground="#8b949e", padding=(12, 0),
+        self._rotulo_explicativo(
+            tab, chave="config_jogo_abrir", margem=74,
             text="Battlefield, Genshin, Roblox ou League abriu, a "
-                 "confirmação de ativar aparece na hora.\n"
-                 "Atalho global: Ctrl+Alt+F liga e desliga o foco de "
-                 "qualquer lugar.").pack(anchor="w")
+                 "confirmação de ativar aparece na hora. "
+                 "Atalho no teclado: Ctrl+Alt+F liga e desliga o "
+                 "foco de qualquer lugar.")
         self.tray_var = tk.BooleanVar(
             value=bool(self.config.get("minimizar_ocultos", False)))
         ttk.Checkbutton(
             tab, variable=self.tray_var,
             text="Minimizar para os ícones ocultos",
             command=self.save_config).pack(anchor="w", padx=12, pady=(14, 2))
-        ttk.Label(
-            tab, foreground="#8b949e", padding=(12, 0),
+        self._rotulo_explicativo(
+            tab, chave="config_icones_ocultos", margem=74,
             text="Minimizar esconde a janela e deixa o Modo Foco nos "
-                 "ícones ocultos, perto do relógio.\n"
-                 "Duplo clique no ícone abre de volta; botão direito "
-                 "tem Abrir, Configurações, Ativar/Desativar foco e Fechar.").pack(anchor="w")
+                 "ícones ocultos, perto do relógio. Duplo clique no "
+                 "ícone abre de volta; o botão direito tem Abrir, "
+                 "Configurações, Ativar ou Desativar foco e Fechar.")
     def _update_open_changed(self):
         if self.update_open_var.get():
             self.update_interval_row.pack(anchor="w", padx=12, pady=(6, 2),
@@ -2552,8 +3553,14 @@ class ModoFoco(tk.Tk):
         self.save_config()
 
     def _attempts_changed(self, _event=None):
-        self.config["limite_fechamentos"] = self.attempts_options[
-            self.attempts_var.get()]
+        limite = self.attempts_options[self.attempts_var.get()]
+        self.config["limite_fechamentos"] = limite
+        abertas = getattr(self, "_explicacoes_abertas", None)
+        if abertas is None:
+            abertas = self._explicacoes_abertas = set()
+        registrar_escolha_fechamentos(abertas, limite)
+        self._mostrar_explicacao(
+            "config_aviso_indefinidamente")
         self.save_config()
 
     def save_config(self):
@@ -2573,35 +3580,41 @@ class ModoFoco(tk.Tk):
                 self.cpu_on_var.get())
             base, _fisicos, _logicos = base_teto_cpu()
             opcao = self.cpu_cap_var.get()
+            # Personalizado agora e porcentagem direta (6,2), com o
+            # equivalente em nucleos guardado ao lado para config
+            # antiga e para quem le o arquivo.
+            personalizado = parse_percent(
+                self.cpu_custom_var.get()
+                if hasattr(self, "cpu_custom_var") else "",
+                getattr(self, "_cpu_custom_last",
+                        cpu_cap_percent(base, 1.0)))
+            self._cpu_custom_last = personalizado
             if opcao == CPU_CUSTOM_LABEL:
-                nucleos = parse_nucleos(
-                    self.cpu_custom_var.get()
-                    if hasattr(self, "cpu_custom_var") else "", base,
-                    getattr(self, "_cpu_custom_last", 1.0))
-                self._cpu_custom_last = nucleos
-                # Mostra o valor corrigido (faixa da maquina ou
-                # ultimo valido), sem erro feio.
+                percent = personalizado
+                # Mostra o valor corrigido (0,1 a 100 ou ultimo
+                # valido), sem erro feio.
                 if hasattr(self, "cpu_custom_var"):
-                    self.cpu_custom_var.set(formatar_nucleos(nucleos))
-                self.config["limitador_cpu_personalizado"] = nucleos
+                    self.cpu_custom_var.set(
+                        formatar_percent(personalizado))
             elif opcao in CPU_CORE_OPTIONS:
-                nucleos = clamp_nucleos(CPU_CORE_OPTIONS[opcao], base)
-                # Guarda o personalizado para quando voltar a ele.
-                self.config["limitador_cpu_personalizado"] = \
-                    parse_nucleos(
-                        self.cpu_custom_var.get()
-                        if hasattr(self, "cpu_custom_var") else "", base,
-                        getattr(self, "_cpu_custom_last", 1.0))
+                percent = cpu_cap_percent(
+                    base, clamp_nucleos(CPU_CORE_OPTIONS[opcao], base))
             else:
                 opcao = "Um núcleo"
-                nucleos = clamp_nucleos(1.0, base)
+                percent = cpu_cap_percent(base, clamp_nucleos(1.0, base))
             self.config["limitador_cpu_opcao"] = opcao
-            self.config["limitador_cpu_nucleos"] = nucleos
-            try:
-                gatilho = int(self.cpu_trigger_var.get())
-            except (TypeError, ValueError):
-                gatilho = 3
-            gatilho = max(1, min(CPU_TRIGGER_MAX_SECONDS, gatilho))
+            self.config["limitador_cpu_percent"] = percent
+            self.config["limitador_cpu_personalizado_percent"] = \
+                personalizado
+            self.config["limitador_cpu_nucleos"] = \
+                percent_para_nucleos(percent, base)
+            self.config["limitador_cpu_personalizado"] = \
+                percent_para_nucleos(personalizado, base)
+            # Zero vale: limita na primeira amostra acima do teto.
+            # Vazio/invalido volta ao padrao de 3 segundos.
+            texto_gatilho = str(self.cpu_trigger_var.get()).strip()
+            gatilho = clamp_gatilho_segundos(
+                texto_gatilho if texto_gatilho else 3)
             self.config["limitador_cpu_gatilho_seg"] = gatilho
             # Campo mostra o valor corrigido (vazio vira o padrao).
             self.cpu_trigger_var.set(str(gatilho))
@@ -2629,41 +3642,47 @@ class ModoFoco(tk.Tk):
     def build_cpu_tab(self, tab):
         # Limitador de CPU: teto duro por familia durante o foco,
         # em silencio total. Sem notificacao: quem quiser saber o
-        # que esta limitado abre esta aba e ve a lista ao vivo.
+        # que foi limitado nesta ativacao abre esta aba.
         self.cpu_status = {}
         self.cpu_desistidos = []
+        self.cpu_historico = []
         ttk.Label(tab, text="Limitador de CPU", font=("Segoe UI", 14, "bold"),
                   padding=(12, 12)).pack(anchor="w")
-        ttk.Label(
-            tab, foreground="#8b949e", padding=(12, 0),
-            text="Durante o foco, quem estiver fora do perfil e passar do "
-                 "teto pelo tempo do\ngatilho fica limitado ao teto, com a "
-                 "família inteira somada. Quem está no perfil\n"
-                 "(pai e filhos) nunca é limitado. Sistema, serviço e "
-                 "processo do Windows\nnunca são tocados. Sem aviso na tela: "
-                 "o foco trabalha em silêncio.").pack(anchor="w")
+        self._rotulo_explicativo(
+            tab, chave="cpu_como_trabalha", margem=74,
+            text="Durante o foco, aplicativo fora do perfil que "
+                 "passar do limite pelo tempo escolhido fica segurado "
+                 "nesse limite. Quem está no perfil nunca é limitado. "
+                 "Parte interna do Windows e serviço nunca são "
+                 "tocados. Sem aviso na tela: o foco trabalha em "
+                 "silêncio. A lista abaixo mantém quem já foi "
+                 "limitado desta vez até desativar o foco.")
         self.cpu_on_var = tk.BooleanVar(
             value=bool(self.config.get("limitador_cpu_ligado", False)))
         ttk.Checkbutton(
             tab, variable=self.cpu_on_var,
             text="Ligar o limitador de CPU durante o foco",
             command=self.save_config).pack(anchor="w", padx=12, pady=(14, 2))
-        ttk.Label(
-            tab, foreground="#8b949e", padding=(12, 0),
-            text="Desligado é o padrão, igual ao limitador de RAM: "
-                 "quem decide é você.").pack(anchor="w")
+        self._rotulo_explicativo(
+            tab, chave="cpu_desligado_padrao", margem=74,
+            text="Desligado é o padrão: quem decide é você.")
         base, _fisicos, _logicos = base_teto_cpu()
-        # Valor salvo corrigido para os nucleos desta maquina (ex.:
-        # personalizado 8 salvo, maquina de 4: vira 4 ja na abertura).
-        label, nucleos, personalizado = nucleos_do_config(
+        # Teto salvo em porcentagem; config antiga em nucleos migra
+        # convertendo na base desta maquina (0,5 nucleo em 8 = 6,25%).
+        label, percent, personalizado = teto_do_config(
             self.config, base)
         self.config["limitador_cpu_opcao"] = label
-        self.config["limitador_cpu_nucleos"] = nucleos
-        self.config["limitador_cpu_personalizado"] = personalizado
+        self.config["limitador_cpu_percent"] = percent
+        self.config["limitador_cpu_personalizado_percent"] = \
+            personalizado
+        self.config["limitador_cpu_nucleos"] = \
+            percent_para_nucleos(percent, base)
+        self.config["limitador_cpu_personalizado"] = \
+            percent_para_nucleos(personalizado, base)
         self._cpu_custom_last = personalizado
         row = ttk.Frame(tab)
         row.pack(anchor="w", padx=12, pady=(14, 2))
-        ttk.Label(row, text="Teto por família:").pack(side="left")
+        ttk.Label(row, text="Limite por aplicativo:").pack(side="left")
         self.cpu_cap_var = tk.StringVar(value=label)
         cap_box = ttk.Combobox(
             row, textvariable=self.cpu_cap_var, width=16,
@@ -2672,11 +3691,11 @@ class ModoFoco(tk.Tk):
         cap_box.pack(side="left", padx=6)
         cap_box.bind("<<ComboboxSelected>>", lambda _e: self.save_config())
         self.cpu_custom_var = tk.StringVar(
-            value=formatar_nucleos(personalizado))
+            value=formatar_percent(personalizado))
         self.cpu_custom_entry = ttk.Entry(
-            row, textvariable=self.cpu_custom_var, width=6)
-        # Decimal: a faixa (0,5 ate os nucleos da maquina) continua
-        # corrigida ao sair/Enter, para o percentual ao vivo mostrar
+            row, textvariable=self.cpu_custom_var, width=7)
+        # Decimal: a faixa (0,1 a 100) continua corrigida ao
+        # sair/Enter, para o equivalente em nucleos ao vivo mostrar
         # o que foi digitado antes da correcao.
         aplicar_validacao_entrada(self.cpu_custom_entry, "decimal")
         self.cpu_custom_entry.bind(
@@ -2688,27 +3707,47 @@ class ModoFoco(tk.Tk):
         self.cpu_custom_var.trace_add(
             "write", lambda *_a: self._cpu_cap_info_update())
         self.cpu_custom_label = ttk.Label(
-            row, foreground="#8b949e",
-            text=f"núcleos (0,5 a {formatar_nucleos(base)})")
-        self.cpu_cap_info = ttk.Label(row, foreground="#8b949e")
-        self.cpu_cap_info.pack(side="left")
+            row, foreground="#8b949e", text="% do processador")
+        # O que o limite significa fica embaixo dos controles, em
+        # texto que quebra com a janela: na mesma linha ele cortava
+        # na lateral, como no print de 2026-12-28.
+        self._rotulo_explicativo(
+            tab, chave="cpu_limite_aplicativo", margem=74, pady=(2, 0),
+            text="O limite vale para o aplicativo somado com os "
+                 "ajudantes dele. Se o mesmo programa desconhecido "
+                 "estiver aberto em várias cópias, cada cópia tem o "
+                 "próprio limite.")
+        self.cpu_cap_info = self._rotulo_explicativo(
+            tab, chave="cpu_quanto_nesta_maquina", margem=74, text="")
+        # Ajuste enviado ao Windows + aviso de limite muito baixo,
+        # sempre visiveis embaixo do limite (nada escondido).
+        self.cpu_cap_note = self._rotulo_explicativo(
+            tab, chave="cpu_ajuste_media", margem=74, text="")
         self._cpu_cap_info_update()
         row2 = ttk.Frame(tab)
         row2.pack(anchor="w", padx=12, pady=(10, 2))
-        ttk.Label(row2, text="Tempo do gatilho:").pack(side="left")
-        self.cpu_trigger_var = tk.StringVar(
-            value=str(int(self.config.get("limitador_cpu_gatilho_seg", 3))))
+        ttk.Label(row2, text="Esperar antes de limitar:").pack(side="left")
+        self.cpu_trigger_var = tk.StringVar(value=str(
+            clamp_gatilho_segundos(
+                self.config.get("limitador_cpu_gatilho_seg", 3))))
         trigger = ttk.Spinbox(row2, textvariable=self.cpu_trigger_var,
-                              width=6, from_=1, to=CPU_TRIGGER_MAX_SECONDS,
+                              width=6, from_=0, to=CPU_TRIGGER_MAX_SECONDS,
                               command=self.save_config)
         aplicar_validacao_entrada(trigger, "inteiro",
                                   CPU_TRIGGER_MAX_SECONDS)
         trigger.pack(side="left", padx=6)
         trigger.bind("<FocusOut>", lambda _e: self.save_config())
         trigger.bind("<Return>", lambda _e: self.save_config())
-        ttk.Label(row2, text="segundos acima do teto para limitar",
-                  foreground="#8b949e").pack(side="left")
-        ttk.Label(tab, text="Limitado agora", font=("Segoe UI", 11, "bold"),
+        ttk.Label(row2, foreground="#8b949e",
+                  text="segundos").pack(side="left")
+        self._rotulo_explicativo(
+            tab, chave="cpu_esperar", margem=74,
+            text="É o tempo que o aplicativo precisa ficar acima do "
+                 "limite antes de ser segurado. Zero limita assim "
+                 "que passar do limite. Para liberar, o uso precisa "
+                 "acalmar abaixo do limite por alguns segundos.")
+        ttk.Label(tab, text="Limitados nesta ativação do foco",
+                  font=("Segoe UI", 11, "bold"),
                   padding=(12, 16, 12, 4)).pack(anchor="w")
         self.cpu_list = tk.Text(tab, height=12, state="disabled", wrap="word",
                                 bg="#161b22", fg="#e6edf3",
@@ -2727,40 +3766,46 @@ class ModoFoco(tk.Tk):
         if hasattr(self, "cpu_custom_entry"):
             if personalizado:
                 if not self.cpu_custom_entry.winfo_ismapped():
-                    self.cpu_custom_entry.pack(
-                        side="left", padx=(0, 4),
-                        before=self.cpu_cap_info)
-                    self.cpu_custom_label.pack(
-                        side="left", padx=(0, 6),
-                        before=self.cpu_cap_info)
+                    self.cpu_custom_entry.pack(side="left", padx=(0, 4))
+                    self.cpu_custom_label.pack(side="left", padx=(0, 6))
             else:
                 self.cpu_custom_entry.pack_forget()
                 self.cpu_custom_label.pack_forget()
         if personalizado:
-            nucleos = parse_nucleos(
-                self.cpu_custom_var.get(), base,
-                getattr(self, "_cpu_custom_last", 1.0))
+            # Ao vivo, sem corrigir o campo: porcentagem digitada e
+            # equivalente em nucleos acompanham a digitacao.
+            percent = parse_percent(
+                self.cpu_custom_var.get(),
+                getattr(self, "_cpu_custom_last",
+                        cpu_cap_percent(base, 1.0)))
         else:
-            nucleos = clamp_nucleos(
-                CPU_CORE_OPTIONS.get(opcao, 1.0), base)
+            percent = cpu_cap_percent(
+                base, clamp_nucleos(
+                    CPU_CORE_OPTIONS.get(opcao, 1.0), base))
         if hasattr(self, "cpu_cap_info"):
-            self.cpu_cap_info.configure(
-                text=texto_teto_cpu(nucleos, fisicos, logicos))
+            texto_info = texto_teto_percent(percent, fisicos, logicos)
+            if personalizado:
+                texto_info += (" Você pode escrever de 0,1 a 100, "
+                               "com vírgula ou ponto.")
+            self.cpu_cap_info.configure(text=texto_info)
+        if hasattr(self, "cpu_cap_note"):
+            self.cpu_cap_note.configure(
+                text=texto_compensacao_teto(percent))
 
     def _cpu_list_refresh(self):
         try:
-            lines = []
-            for info in sorted(getattr(self, "cpu_status", {}).values(),
-                               key=lambda i: -i.get("uso", 0)):
-                lines.append(
-                    f"{info['name']}  -  usando {info['uso']:.1f}%  -  "
-                    f"teto {info['teto']:.1f}%  ({info['processos']} "
-                    f"processo(s))")
-            for nome in getattr(self, "cpu_desistidos", []):
-                lines.append(f"{nome}  -  renasce toda hora, "
-                             "limitador desistiu nesta sessão")
-            if not lines:
-                lines = ["Nada limitado agora."]
+            config = getattr(self, "config", None) or {}
+            beat = getattr(self, "_cpu_worker_beat", None)
+            idade = (time.time() - beat) if beat else None
+            lines = linhas_status_cpu(
+                getattr(self, "cpu_status", {}),
+                getattr(self, "cpu_desistidos", []),
+                foco_ativo=bool(getattr(self, "focus_active", False)),
+                limitador_ligado=bool(
+                    config.get("limitador_cpu_ligado", False)),
+                idade_heartbeat=idade,
+                erro=getattr(self, "_cpu_worker_erro", ""),
+                historico=getattr(self, "cpu_historico", []))
             text = "\n".join(lines)
             if text != getattr(self, "_cpu_list_text", None):
                 self._cpu_list_text = text
@@ -2805,10 +3850,12 @@ class ModoFoco(tk.Tk):
         return getattr(self, "_prio_exibicao", {}).get(exibido, exibido)
 
     def build_priority_tab(self, tab):
-        ttk.Label(tab, text="Aplicativos rodando agora. Marque os que quer ajustar,\n"
-                            "escolha o nivel de cada um e clique em Aplicar.\n"
-                            "Tempo real pode travar o PC: use so se souber o que esta fazendo.",
-                  padding=(10, 10), foreground="#8b949e").pack(anchor="w")
+        self._rotulo_explicativo(
+            tab, chave="prioridade_aplicativos", margem=50, padding=(10, 10),
+            text="Aplicativos rodando agora. Marque os que quer "
+                 "ajustar, escolha o nível de cada um e clique em "
+                 "Aplicar prioridade. Tempo real pode travar o PC: "
+                 "use só se souber o que está fazendo.")
         top = ttk.Frame(tab, padding=(10, 0))
         top.pack(fill="x")
         ttk.Label(top, text="Perfil de prioridade:").pack(side="left")
@@ -2826,9 +3873,10 @@ class ModoFoco(tk.Tk):
                    command=self.new_priority_profile).pack(side="left", padx=3)
         ttk.Button(top, text="Excluir perfil",
                    command=self.delete_priority_profile).pack(side="left", padx=3)
-        ttk.Label(tab, padding=(10, 8, 10, 0), foreground="#8b949e",
-                  text="Vincular este perfil de prioridade aos perfis de foco "
-                       "(pode ser varios, e um foco pode ter varios):").pack(anchor="w")
+        self._rotulo_explicativo(
+            tab, chave="prioridade_perfis_ligados", margem=50, padding=(10, 8, 10, 0),
+            text="Usar este perfil de prioridade junto com estes "
+                 "perfis de foco (pode marcar vários):")
         self.prio_link_frame = ttk.Frame(tab, padding=(10, 2))
         self.prio_link_frame.pack(fill="x")
         bar = ttk.Frame(tab, padding=(10, 6, 10, 0))
@@ -2837,7 +3885,8 @@ class ModoFoco(tk.Tk):
                    command=self.apply_priority).pack(side="left")
         container = ttk.Frame(tab, padding=10)
         container.pack(fill="both", expand=True)
-        self.prio_canvas = tk.Canvas(container, highlightthickness=0, bg="#0d1117")
+        self.prio_canvas = tk.Canvas(container, highlightthickness=0,
+                                     bg="#0d1117", height=120)
         scrollbar = ttk.Scrollbar(container, orient="vertical",
                                   command=self.prio_canvas.yview)
         self.prio_frame = ttk.Frame(self.prio_canvas)
@@ -2845,7 +3894,12 @@ class ModoFoco(tk.Tk):
             "<Configure>",
             lambda _e: self.prio_canvas.configure(
                 scrollregion=self.prio_canvas.bbox("all")))
-        self.prio_canvas.create_window((0, 0), window=self.prio_frame, anchor="nw")
+        janela_prio = self.prio_canvas.create_window(
+            (0, 0), window=self.prio_frame, anchor="nw")
+        self.prio_canvas.bind(
+            "<Configure>",
+            lambda e: self.prio_canvas.itemconfigure(janela_prio,
+                                                     width=e.width))
         self.prio_canvas.configure(yscrollcommand=scrollbar.set)
         self.prio_canvas.bind("<Enter>", lambda _e: self.prio_canvas.bind_all(
             "<MouseWheel>",
@@ -2911,7 +3965,7 @@ class ModoFoco(tk.Tk):
                 text=(f"{group['name']}"
                       + (f"  -  {publisher_of(group.get('path', ''))}"
                          if publisher_of(group.get("path", "")) else "")
-                      + f"  -  {mb:.0f} MB  ({len(group['pids'])} processo(s))"),
+                      + f"  -  {mb:.0f} MB  ({len(group['pids'])} parte(s) aberta(s))"),
                 width=52).pack(side="left")
             level = tk.StringVar(
                 value=previous.get(lower, (False, self.priority_profile.get(lower, "Alta")))[1])
@@ -3056,11 +4110,11 @@ class ModoFoco(tk.Tk):
                     applied += 1
                 else:
                     failed += 1
-        self.write_log(f"Prioridade aplicada em {applied} processo(s)"
+        self.write_log(f"Prioridade aplicada em {applied} parte(s) de aplicativo(s)"
                        + (f", {failed} recusado(s) pelo Windows." if failed else "."))
         messagebox.showinfo(
             "Modo Foco",
-            f"Prioridade aplicada em {applied} processo(s)."
+            f"Prioridade aplicada em {applied} parte(s) de aplicativo(s)."
             + (f"\n{failed} recusado(s) pelo Windows." if failed else ""))
 
 
@@ -3166,14 +4220,15 @@ class ModoFoco(tk.Tk):
             var = self.check_vars[lower]
             mb = group["memory"] / (1024 * 1024)
             if group.get("is_webview"):
-                kind = ("órfão, fecha sozinho" if group.get("orphan")
-                        else "fecha junto com o dono")
+                kind = ("sem aplicativo principal aberto, fecha sozinho"
+                        if group.get("orphan")
+                        else "fecha junto com o aplicativo principal")
             else:
-                kind = "janela aberta" if group["has_window"] else "segundo plano / icone oculto"
+                kind = "janela aberta" if group["has_window"] else "segundo plano / ícone oculto"
             publisher = publisher_of(group.get("path", ""))
             who = f"  -  {publisher}" if publisher else ""
             label = (f"{group['name']}{who}  -  {mb:.0f} MB  -  {kind}  "
-                     f"({len(group['pids'])} processo(s))")
+                     f"({len(group['pids'])} parte(s) aberta(s))")
             linhas = linhas_filhos(group, self.groups)
             abertos = getattr(self, "_filhos_abertos", None)
             if abertos is None:
@@ -3197,9 +4252,13 @@ class ModoFoco(tk.Tk):
             ).pack(side="left", anchor="w")
             if linhas and lower in abertos:
                 for linha in linhas:
-                    ttk.Label(self.list_frame, foreground="#8b949e",
-                              text=linha).pack(
-                                  anchor="w", padx=(28, 0), pady=0)
+                    rotulo_filho = ttk.Label(
+                        self.list_frame, foreground="#8b949e",
+                        text=linha, justify="left")
+                    rotulo_filho.pack(anchor="w", fill="x",
+                                      padx=(28, 0), pady=0)
+                    self._registrar_texto_reativo(rotulo_filho,
+                                                  margem=98)
         self.canvas.yview_moveto(scroll)
         self._update_status()
 
@@ -3231,7 +4290,7 @@ class ModoFoco(tk.Tk):
     def _update_status(self):
         total_mb = sum(g["memory"] for g in self.groups) / (1024 * 1024)
         free_mb = reclaimable_mb(self.groups, self.selected_allowed())
-        texto = (f"{len(self.groups)} aplicativos fechaveis  -  "
+        texto = (f"{len(self.groups)} aplicativos que podem fechar  -  "
                  f"{total_mb:.0f} MB somados  -  ativar libera "
                  f"~{free_mb:.0f} MB")
         oculto = getattr(self, "_webview_oculto_mb", 0) or 0
@@ -3240,8 +4299,8 @@ class ModoFoco(tk.Tk):
             # afins) nao aparece nem fecha: a memoria dele nao e
             # liberavel pelo foco, e o rodape diz isso em vez de
             # deixar a soma parecer errada.
-            texto += (f"  |  WebView2 do Windows ~{oculto:.0f} MB "
-                      "oculto (dono do sistema, nao fecha)")
+            texto += (f"  |  parte do Edge usada pelo Windows "
+                      f"~{oculto:.0f} MB, escondida e sem fechar")
         self.status_var.set(texto)
 
     def _check_toggled(self, lower):
@@ -3398,12 +4457,13 @@ class ModoFoco(tk.Tk):
                     aviso += (f"\nAviso: {group['name']} fecha junto com "
                               f"o {dono}, nunca sozinho com ele aberto.")
                 elif group.get("is_webview"):
-                    aviso += (f"\nAviso: {group['name']} está sem dono "
-                              "vivo e fecha sozinho.")
+                    aviso += (f"\nAviso: {group['name']} está sem "
+                              "aplicativo principal aberto e fecha "
+                              "sozinho.")
             if not messagebox.askyesno(
                     "Ativar foco",
                     f"Fechar estes aplicativos?\n\n{names}{extra}{aviso}\n\n"
-                    "Quem tiver trabalho nao salvo vai pedir para salvar antes."):
+                    "Quem tiver trabalho não salvo vai pedir para salvar antes."):
                 return
         self.toggle_btn.configure(state="disabled")
         threading.Thread(target=self._activate_worker, args=(allowed,), daemon=True).start()
@@ -3423,7 +4483,9 @@ class ModoFoco(tk.Tk):
                 continue
             for pid in group["pids"]:
                 for hwnd in windows.get(pid, []):
-                    user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
+                    leitura_auxiliar_segura(
+                        user32.PostMessageW, False,
+                        hwnd, WM_CLOSE, 0, 0)
         time.sleep(3)
 
         # 2) O que sobrou fora da lista, encerra. Dono primeiro,
@@ -3484,15 +4546,26 @@ class ModoFoco(tk.Tk):
         self.toggle_btn.configure(state="normal")
         self.write_log(f"Foco ativado. Fechados: {', '.join(closed_names) or 'nenhum'}.")
         self.write_log("Energia em desempenho maximo, prioridade alta e barra de tarefas quieta.")
-        self.write_log("Guarda ligado: quem tentar voltar durante o foco fecha de novo.")
+        self.write_log("Vigilância ligada: quem tentar voltar durante o foco fecha de novo, conforme as Configurações.")
         after = ram_status()
         if before and after:
             gained = after[2] - before[2]
             self.write_log(
                 f"RAM livre: {before[2]:.1f} GB -> {after[2]:.1f} GB "
                 f"({gained:+.1f} GB).")
+        self._iniciar_workers(allowed)
+        self.refresh()
+
+    def _iniciar_workers(self, allowed):
         self.guard_allowed = allowed
         self.guard_on = True
+        # Historico e por ativacao: ativar (ou religar ao reabrir)
+        # comeca vazio; desativar limpa em restore().
+        self.cpu_status = {}
+        self.cpu_desistidos = []
+        self.cpu_historico = []
+        self._cpu_worker_erro = ""
+        self._cpu_worker_beat = time.time()
         self._guard_generation = getattr(self, "_guard_generation", 0) + 1
         generation = self._guard_generation
         threading.Thread(target=self._guard_worker, args=(generation,),
@@ -3501,7 +4574,34 @@ class ModoFoco(tk.Tk):
         # ele fica quieto e sem tocar em nada.
         threading.Thread(target=self._cpu_limiter_worker,
                          args=(generation,), daemon=True).start()
-        self.refresh()
+
+    def _retomar_foco_ativo(self):
+        """Reabriu o aplicativo com o foco ativo (estado.json no
+        disco): guarda e limitador voltam a vigiar com o perfil
+        salvo. Sem isso o foco parecia ativo, com botao DESATIVAR e
+        tudo, mas ninguem vigiava: foi o defeito do BF4 a 26,9% com
+        a lista do limitador vazia."""
+        if not getattr(self, "focus_active", False):
+            return
+        try:
+            with open(STATE_FILE, encoding="utf-8") as fh:
+                state = json.load(fh)
+        except Exception:
+            state = None
+        allowed = estado_para_retomar(state)
+        if allowed is None:
+            self._cpu_worker_erro = (
+                "foco antigo sem perfil salvo no estado; desative e "
+                "ative de novo para a vigilância e o limitador voltarem")
+            self.write_log(
+                "Foco estava ativo, mas o estado salvo não traz o "
+                "perfil: vigilância e limitador não foram religados. "
+                "Desative e ative o foco de novo.")
+            return
+        self._iniciar_workers(allowed)
+        self.write_log(
+            "Foco já estava ativo ao abrir: vigilância e limitador "
+            "religados com o perfil salvo.")
 
     def _guard_worker(self, generation=None):
         # Guarda: fecha quem voltar fora do perfil, respeitando o
@@ -3555,32 +4655,47 @@ class ModoFoco(tk.Tk):
                     for pid in group["pids"]:
                         terminate(pid)
                     attempts[key] = attempts.get(key, 0) + 1
-            except Exception:
-                pass
+            except Exception as exc:
+                # Registra em vez de engolir: worker que morre em
+                # silencio faz o foco parecer ativo sem vigiar.
+                self._guard_erro = f"{type(exc).__name__}: {exc}"
 
     def _cpu_limiter_worker(self, generation=None):
-        # Limitador de CPU integrado ao guarda: vigia o foco inteiro,
-        # de 1 em 1 segundo (o gatilho e de segundos, o guarda de
-        # fechamento continua no ciclo dele). Silencio total: nada
+        # Limitador de CPU integrado ao guarda: vigia o foco inteiro.
+        # Ciclo de 1 segundo, ou de 0,25 segundo quando o gatilho e
+        # zero (zero promete limitar na primeira amostra; com ciclo
+        # de 1s ele virava espera de ate 1 segundo). O guarda de
+        # fechamento continua no ciclo dele. Silencio total: nada
         # aparece na tela, o estado fica na aba Limitador de CPU.
         # Teto na base dos nucleos fisicos (1 nucleo fisico em 8 =
         # 12,5%); uso medido em % do total da maquina (threads),
         # que e a mesma unidade do CpuRate do Job Object.
+        # Erro interno NAO e engolido: fica escrito na aba, com
+        # heartbeat para a lista denunciar worker morto.
         cores, _fisicos, logicos = base_teto_cpu()
         jobs = {}          # chave da familia -> handle do job
         job_pids = {}      # chave -> pids ja dentro do job
         falhou = set()     # pid que o Windows recusou no job
         tempos = {}        # pid -> (segundos de CPU, instante)
         sistema = {}       # pid -> True/False/None (conta SYSTEM)
+        sistema_tentativa = {}  # pid -> instante da ultima leitura
         renasce = RastreadorRenasce()
-        limitados_antes = {}  # nome -> pids limitados no ciclo anterior
+        historico = HistoricoLimitadosCpu()
+        limitados_antes = {}  # chave da familia -> (nome, pids)
         gatilho = None
         teto_atual = None
         proc_cache = {}
         try:
             while getattr(self, "guard_on", False) and \
                     generation == getattr(self, "_guard_generation", None):
-                time.sleep(1)
+                # Intervalo lido da config a cada volta, para o
+                # gatilho zero encurtar o ciclo na hora em que o
+                # usuario escolhe zero, sem esperar o ciclo velho.
+                config_atual = getattr(self, "config", None) or {}
+                time.sleep(intervalo_ciclo_cpu(
+                    config_atual.get("limitador_cpu_gatilho_seg", 3),
+                    bool(config_atual.get(
+                        "limitador_cpu_ligado", False))))
                 if not getattr(self, "guard_on", False) or \
                         generation != getattr(
                             self, "_guard_generation", None):
@@ -3591,18 +4706,24 @@ class ModoFoco(tk.Tk):
                         if jobs:
                             for job in jobs.values():
                                 job_definir_teto(job, None)
-                            self.cpu_status = {}
+                        self.cpu_status = {}
+                        # Desligar o limitador no meio do foco nao
+                        # apaga quem ja foi limitado nesta ativacao.
+                        historico.marcar_inativos()
+                        self.cpu_historico = historico.snapshot()
                         gatilho = None
+                        self._cpu_worker_beat = time.time()
                         continue
-                    # Mesmo valor da aba (preset ou personalizado),
-                    # corrigido para os nucleos desta maquina.
-                    nucleos = clamp_nucleos(
-                        config.get("limitador_cpu_nucleos", 1.0), cores)
-                    teto = cpu_cap_percent(cores, nucleos)
-                    segundos = int(config.get(
+                    # Mesmo teto da aba (preset ou porcentagem
+                    # personalizada; config antiga em nucleos migra
+                    # aqui tambem). A lista mostra o teto escolhido;
+                    # o Job Object recebe o efetivo compensado.
+                    _opcao, teto, _personalizado = teto_do_config(
+                        config, cores)
+                    segundos = clamp_gatilho_segundos(config.get(
                         "limitador_cpu_gatilho_seg", 3))
                     if gatilho is None or teto != teto_atual \
-                            or gatilho.segundos != max(1, segundos):
+                            or gatilho.segundos != segundos:
                         # Configuracao mudou: gatilho novo, teto novo
                         # aplicado nos jobs que ja existem.
                         gatilho = GatilhoCpu(teto, segundos)
@@ -3611,24 +4732,33 @@ class ModoFoco(tk.Tk):
                             job_definir_teto(jobs[key], None)
                     allowed = expand_webview_allowed(
                         set(getattr(self, "guard_allowed", set())),
-                        self.groups)
+                        getattr(self, "groups", []))
                     processes = list_processes(cache=proc_cache)
                     by_pid = {p["pid"]: p for p in processes}
                     proc_cache = {pid: v for pid, v in proc_cache.items()
                                   if pid in by_pid}
+                    agora = time.time()
                     for proc in processes:
                         proc["parent_lower"] = by_pid.get(
                             proc.get("parent", 0), {}).get("lower", "")
-                        if proc["pid"] not in sistema:
-                            sistema[proc["pid"]] = process_is_system(
-                                proc["pid"])
-                        proc["is_system"] = sistema[proc["pid"]]
-                    agora = time.time()
+                        # Conta incerta (None) nao fica congelada:
+                        # tenta de novo a cada 30 segundos, em vez de
+                        # excluir o processo para sempre em silencio.
+                        if sistema.get(proc["pid"]) is None and \
+                                agora - sistema_tentativa.get(
+                                    proc["pid"], 0) >= 30:
+                            sistema[proc["pid"]] = \
+                                leitura_auxiliar_segura(
+                                    process_is_system, None,
+                                    proc["pid"])
+                            sistema_tentativa[proc["pid"]] = agora
+                        proc["is_system"] = sistema.get(proc["pid"])
                     # Uso por processo: delta do tempo de CPU acumulado.
                     uso_pid = {}
                     novos_tempos = {}
                     for proc in processes:
-                        total = process_cpu_seconds(proc["pid"])
+                        total = leitura_auxiliar_segura(
+                            process_cpu_seconds, None, proc["pid"])
                         if total is None:
                             continue
                         novos_tempos[proc["pid"]] = (total, agora)
@@ -3640,87 +4770,181 @@ class ModoFoco(tk.Tk):
                     tempos = novos_tempos
                     sistema = {pid: v for pid, v in sistema.items()
                                if pid in by_pid}
+                    sistema_tentativa = {
+                        pid: v for pid, v in sistema_tentativa.items()
+                        if pid in by_pid}
                     falhou &= set(by_pid)
-                    # Familias candidatas, sem repetir processo.
+                    # Familias candidatas e excluidos com motivo, sem
+                    # repetir processo. Erro numa familia nao derruba
+                    # o ciclo inteiro nem as outras familias.
                     familias = {}
+                    excluidos = {}
                     ja_vistos = set()
                     for proc in processes:
                         if proc["pid"] in ja_vistos:
                             continue
-                        familia = cpu_family(proc, processes, allowed)
+                        try:
+                            familia = cpu_family(proc, processes, allowed)
+                        except Exception:
+                            familia = None
                         if familia is None:
+                            ja_vistos.add(proc["pid"])
+                            motivo = leitura_auxiliar_segura(
+                                motivo_nao_limitar, None,
+                                proc, allowed, by_pid) or \
+                                "erro ao avaliar este processo, " \
+                                "na dúvida não limita"
+                            # Desconhecido excluido tambem e por
+                            # instancia: somar dez node.exe excluidos
+                            # num nome so mostraria uso que nenhuma
+                            # instancia tem. Conhecido, protegido e
+                            # quem esta no perfil agregam pelo nome.
+                            if proc["lower"] in CLOSEABLE \
+                                    or proc["lower"] in PROTECTED \
+                                    or proc["lower"] in allowed \
+                                    or proc["lower"] == WEBVIEW_EXE:
+                                chave_fora = f"fora:{proc['lower']}"
+                                nome_fora = proc["name"]
+                            else:
+                                chave_fora = f"fora:pid:{proc['pid']}"
+                                nome_fora = nome_exibicao_cpu(proc)
+                            agg = excluidos.setdefault(
+                                chave_fora,
+                                [nome_fora, [], 0.0, motivo])
+                            agg[1].append(proc["pid"])
+                            agg[2] += uso_pid.get(proc["pid"], 0.0)
                             continue
                         key, name, pids = familia
                         ja_vistos.update(pids)
                         if key not in familias:
-                            familias[key] = (name, pids)
-                    # Quem estava limitado e sumiu: se voltar com nome
-                    # novo (pid novo) varias vezes, desiste dele.
-                    status = {}
+                            uso = sum(uso_pid.get(pid, 0.0)
+                                      for pid in pids)
+                            familias[key] = (name, pids, uso)
+                    status, para_limitar = status_cpu_ciclo(
+                        familias, {k: tuple(v)
+                                   for k, v in excluidos.items()},
+                        teto, gatilho, agora, renasce.desistidos)
+                    # Quem saiu do gatilho: teto desligado no job.
+                    for key in list(jobs):
+                        if key not in para_limitar:
+                            job_definir_teto(jobs[key], None)
                     limitados_agora = {}
-                    for key, (name, pids) in familias.items():
-                        uso = sum(uso_pid.get(pid, 0.0) for pid in pids)
-                        nome_chave = name.lower()
-                        if nome_chave in renasce.desistidos:
-                            if key in jobs:
-                                job_definir_teto(jobs[key], None)
-                            gatilho.forget(key)
-                            continue
-                        if not gatilho.update(key, uso, agora):
-                            if key in jobs:
-                                job_definir_teto(jobs[key], None)
-                            continue
-                        # Passou do gatilho: aplica o teto na familia.
-                        if key not in jobs:
-                            job = job_criar()
-                            if not job:
+                    for key in para_limitar:
+                        name, pids, uso = familias[key]
+                        try:
+                            if key not in jobs:
+                                job = job_criar()
+                                if not job:
+                                    status[key]["motivo"] = (
+                                        "o Windows recusou aplicar "
+                                        "o limite")
+                                    continue
+                                jobs[key] = job
+                                job_pids[key] = set()
+                            job = jobs[key]
+                            if not job_definir_teto(
+                                    job, teto_efetivo_percent(teto)):
+                                status[key]["motivo"] = (
+                                    "o Windows recusou aplicar o limite")
                                 continue
-                            jobs[key] = job
-                            job_pids[key] = set()
-                        job = jobs[key]
-                        job_definir_teto(job, teto)
-                        for pid in pids:
-                            if pid not in job_pids[key] \
-                                    and pid not in falhou:
-                                if job_adicionar(job, pid):
-                                    job_pids[key].add(pid)
-                                else:
-                                    # Ja esta em outro job (sandbox e
-                                    # afins): nao briga, tenta so com
-                                    # pid novo.
-                                    falhou.add(pid)
-                        limitados_agora[nome_chave] = set(pids)
-                        recusado = not (job_pids[key] & set(pids))
-                        status[key] = {
-                            "name": name + (" (Windows recusou o teto)"
-                                            if recusado else ""),
-                            "uso": uso, "teto": teto,
-                            "processos": len(pids)}
-                    for nome, pids_antes in limitados_antes.items():
-                        pids_agora = limitados_agora.get(nome, set())
-                        if pids_antes and not (pids_antes & pids_agora) \
-                                and nome in {n.lower() for n, _p
-                                             in familias.values()}:
-                            if renasce.registrar_volta(nome, agora):
+                            for pid in pids:
+                                if pid not in job_pids[key] \
+                                        and pid not in falhou:
+                                    if job_adicionar(job, pid):
+                                        job_pids[key].add(pid)
+                                    else:
+                                        # Ja esta em outro job
+                                        # (sandbox e afins): nao briga,
+                                        # tenta so com pid novo.
+                                        falhou.add(pid)
+                            if job_pids[key] & set(pids):
+                                # So entra no historico quem o teto
+                                # pegou de verdade (pelo menos um
+                                # processo dentro do job).
+                                limitados_agora[key] = \
+                                    (name, set(pids))
+                                historico.registrar_limitado(
+                                    name, pids, uso, teto, agora)
+                            else:
+                                status[key]["motivo"] = (
+                                    "o Windows recusou aplicar o limite")
+                        except Exception as exc:
+                            status[key]["motivo"] = (
+                                f"erro ao aplicar o limite: "
+                                f"{type(exc).__name__}: {exc}")
+                    bases_agora = {
+                        nome_base_cpu(n).lower()
+                        for n, _p, _u in familias.values()}
+                    for chave_antes, (nome_antes, pids_antes) in \
+                            limitados_antes.items():
+                        if chave_antes in limitados_agora:
+                            continue
+                        if pids_antes & set(by_pid):
+                            continue  # acalmou ou saiu: nao renasceu
+                        base = nome_base_cpu(nome_antes).lower()
+                        if base in bases_agora:
+                            if renasce.registrar_volta(base, agora):
                                 self.cpu_desistidos = sorted(
                                     renasce.desistidos)
                     limitados_antes = limitados_agora
+                    # Uso atual de quem ja entrou no historico:
+                    # acalmou continua listado com uso de agora;
+                    # fechou continua listado como fechado.
+                    usos_atuais = {}
+                    for nome, pids, uso in list(familias.values()):
+                        chave = nome.lower()
+                        if chave in usos_atuais:
+                            _n, pids_antes, uso_antes = \
+                                usos_atuais[chave]
+                            usos_atuais[chave] = (
+                                nome, sorted(set(pids_antes)
+                                             | set(pids)),
+                                uso_antes + uso)
+                        else:
+                            usos_atuais[chave] = (nome, pids, uso)
+                    for nome, pids, uso, _motivo in excluidos.values():
+                        chave = nome.lower()
+                        if chave in usos_atuais:
+                            _n, pids_antes, uso_antes = \
+                                usos_atuais[chave]
+                            usos_atuais[chave] = (
+                                nome, sorted(set(pids_antes)
+                                             | set(pids)),
+                                uso_antes + uso)
+                        else:
+                            usos_atuais[chave] = (nome, pids, uso)
+                    historico.atualizar(
+                        usos_atuais,
+                        [nome for nome, _pids
+                         in limitados_agora.values()])
+                    self.cpu_historico = historico.snapshot()
                     self.cpu_status = status
-                except Exception:
-                    pass
+                    self._cpu_worker_erro = ""
+                    self._cpu_worker_beat = time.time()
+                except Exception as exc:
+                    # Nunca engolir: a aba mostra o erro em vez de
+                    # uma lista vazia que parece "esta tudo bem".
+                    self._cpu_worker_erro = \
+                        f"{type(exc).__name__}: {exc}"
+                    self._cpu_worker_beat = time.time()
         finally:
             # Foco acabou: remove todos os tetos e fecha os jobs.
             # Sem KILL_ON_JOB_CLOSE, fechar o handle nao mata ninguem.
             for job in jobs.values():
                 job_definir_teto(job, None)
-                if kernel32 is not None:
-                    kernel32.CloseHandle(job)
-            self.cpu_status = {}
+                _fechar_handle(job)
+            if generation == getattr(self, "_guard_generation", None):
+                self.cpu_status = {}
+                self.cpu_historico = []
+
 
     def restore(self):
         self.guard_on = False
         self._guard_generation = getattr(self, "_guard_generation", 0) + 1
         self.focus_active = False
+        self.cpu_status = {}
+        self.cpu_desistidos = []
+        self.cpu_historico = []
         self._update_toggle_btn()
         try:
             with open(STATE_FILE, encoding="utf-8") as fh:
@@ -3766,14 +4990,15 @@ def single_instance():
     """False se ja existe um Modo Foco aberto. Espera alguns segundos
     para nao brigar com a reabertura do atualizador."""
     global _mutex
-    if os.name != "nt":
+    if os.name != "nt" or kernel32 is None:
         return True
     for _ in range(30):
-        _mutex = kernel32.CreateMutexW(None, False, "ModoFocoUnico")
-        if kernel32.GetLastError() != 183:  # ERROR_ALREADY_EXISTS
+        _mutex = leitura_auxiliar_segura(
+            kernel32.CreateMutexW, None, None, False, "ModoFocoUnico")
+        erro = leitura_auxiliar_segura(kernel32.GetLastError, 0)
+        if erro != 183:  # ERROR_ALREADY_EXISTS
             return True
-        if _mutex:
-            kernel32.CloseHandle(_mutex)
+        _fechar_handle(_mutex)
         time.sleep(0.1)
     return False
 

@@ -4,7 +4,7 @@ Aplicativo para Windows que deixa rodando só o que você deixar. Feito para jog
 
 Você escolhe um perfil, marca o que **pode** rodar e clica no botão azul **ATIVAR FOCO**. O resto fecha. Para voltar ao normal, clica no mesmo botão, agora vermelho: **DESATIVAR FOCO**. Ele restaura o plano de energia e reabre o que tinha fechado, se você quiser.
 
-**[Baixar o Modo Foco](https://developer-freitas.github.io/Modo-Foco/)** — página de download com seletor de versão, avisos e o histórico completo de cada versão, com o que mudou e a dificuldade de cada uma. Pacote pronto para Windows, sem instalar nada. Versão atual: **v1.10.0.36**.
+**[Baixar o Modo Foco](https://developer-freitas.github.io/Modo-Foco/)** — página de download com seletor de versão, avisos e o histórico completo de cada versão, com o que mudou e a dificuldade de cada uma. Pacote pronto para Windows, sem instalar nada. Versão atual: **v1.11**.
 
 ## O que ele faz
 
@@ -12,19 +12,20 @@ Você escolhe um perfil, marca o que **pode** rodar e clica no botão azul **ATI
 
 - **Perfis** prontos (Battlefield solo, Battlefield + WhatsApp, Estudo) e perfis próprios salvos, com botão de excluir perfil. Nome de perfil pode ser tão longo quanto você quiser: na tela ele corta no que cabe e mostra quantas palavras ficaram fora, no estilo `Discord + Battlefield +50`. O nome completo continua salvo.
 - **Lista em tempo real** dos aplicativos fecháveis, agrupados por aplicativo, com memória somada, editora, janela aberta ou segundo plano/ícone oculto e número de processos. Atualiza sozinha a cada 4 segundos, preservando marcações e rolagem.
-- **Família marcada junto**: marcar um aplicativo marca junto os ajudantes e dependências dele. Aplicativo com **setinha** ao lado tem filhos ou família: clique na setinha para ver, indentado embaixo dele, quem vai junto. Fechado, os filhos não ocupam espaço.
-- **WebView2 por aplicativo dono**: alguns programas mostram página web por dentro usando o motor do Edge (WebView2). Ele aparece na lista pelo dono, por exemplo "WebView2 do Muse", e só fecha junto com o dono, nunca sozinho com ele aberto. Grupo órfão, sem dono vivo, fecha sozinho. WebView2 de dono do Windows (Widgets, pesquisa) não aparece nem fecha; o rodapé da lista mostra quanta memória ele ocupa.
+- **Ajudantes marcados junto**: marcar um aplicativo marca junto os ajudantes e dependências dele. Aplicativo com **setinha** ao lado tem ajudantes: clique na setinha para ver, um pouco para dentro, quem vai junto. Fechado, os ajudantes não ocupam espaço.
+- **Textos com setinha**: nas abas, cada assunto tem uma **setinha** ao lado do nome, por exemplo "Limite por aplicativo". Fechado, só o nome aparece e a tela fica limpa; clique na setinha para ler o texto escondido e clique de novo para esconder. Botões, caixinhas e escolhas ficam sempre visíveis.
+- **Páginas dentro de aplicativos (WebView2)**: alguns programas mostram página da internet por dentro usando uma parte do Edge chamada WebView2. Ela aparece na lista com o nome do aplicativo principal, por exemplo "WebView2 do Muse", e só fecha junto com ele, nunca sozinha com ele aberto. Se o aplicativo principal já fechou e ela ficou aberta, fecha sozinha. A parte do Edge usada pelo próprio Windows (Widgets, pesquisa) não aparece nem fecha; o rodapé da lista mostra quanta memória ela ocupa.
 - **Estimativa antes, resultado depois**: a tela mostra quanta RAM ativar o foco libera, e o registro mostra a RAM livre antes e depois, medida de verdade.
 - **Fechamento educado primeiro**: quem tem janela recebe o pedido de fechar e pode salvar o trabalho antes. Só depois o que sobrou é encerrado.
-- **Guarda configurável**: durante o foco, aplicativo conhecido fora do perfil que tentar voltar pode ser fechado de novo, com **limitador de RAM** (só fecha quem voltar comendo mais que o limite) e **número máximo de fechamentos** escolhível, incluindo indefinido com aviso do risco. O padrão é desligado: quem decide é você.
+- **Vigilância configurável**: durante o foco, aplicativo conhecido fora do perfil que tentar voltar pode ser fechado de novo, com **limite de memória** (só fecha quem voltar usando mais que o valor escolhido) e **número máximo de fechamentos** escolhível, incluindo indefinido com aviso do risco. O padrão é desligado: quem decide é você.
 - **Prioridade alta** para os aplicativos permitidos que estão rodando e **plano de energia em desempenho máximo** durante o foco, restaurando o anterior ao desativar.
 - **Barra de tarefas quieta** durante o foco, restaurada ao desativar. O Explorer nunca é tocado nem aberto.
-- **Foco ativa mesmo sem nada para fechar**: se já estiver tudo limpo, o foco liga do mesmo jeito, com guarda, energia e prioridade valendo.
+- **Foco ativa mesmo sem nada para fechar**: se já estiver tudo limpo, o foco liga do mesmo jeito, com vigilância, energia e prioridade valendo.
 - **Medidor de RAM** no topo: usada, total, livre e porcentagem.
 - **Atalho global Ctrl+Alt+F** liga e desliga o foco de qualquer lugar, sem abrir a janela.
 - **Detectar jogo abrindo**: jogo conhecido abriu, ele oferece ativar o foco na hora, com a lista do que vai fechar. Nada fecha sem confirmação.
 - **Desativar sozinho quando o jogo fechar**, reabrindo o que tinha fechado, se a opção estiver ligada.
-- **Instância única**: abrir de novo não duplica o aplicativo.
+- **Abrir de novo não duplica** o aplicativo.
 
 ### Prioridade
 
@@ -33,9 +34,9 @@ Você escolhe um perfil, marca o que **pode** rodar e clica no botão azul **ATI
 
 ### Limitador de CPU
 
-- **Aba Limitador de CPU**: durante o foco, quem está fora do perfil e passar do teto pelo tempo do gatilho fica limitado ao teto, com a família inteira somada. Quem está no perfil nunca é limitado.
-- **Teto por núcleo físico da máquina**: meio, um ou dois núcleos, ou **quantidade personalizada**, de meio núcleo até o total de núcleos físicos do computador. A aba detecta os núcleos físicos reais e mostra o percentual equivalente.
-- **Tempo de gatilho** escolhível: só limita quem ficar acima do teto por esse tempo seguido. Se acalmar, sai da mira; se voltar a abusar, entra de novo.
+- **Aba Limitador de CPU**: durante o foco, aplicativo fora do perfil que passar do limite pelo tempo escolhido fica segurado nesse limite. O **limite por aplicativo** soma o aplicativo com os ajudantes dele. Se o mesmo programa desconhecido estiver aberto em várias cópias, cada cópia tem o próprio limite: dez cópias nunca dividem um limite só. Quem está no perfil nunca é limitado, e na dúvida o Modo Foco não limita e escreve o motivo na lista.
+- **Limite em núcleos ou porcentagem**: meio, um ou dois núcleos (núcleo é uma parte do processador), ou **porcentagem personalizada** de todo o processador (ex.: 6,2%), de 0,1% a 100%. A aba mostra quanto isso representa nesta máquina. Para a média ficar no limite escolhido, o Windows recebe um valor um pouco menor: em medições bem curtas o uso pode passar um pouco do limite, mas a média fica nele.
+- **Esperar antes de limitar**, com tempo escolhível, incluindo **zero** (limita assim que passar do limite): só limita quem ficar acima do limite por esse tempo seguido. Para liberar, o uso precisa acalmar abaixo do limite por alguns segundos; se voltar a abusar, entra de novo.
 - **Lista ao vivo** na própria aba de quem está limitado agora, com o uso atual. **Sem notificação durante o foco**: o limitador trabalha em silêncio, igual ao não perturbe.
 - **Desligado é o padrão**, igual ao limitador de RAM: quem decide é você. Desativar o foco remove todos os limites.
 
@@ -44,9 +45,10 @@ Você escolhe um perfil, marca o que **pode** rodar e clica no botão azul **ATI
 - Reabrir ou não as aplicações fechadas ao desativar o foco.
 - Desativar o foco sozinho quando o jogo fechar.
 - Oferecer ativar o foco quando um jogo abrir.
-- Limitador de RAM do guarda e número máximo de fechamentos, com personalizado.
+- Fechar de novo quem reabrir durante o foco, com limite de memória e número máximo de fechamentos, incluindo valor personalizado.
 - Perguntar atualização com o aplicativo aberto, com tempo escolhível ou personalizado, e opção de não perguntar mais daquela versão, que persiste entre aberturas.
 - **Minimizar para os ícones ocultos**, com duplo clique para abrir e menu no botão direito: Abrir o Modo Foco, Configurações, Ativar/Desativar foco e Fechar.
+- **Texto que se ajusta à janela**: encolher a janela faz a palavra que não cabe descer para a linha de baixo, em todas as abas, sem cortar o texto na lateral.
 - **Caixas de texto validadas**: caixa de número só aceita número, na digitação e ao colar. Letra onde só entra número simplesmente não entra, e valor fora da faixa é corrigido ao sair do campo.
 
 ### Atualização e atalho
@@ -84,7 +86,7 @@ pythonw modo_foco.pyw
 python -m unittest discover -s tests
 ```
 
-Os testes rodam sem Windows e sem abrir janela, cobrindo a lista fechada, o agrupamento, a comparação de versão, os níveis de prioridade, o silêncio de atualização, a estimativa de RAM, a detecção de jogo, o limitador do guarda, o WebView2 por dono, o teto do limitador de CPU por núcleo físico, a validação das caixas de texto e o corte de nome longo. O robô de testes roda a cada envio.
+Os testes rodam sem Windows e sem abrir janela, cobrindo a lista fechada, o agrupamento, a comparação de versão, os níveis de prioridade, o silêncio de atualização, a estimativa de RAM, a detecção de jogo, a vigilância durante o foco, as páginas dentro de aplicativos (WebView2), o limite do limitador de CPU por núcleo e por porcentagem, a quebra de texto conforme a janela, a validação das caixas de texto e o corte de nome longo. O robô de testes roda a cada envio.
 
 ## Gerar o executável
 

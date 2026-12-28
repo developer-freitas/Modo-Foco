@@ -4,13 +4,13 @@ Aplicativo para Windows que deixa rodando só o que você deixar. Feito para jog
 
 Você escolhe um perfil, marca o que **pode** rodar e clica no botão azul **ATIVAR FOCO**. O resto fecha. Para voltar ao normal, clica no mesmo botão, agora vermelho: **DESATIVAR FOCO**. Ele restaura o plano de energia e reabre o que tinha fechado, se você quiser.
 
-**[Baixar o Modo Foco](https://developer-freitas.github.io/Modo-Foco/)** — página de download com seletor de versão, avisos e o histórico completo de cada versão, com o que mudou e a dificuldade de cada uma. Pacote pronto para Windows, sem instalar nada. Versão atual: **v1.11**.
+**[Baixar o Modo Foco](https://developer-freitas.github.io/Modo-Foco/)** — página de download com seletor de versão, avisos e o histórico completo de cada versão, com o que mudou e a dificuldade de cada uma. Pacote pronto para Windows, sem instalar nada. Versão atual: **v1.12**.
 
 ## O que ele faz
 
 ### Foco
 
-- **Perfis** prontos (Battlefield solo, Battlefield + WhatsApp, Estudo) e perfis próprios salvos, com botão de excluir perfil. Nome de perfil pode ser tão longo quanto você quiser: na tela ele corta no que cabe e mostra quantas palavras ficaram fora, no estilo `Discord + Battlefield +50`. O nome completo continua salvo.
+- **Perfis** prontos (Battlefield solo, Battlefield + WhatsApp, Estudo) e perfis próprios salvos, com botão de excluir perfil. **Compartilhar perfil**: Exportar perfil abre a lista de todos os perfis, de foco e de prioridade, para marcar os que quer exportar, do jeito que estão salvos. Com a caixa **Juntar os perfis marcados num arquivo só** marcada, sai um arquivo JSON legível com todos, para mandar tudo junto para um amigo; desmarcada, sai um arquivo para cada perfil, para mandar separado para pessoas diferentes, sem sobrescrever arquivo existente sem você escolher. Importar perfil lê arquivo de um perfil ou de vários juntos, de foco e de prioridade, e vínculo pode apontar para perfil que veio no mesmo arquivo. Só entra aplicativo que o Modo Foco já conhece e nível de prioridade que existe: se um perfil do arquivo estiver quebrado, fora do padrão ou oferecer risco para o aplicativo ou para o PC, o arquivo inteiro é recusado com o motivo, dizendo qual perfil falhou, sem mexer nos seus perfis e sem importar metade. Se já existir perfil com o mesmo nome, você escolhe substituir ou guardar os dois, perfil por perfil. O arquivo exportado leva só os perfis e os vínculos pelo nome, nada de caminho pessoal, configuração da máquina ou estado do foco. Nome de perfil pode ser tão longo quanto você quiser: na tela ele corta no que cabe e mostra quantas palavras ficaram fora, no estilo `Discord + Battlefield +50`. O nome completo continua salvo.
 - **Lista em tempo real** dos aplicativos fecháveis, agrupados por aplicativo, com memória somada, editora, janela aberta ou segundo plano/ícone oculto e número de processos. Atualiza sozinha a cada 4 segundos, preservando marcações e rolagem.
 - **Ajudantes marcados junto**: marcar um aplicativo marca junto os ajudantes e dependências dele. Aplicativo com **setinha** ao lado tem ajudantes: clique na setinha para ver, um pouco para dentro, quem vai junto. Fechado, os ajudantes não ocupam espaço.
 - **Textos com setinha**: nas abas, cada assunto tem uma **setinha** ao lado do nome, por exemplo "Limite por aplicativo". Fechado, só o nome aparece e a tela fica limpa; clique na setinha para ler o texto escondido e clique de novo para esconder. Botões, caixinhas e escolhas ficam sempre visíveis.
@@ -30,7 +30,7 @@ Você escolhe um perfil, marca o que **pode** rodar e clica no botão azul **ATI
 ### Prioridade
 
 - **Aba Prioridade**: aplicativos conhecidos rodando agora, com memória, editora e nível de prioridade por aplicativo (Tempo real, Alta, Acima do normal, Normal, Abaixo do normal e Baixa, igual ao Gerenciador de Tarefas). Processo de sistema, driver e desconhecido não aparecem.
-- **Perfis de prioridade nomeados**: salve quantos conjuntos de escolhas quiser, com seletor, salvar, novo e excluir. Cada perfil de prioridade pode ser **vinculado a perfis de foco**, e um perfil de foco pode ter vários de prioridade vinculados: ao ativar o foco, os níveis vinculados valem juntos. Aplica sozinho sempre que o aplicativo estiver rodando, reaplicando a cada 30 segundos.
+- **Perfis de prioridade nomeados**: salve quantos conjuntos de escolhas quiser, com seletor, salvar, novo e excluir. Cada perfil de prioridade pode ser **vinculado a perfis de foco**, e um perfil de foco pode ter vários de prioridade vinculados: ao ativar o foco, os níveis vinculados valem juntos. Perfil de prioridade também entra na seleção de **Exportar perfil**, junto dos perfis de foco, e pode sair no mesmo arquivo que eles ou em arquivo separado; importar recusa vínculo com perfil que não existe neste computador nem veio no mesmo arquivo, sem importar metade. Aplica sozinho sempre que o aplicativo estiver rodando, reaplicando a cada 30 segundos.
 
 ### Limitador de CPU
 
@@ -51,9 +51,13 @@ Você escolhe um perfil, marca o que **pode** rodar e clica no botão azul **ATI
 - **Texto que se ajusta à janela**: encolher a janela faz a palavra que não cabe descer para a linha de baixo, em todas as abas, sem cortar o texto na lateral.
 - **Caixas de texto validadas**: caixa de número só aceita número, na digitação e ao colar. Letra onde só entra número simplesmente não entra, e valor fora da faixa é corrigido ao sair do campo.
 
+### Novidades
+
+- **Aba Novidades**: o que mudou nas últimas três versões, curto e dentro do próprio aplicativo, sem consultar a internet. Cada versão tem uma **setinha** ao lado; abrindo, aparecem os assuntos daquela versão, cada um também com setinha e o texto curto embaixo ao clicar. Tudo nasce fechado, igual às outras explicações. Só entra o que já saiu em release: quando sair versão nova, ela entra no topo e a mais antiga sai da aba. Embaixo da aba tem o link para o [site do projeto](https://developer-freitas.github.io/Modo-Foco/), onde fica o histórico completo das versões mais antigas.
+
 ### Atualização e atalho
 
-- **Atualização própria com permissão**: ao abrir, sempre pergunta se quer atualizar quando sai versão nova. Com o aplicativo aberto, pergunta no intervalo que você escolher, com opção de silenciar aquela versão. Ao aceitar, baixa o pacote, troca os arquivos e reabre, preservando perfis e configurações. Nunca atualiza calado.
+- **Atualização própria com permissão**: ao abrir, sempre pergunta se quer atualizar quando sai versão nova. Com o aplicativo aberto, pergunta no intervalo que você escolher, com opção de silenciar aquela versão. Ao aceitar, baixa o pacote, troca os arquivos e reabre, preservando perfis e configurações. Nunca atualiza calado. Perfis, prioridades e configurações moram na **pasta de dados do usuário do Windows** (`%APPDATA%\ModoFoco`), fora da pasta do aplicativo: na pasta fica só o executável e o `_internal`, e atualizar nunca apaga perfil nenhum, porque o dado nem está lá. Na primeira abertura depois dessa mudança, o que estava na pasta antiga é copiado para o lugar novo sem apagar o antigo, que fica como reserva; se os dois lugares tiverem arquivo, o lugar novo manda. Com a migração conferida, um aviso curto explica a casa nova e pergunta se quer excluir as cópias antigas da pasta do aplicativo para deixar a pasta limpa: excluir manda só essas cópias conhecidas para a Lixeira, recuperável, e manter lembra a escolha sem perguntar de novo a cada abertura. Dá para limpar depois em **Configurações → Limpar cópias antigas da pasta**. Durante o foco o aviso espera desativar, para não aparecer no meio do jogo.
 - **Atalho na Área de Trabalho**: toda abertura confere se há atalho ou fixado na barra de tarefas. Se não houver, pergunta com Sim, Não e Não perguntar novamente. Atalho existente é corrigido para o executável atual.
 
 ## Segurança
@@ -70,7 +74,7 @@ O risco que sobra é fechar aplicativo com trabalho não salvo. Por isso há con
 
 ### Executável
 
-Baixe pela [página do Modo Foco](https://developer-freitas.github.io/Modo-Foco/), escolhendo a versão no seletor, ou direto da [última release](https://github.com/developer-freitas/Modo-Foco/releases/latest/download/ModoFoco.zip). Extraia o pacote numa pasta e abra o `ModoFoco.exe`. Para trocar de versão, extraia por cima da pasta atual: substitui por completo e seus perfis ficam como estão. Não precisa instalar Python. Se o Windows mostrar "aplicativo não reconhecido", clique em **Mais informações → Executar assim mesmo**.
+Baixe pela [página do Modo Foco](https://developer-freitas.github.io/Modo-Foco/), escolhendo a versão no seletor, ou direto da [última release](https://github.com/developer-freitas/Modo-Foco/releases/latest/download/ModoFoco.zip). Extraia o pacote numa pasta e abra o `ModoFoco.exe`. Para trocar de versão, extraia por cima da pasta atual: substitui por completo e seus perfis ficam como estão, porque eles moram na pasta de dados do usuário do Windows (`%APPDATA%\ModoFoco`), fora da pasta do aplicativo. Não precisa instalar Python. Se o Windows mostrar "aplicativo não reconhecido", clique em **Mais informações → Executar assim mesmo**.
 
 ### Pelo código
 
@@ -86,7 +90,7 @@ pythonw modo_foco.pyw
 python -m unittest discover -s tests
 ```
 
-Os testes rodam sem Windows e sem abrir janela, cobrindo a lista fechada, o agrupamento, a comparação de versão, os níveis de prioridade, o silêncio de atualização, a estimativa de RAM, a detecção de jogo, a vigilância durante o foco, as páginas dentro de aplicativos (WebView2), o limite do limitador de CPU por núcleo e por porcentagem, a quebra de texto conforme a janela, a validação das caixas de texto e o corte de nome longo. O robô de testes roda a cada envio.
+Os testes rodam sem Windows e sem abrir janela, cobrindo a lista fechada, o agrupamento, a comparação de versão, os níveis de prioridade, o silêncio de atualização, a estimativa de RAM, a detecção de jogo, a vigilância durante o foco, as páginas dentro de aplicativos (WebView2), o limite do limitador de CPU por núcleo e por porcentagem, a quebra de texto conforme a janela, a validação das caixas de texto, o corte de nome longo, a migração dos dados para a pasta do usuário, o aviso de limpar as cópias antigas só com migração conferida e a exportação/importação de perfil com arquivo inválido recusado. O robô de testes roda a cada envio.
 
 ## Gerar o executável
 
@@ -98,9 +102,10 @@ py -m PyInstaller --windowed --icon=modo_foco.ico --add-data "modo_foco.ico;." -
 
 - `modo_foco.pyw` — aplicativo inteiro, interface tkinter e chamadas Win32 via ctypes.
 - `tests/test_modo_foco.py` — testes automatizados.
-- `perfis.json` — perfis salvos.
-- `prioridades.json` — Perfil de Prioridade salvo.
-- `configuracoes.json` — opções da aba Configurações.
+- `%APPDATA%\ModoFoco\perfis.json` — perfis salvos, na pasta de dados do usuário do Windows.
+- `%APPDATA%\ModoFoco\prioridades.json` — perfis de prioridade e vínculos salvos.
+- `%APPDATA%\ModoFoco\configuracoes.json` — opções da aba Configurações.
+- `%APPDATA%\ModoFoco\estado.json` — estado do foco ativo, para religar vigilância e limitador ao reabrir.
 - `modo_foco.ico` — ícone do aplicativo e do executável (no repositório, como `modo_foco.ico.b64`).
 - `docs/index.html` — página de download com seletor de versão e histórico.
 - `scripts/atualizar_site.py` — robozinho que atualiza a página a cada release.
@@ -123,18 +128,18 @@ produto baseado neste código — só com licença comercial escrita do
 autor. Para pedir, fale com o autor pelo
 [GitHub](https://github.com/developer-freitas).
 
-
 ## Privacidade
 
 O Modo Foco não coleta, não envia e não vende dado nenhum. Perfis,
-prioridades e configurações ficam em arquivos JSON na própria pasta do
-aplicativo, no seu computador. A única conexão de rede é a conferência de
+prioridades e configurações ficam em arquivos JSON na pasta de dados do
+usuário do Windows (`%APPDATA%\ModoFoco`), no seu computador. A única conexão de rede é a conferência de
 versão nova no GitHub, que só acontece com a sua permissão para atualizar
 e não manda informação sua.
 
 ## Desinstalação
 
 Não há instalador: apague a pasta do Modo Foco e o atalho da Área de
-Trabalho, se tiver criado. Nada fica no registro do Windows nem em outra
-pasta, fora os arquivos JSON de perfil dentro da própria pasta, que vão
-junto.
+Trabalho, se tiver criado. Nada fica no registro do Windows. Os perfis e
+configurações ficam na pasta de dados do usuário (`%APPDATA%\ModoFoco`):
+apague essa pasta também se quiser remover os dados junto, ou deixe ela
+guardada para uma instalação futura já abrir com seus perfis.

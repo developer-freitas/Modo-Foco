@@ -4,9 +4,11 @@
 import ctypes
 import ctypes.wintypes as wt
 import json
+import copy
 import queue
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -14,17 +16,269 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-VERSION = "1.11.0.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
+VERSION = "1.12.0.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases?per_page=20"
 
 if getattr(sys, "frozen", False):
     APP_DIR = os.path.dirname(os.path.abspath(sys.executable))
 else:
     APP_DIR = os.path.dirname(os.path.abspath(__file__))
-PROFILES_FILE = os.path.join(APP_DIR, "perfis.json")
-STATE_FILE = os.path.join(APP_DIR, "estado.json")
-PRIORITY_FILE = os.path.join(APP_DIR, "prioridades.json")
-CONFIG_FILE = os.path.join(APP_DIR, "configuracoes.json")
+
+# Dados do usuario (perfis, prioridades, configuracoes, estado e
+# log) moram na pasta de dados do usuario do Windows
+# (%APPDATA%\ModoFoco), nao na pasta do aplicativo: na pasta fica
+# so o executavel e o _internal, e atualizar o aplicativo nunca
+# apaga perfil de ninguem, porque o dado nem esta la.
+ARQUIVOS_DADOS = ("perfis.json", "prioridades.json",
+                  "configuracoes.json", "estado.json",
+                  "icone-oculto.log")
+
+
+def pasta_dados_usuario(ambiente=None):
+    """%APPDATA%\\ModoFoco, ou None se o Windows nao disser onde."""
+    ambiente = os.environ if ambiente is None else ambiente
+    base = str(ambiente.get("APPDATA") or "").strip()
+    if not base:
+        return None
+    return os.path.join(base, "ModoFoco")
+
+
+def preparar_pasta_dados(pasta_app, pasta_usuario):
+    """Escolhe onde os dados moram e migra o que ja existia.
+
+    Devolve (pasta_escolhida, aviso_ou_None, arquivos_migrados).
+    Regras que nao quebram:
+    - arquivo que so existe na pasta antiga e copiado para a nova;
+    - se existe nos dois lugares, o lugar novo manda e o antigo
+      fica intocado (nunca sobrescreve dado novo com antigo);
+    - o antigo nunca e apagado aqui: fica como reserva ate a
+      pessoa conferir e apagar se quiser;
+    - pasta nova indisponivel ou sem permissao: volta para a
+      pasta do aplicativo, com aviso, sem perder nada.
+    A copia vai primeiro para nome temporario e so depois vira o
+    arquivo de verdade: copia pela metade nunca vira dado."""
+    if not pasta_usuario:
+        return pasta_app, (
+            "Não achei a pasta de dados do usuário do Windows, "
+            "então perfis e configurações continuam na pasta do "
+            "aplicativo."), []
+    if os.path.abspath(pasta_usuario) == os.path.abspath(pasta_app):
+        return pasta_app, None, []
+    try:
+        os.makedirs(pasta_usuario, exist_ok=True)
+        prova = os.path.join(pasta_usuario, ".teste-de-escrita")
+        with open(prova, "w", encoding="utf-8") as fh:
+            fh.write("ok")
+        os.remove(prova)
+    except OSError:
+        return pasta_app, (
+            "Não consegui usar a pasta de dados do usuário do "
+            "Windows (sem permissão ou indisponível), então perfis "
+            "e configurações continuam na pasta do aplicativo, "
+            "sem perder nada."), []
+    pendentes = []
+    for nome in ARQUIVOS_DADOS:
+        antigo = os.path.join(pasta_app, nome)
+        novo = os.path.join(pasta_usuario, nome)
+        if os.path.isfile(antigo) and not os.path.exists(novo):
+            pendentes.append((nome, antigo, novo))
+    temporarios = []
+    migrados = []
+    try:
+        for nome, antigo, novo in pendentes:
+            temporario = novo + ".migrando"
+            shutil.copy2(antigo, temporario)
+            temporarios.append((nome, temporario, novo))
+        for nome, temporario, novo in temporarios:
+            if os.path.exists(novo):
+                # Alguem criou o arquivo novo no meio do caminho:
+                # o lugar novo manda, a copia temporaria sai.
+                os.remove(temporario)
+            else:
+                os.rename(temporario, novo)
+                migrados.append(nome)
+    except OSError:
+        for _nome, temporario, _novo in temporarios:
+            try:
+                os.remove(temporario)
+            except OSError:
+                pass
+        return pasta_app, (
+            "Não consegui copiar perfis e configurações para a "
+            "pasta de dados do usuário do Windows, então eles "
+            "continuam na pasta do aplicativo, sem perder nada."), []
+    return pasta_usuario, None, migrados
+
+
+# Nome amigavel de cada arquivo de dado, para o pop-up de
+# limpeza falar como gente, nao como nome de arquivo.
+NOMES_DADOS_AMIGAVEIS = {
+    "perfis.json": "perfis",
+    "prioridades.json": "perfis de prioridade",
+    "configuracoes.json": "configurações",
+    "estado.json": "estado do foco",
+    "icone-oculto.log": "registro do ícone oculto",
+}
+
+
+def _dado_novo_conferido(nome, caminho_novo, foco_ativo=False):
+    """O dado vivo no lugar novo esta la e legivel?
+
+    JSON precisa abrir e ser objeto; registro precisa abrir para
+    leitura. Estado do foco e o caso especial: com o foco
+    desligado, o estado vivo certo e nao existir arquivo, entao
+    a copia antiga dele e so lixo mesmo sem arquivo novo."""
+    if nome == "estado.json" and not foco_ativo \
+            and not os.path.exists(caminho_novo):
+        return True
+    if not os.path.isfile(caminho_novo):
+        return False
+    try:
+        if nome.endswith(".json"):
+            with open(caminho_novo, encoding="utf-8") as fh:
+                return isinstance(json.load(fh), dict)
+        with open(caminho_novo, encoding="utf-8",
+                  errors="replace") as fh:
+            fh.read(1)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def copias_antigas_para_limpar(pasta_app, pasta_usuario,
+                               pasta_escolhida=None,
+                               foco_ativo=False):
+    """Copias antigas que ja podem sair da pasta do aplicativo.
+
+    So entra arquivo conhecido cuja copia antiga ainda esta na
+    pasta do aplicativo E cujo dado vivo ja esta conferido na
+    pasta do usuario. Sem migracao conferida, lista vazia: o
+    pop-up nem aparece e nada e oferecido para excluir. Se a
+    migracao caiu para a pasta do aplicativo (pasta escolhida
+    diferente da do usuario), tambem lista vazia, porque ali o
+    arquivo antigo e o dado vivo, nao copia."""
+    if not pasta_usuario:
+        return ()
+    if os.path.abspath(pasta_usuario) == os.path.abspath(pasta_app):
+        return ()
+    if pasta_escolhida is not None and os.path.abspath(
+            pasta_escolhida) != os.path.abspath(pasta_usuario):
+        return ()
+    nomes = []
+    for nome in ARQUIVOS_DADOS:
+        antigo = os.path.join(pasta_app, nome)
+        novo = os.path.join(pasta_usuario, nome)
+        if os.path.isfile(antigo) and _dado_novo_conferido(
+                nome, novo, foco_ativo=foco_ativo):
+            nomes.append(nome)
+    return tuple(nomes)
+
+
+def assinaturas_copias_antigas(pasta_app, nomes):
+    """Identidade das copias (nome, tamanho, modificacao).
+
+    Serve para lembrar a escolha "Manter por enquanto": as
+    mesmas copias nao geram pergunta de novo a cada abertura.
+    Copia nova, ou copia que mudou, tem assinatura diferente e
+    a pergunta volta, porque e uma situacao nova."""
+    assinaturas = []
+    for nome in nomes:
+        if nome not in ARQUIVOS_DADOS:
+            continue
+        try:
+            info = os.stat(os.path.join(pasta_app, nome))
+        except OSError:
+            continue
+        assinaturas.append([nome, info.st_size, info.st_mtime_ns])
+    return assinaturas
+
+
+def deve_perguntar_copias_antigas(config, assinaturas):
+    """Pergunta so se houver copia que a pessoa ainda nao decidiu
+    manter. Escolha lembrada nas configuracoes vale para aquelas
+    copias exatas, nao para qualquer copia futura."""
+    if not assinaturas:
+        return False
+    lembradas = set()
+    if isinstance(config, dict):
+        for item in config.get("copias_antigas_mantidas") or []:
+            try:
+                nome, tamanho, modificado = item
+                lembradas.add((str(nome), int(tamanho),
+                               int(modificado)))
+            except (TypeError, ValueError):
+                continue
+    return any(tuple(assinatura) not in lembradas
+               for assinatura in assinaturas)
+
+
+def excluir_copias_antigas(pasta_app, pasta_usuario, nomes,
+                           pasta_escolhida=None, foco_ativo=False,
+                           enviar_lixeira=None):
+    """Exclui so as copias antigas conhecidas e conferidas.
+
+    Revalida tudo na hora de excluir, nao confia na lista que o
+    pop-up montou: arquivo fora da lista conhecida, copia sem
+    dado novo conferido ou foco ativo nao exclui nada. Vai para
+    a Lixeira, recuperavel; se a Lixeira nao estiver disponivel,
+    nao apaga permanente escondido, devolve o erro e mantem tudo
+    como esta. Devolve (excluidos, nao_excluidos, erro_ou_None)."""
+    pedidos = []
+    for nome in nomes or []:
+        if nome in ARQUIVOS_DADOS and nome not in pedidos:
+            pedidos.append(nome)
+    if foco_ativo:
+        return [], pedidos, (
+            "O foco está ativo, então não excluí nada agora. "
+            "Desative o foco e tente de novo.")
+    elegiveis = set(copias_antigas_para_limpar(
+        pasta_app, pasta_usuario, pasta_escolhida=pasta_escolhida,
+        foco_ativo=foco_ativo))
+    para_excluir = [nome for nome in pedidos if nome in elegiveis]
+    nao_excluidos = [nome for nome in pedidos
+                     if nome not in elegiveis]
+    if not para_excluir:
+        return [], nao_excluidos, None
+    enviar = enviar_lixeira
+    if enviar is None:
+        enviar = globals().get("_enviar_para_lixeira")
+    if enviar is None:
+        return [], pedidos, (
+            "Não consegui usar a Lixeira do Windows, então não "
+            "excluí nada. As cópias continuam onde estavam.")
+    caminhos = [os.path.join(pasta_app, nome)
+                for nome in para_excluir]
+    try:
+        resultado = enviar(caminhos)
+    except Exception:
+        return [], pedidos, (
+            "Não consegui excluir as cópias antigas agora. "
+            "Nada foi apagado; tente de novo depois ou exclua "
+            "pela pasta do aplicativo.")
+    if resultado is False:
+        return [], pedidos, (
+            "Não consegui excluir as cópias antigas agora. "
+            "Nada foi apagado; tente de novo depois ou exclua "
+            "pela pasta do aplicativo.")
+    excluidos = [nome for nome, caminho in zip(para_excluir, caminhos)
+                 if not os.path.exists(caminho)]
+    ficaram = [nome for nome in para_excluir
+               if nome not in excluidos]
+    erro = None
+    if ficaram:
+        erro = ("Algumas cópias antigas não saíram da pasta. "
+                "O resto foi para a Lixeira e seus perfis "
+                "continuam no lugar novo.")
+    return excluidos, nao_excluidos + ficaram, erro
+
+
+DATA_DIR, AVISO_PASTA_DADOS, ARQUIVOS_MIGRADOS = preparar_pasta_dados(
+    APP_DIR, pasta_dados_usuario())
+PROFILES_FILE = os.path.join(DATA_DIR, "perfis.json")
+STATE_FILE = os.path.join(DATA_DIR, "estado.json")
+PRIORITY_FILE = os.path.join(DATA_DIR, "prioridades.json")
+CONFIG_FILE = os.path.join(DATA_DIR, "configuracoes.json")
+LOG_FILE = os.path.join(DATA_DIR, "icone-oculto.log")
 
 # Nunca fechar: Windows, audio, video, antivirus, Muse e dependencias de jogo.
 PROTECTED = {
@@ -184,7 +438,7 @@ FUNCOES_CTYPES = {
     ),
     "psapi": ("GetProcessMemoryInfo",),
     "ntdll": ("NtQueryInformationProcess",),
-    "shell32": ("Shell_NotifyIconW",),
+    "shell32": ("Shell_NotifyIconW", "SHFileOperationW"),
     "version": (
         "GetFileVersionInfoSizeW", "GetFileVersionInfoW",
         "VerQueryValueW",
@@ -272,6 +526,8 @@ def _configurar_assinaturas():
                  ctypes.POINTER(wt.ULONG)], ctypes.c_long)
     _assinatura(shell32, "Shell_NotifyIconW",
                 [wt.DWORD, ponteiro], wt.BOOL)
+    _assinatura(shell32, "SHFileOperationW",
+                [ponteiro], ctypes.c_int)
     _assinatura(version_dll, "GetFileVersionInfoSizeW",
                 [wt.LPCWSTR, ctypes.POINTER(wt.DWORD)], wt.DWORD)
     _assinatura(version_dll, "GetFileVersionInfoW",
@@ -326,6 +582,48 @@ def _configurar_assinaturas():
 
 
 _configurar_assinaturas()
+
+
+def _enviar_para_lixeira(caminhos):
+    """Manda arquivos para a Lixeira do Windows, recuperavel.
+
+    E o mesmo excluir do Explorador de Arquivos, com desfazer:
+    nunca e apagar permanente. Sem shell32 ou com recusa do
+    Windows, levanta OSError e quem chamou mantem tudo como
+    esta, sem cair para exclusao definitiva escondida."""
+    if shell32 is None or not hasattr(shell32, "SHFileOperationW"):
+        raise OSError("Lixeira indisponivel")
+
+    class _OperacaoArquivo(ctypes.Structure):
+        _fields_ = [
+            ("hwnd", ctypes.c_void_p),
+            ("wFunc", wt.UINT),
+            ("pFrom", wt.LPCWSTR),
+            ("pTo", wt.LPCWSTR),
+            ("fFlags", ctypes.c_ushort),
+            ("fAnyOperationsAborted", wt.BOOL),
+            ("hNameMappings", ctypes.c_void_p),
+            ("lpszProgressTitle", wt.LPCWSTR),
+        ]
+
+    # Lista de caminhos separada por caractere nulo e fechada
+    # com nulo duplo, como o Windows pede. O buffer fica vivo
+    # ate a chamada terminar.
+    origem = "\0".join(os.path.abspath(c) for c in caminhos) + "\0\0"
+    buffer = ctypes.create_unicode_buffer(origem)
+    operacao = _OperacaoArquivo()
+    operacao.hwnd = None
+    operacao.wFunc = 0x0003  # FO_DELETE
+    operacao.pFrom = ctypes.cast(buffer, wt.LPCWSTR)
+    operacao.pTo = None
+    # ALLOWUNDO e o que manda para a Lixeira em vez de apagar de
+    # vez; o resto e nao mostrar confirmacao nem erro do Windows,
+    # porque quem pergunta e avisa e o proprio Modo Foco.
+    operacao.fFlags = 0x0040 | 0x0010 | 0x0004 | 0x0400
+    resultado = shell32.SHFileOperationW(ctypes.byref(operacao))
+    if resultado != 0 or operacao.fAnyOperationsAborted:
+        raise OSError("Windows recusou mover para a Lixeira")
+    return True
 
 
 def leitura_auxiliar_segura(funcao, padrao, *args):
@@ -399,6 +697,485 @@ def linked_levels(data, focus_profile):
     for name in data["links"].get(focus_profile, []):
         result.update(data["profiles"].get(name, {}))
     return result
+
+
+# --- Compartilhar perfil: exportar e importar ---------------------
+# O arquivo exportado e JSON legivel, so com o perfil: nome, tipo,
+# versao do formato e os aplicativos (e os vinculos pelo nome).
+# Nada de caminho pessoal, configuracao da maquina ou estado do
+# foco. Importar e entrada nao confiavel: arquivo que um amigo
+# mandou pode vir quebrado ou adulterado, entao tudo e validado
+# antes de tocar em qualquer perfil existente. Na duvida, recusa
+# com o motivo, sem importar metade.
+FORMATO_PERFIL = "modo-foco-perfil"
+FORMATO_PERFIS = "modo-foco-perfis"
+VERSAO_FORMATO_PERFIL = 1
+# Aplicativo que pode entrar num perfil: o conhecido da lista
+# fechada mais os ajudantes/dependencias que o proprio aplicativo
+# marca junto (leagueclientux.exe e afins). Fora disso, nao entra:
+# perfil importado nao inventa aplicativo novo para o Modo Foco.
+APLICATIVOS_CONHECIDOS_PERFIL = (
+    set(CLOSEABLE) | set(DEPENDENCIES)
+    | {dep for deps in DEPENDENCIES.values() for dep in deps})
+LIMITE_APLICATIVOS_PERFIL = 500
+LIMITE_NOME_APLICATIVO = 260
+LIMITE_PERFIS_ARQUIVO = 500
+LIMITE_VINCULOS_PERFIL = 500
+LIMITE_ENTRADAS_ARQUIVO_PERFIS = 20000
+LIMITE_ARQUIVO_PERFIL_BYTES = 5 * 1024 * 1024
+
+
+def _aplicativos_exportaveis(aplicativos):
+    """So aplicativo conhecido, minusculo, sem repetir, ordenado.
+
+    WebView2 nao vai: quem manda e o dono, igual ao salvar perfil.
+    Aplicativo velho que saiu da lista tambem nao vai, para o
+    arquivo exportado nunca ser recusado na importacao."""
+    vistos = []
+    for nome in aplicativos or []:
+        nome = str(nome).strip().lower()
+        if nome in APLICATIVOS_CONHECIDOS_PERFIL and nome not in vistos:
+            vistos.append(nome)
+    return sorted(vistos)
+
+
+def montar_exportacao_foco(nome, aplicativos,
+                           prioridades_vinculadas=()):
+    """Arquivo de perfil de foco pronto para salvar e mandar."""
+    return {
+        "formato": FORMATO_PERFIL,
+        "versao_formato": VERSAO_FORMATO_PERFIL,
+        "tipo": "foco",
+        "nome": str(nome),
+        "aplicativos": _aplicativos_exportaveis(aplicativos),
+        "prioridades_vinculadas": [str(p)
+                                   for p in prioridades_vinculadas],
+    }
+
+
+def montar_exportacao_prioridade(nome, niveis,
+                                 perfis_foco_vinculados=()):
+    """Arquivo de perfil de prioridade pronto para salvar e mandar."""
+    return {
+        "formato": FORMATO_PERFIL,
+        "versao_formato": VERSAO_FORMATO_PERFIL,
+        "tipo": "prioridade",
+        "nome": str(nome),
+        "niveis": {nome_app: nivel for nome_app, nivel in
+                   sorted((str(k).strip().lower(), v)
+                          for k, v in (niveis or {}).items())
+                   if nome_app in APLICATIVOS_CONHECIDOS_PERFIL
+                   and nivel in PRIORITY_LEVELS},
+        "perfis_foco_vinculados": [str(p)
+                                   for p in perfis_foco_vinculados],
+    }
+
+
+def montar_exportacao_perfis(exportacoes):
+    """Varios perfis num arquivo so, para mandar tudo junto."""
+    return {
+        "formato": FORMATO_PERFIS,
+        "versao_formato": VERSAO_FORMATO_PERFIL,
+        "perfis": list(exportacoes),
+    }
+
+
+def montar_exportacao_de_perfil(tipo, nome, perfis_foco,
+                                dados_prioridade):
+    """Exportacao de um perfil salvo, de foco ou de prioridade."""
+    links = (dados_prioridade or {}).get("links", {})
+    if tipo == "foco":
+        return montar_exportacao_foco(
+            nome, (perfis_foco or {}).get(nome, []),
+            links.get(nome, []))
+    ligados = [foco for foco, prios in links.items()
+               if nome in prios]
+    return montar_exportacao_prioridade(
+        nome,
+        (dados_prioridade or {}).get("profiles", {}).get(nome, {}),
+        ligados)
+
+
+def montar_exportacoes_selecionadas(perfis_foco, dados_prioridade,
+                                    selecionados):
+    """Exportacoes dos perfis marcados, na ordem da selecao.
+
+    Perfil que nao existe mais e pulado: a tela so oferece perfil
+    salvo, e exportar nunca inventa perfil."""
+    exportacoes = []
+    for tipo, nome in selecionados or []:
+        if tipo == "foco" and nome in (perfis_foco or {}):
+            exportacoes.append(montar_exportacao_de_perfil(
+                tipo, nome, perfis_foco, dados_prioridade))
+        elif tipo == "prioridade" and nome in (
+                (dados_prioridade or {}).get("profiles", {})):
+            exportacoes.append(montar_exportacao_de_perfil(
+                tipo, nome, perfis_foco, dados_prioridade))
+    return exportacoes
+
+
+def _validar_nome_perfil_importado(nome):
+    if not isinstance(nome, str) or not nome.strip():
+        return None, "O arquivo não diz o nome do perfil."
+    nome = nome.strip()
+    if not entrada_texto_valida(nome):
+        return None, ("O nome do perfil no arquivo tem caractere "
+                      "que não pode entrar em nome de perfil.")
+    return nome, None
+
+
+def _validar_aplicativo_importado(nome):
+    """Nome de aplicativo do arquivo, ou o motivo da recusa."""
+    if not isinstance(nome, str) or not nome.strip():
+        return None, "O arquivo tem aplicativo sem nome."
+    nome = nome.strip().lower()
+    if len(nome) > LIMITE_NOME_APLICATIVO or "/" in nome \
+            or "\\" in nome or ":" in nome:
+        return None, (f"O aplicativo '{nome[:60]}' no arquivo não "
+                      "parece nome de aplicativo.")
+    if nome not in APLICATIVOS_CONHECIDOS_PERFIL:
+        return None, (
+            f"O aplicativo '{nome}' não está na lista conhecida "
+            "do Modo Foco, então o perfil não foi importado. "
+            "Só entra aplicativo que o Modo Foco já conhece.")
+    return nome, None
+
+
+def _validar_vinculos_importados(vinculos, existentes, rotulo):
+    if vinculos is None:
+        return [], None
+    if not isinstance(vinculos, list):
+        return None, f"O arquivo tem {rotulo} em formato errado."
+    if len(vinculos) > LIMITE_VINCULOS_PERFIL:
+        return None, ("O arquivo traz vínculo demais para um "
+                      "perfil só. Nada foi importado.")
+    resultado = []
+    for nome in vinculos:
+        if not isinstance(nome, str) or not nome.strip():
+            return None, f"O arquivo tem {rotulo} sem nome."
+        nome = nome.strip()
+        if not entrada_texto_valida(nome):
+            return None, f"O arquivo tem {rotulo} com caractere proibido."
+        if nome not in existentes:
+            return None, (
+                f"O perfil é ligado ao perfil '{nome}', que não "
+                "existe neste computador nem veio no mesmo arquivo. "
+                "Crie esse perfil antes, peça o arquivo com ele "
+                "junto ou sem esse vínculo. Nada foi importado.")
+        if nome not in resultado:
+            resultado.append(nome)
+    return resultado, None
+
+
+def _validar_versao_formato_perfil(dados):
+    versao = dados.get("versao_formato")
+    if not isinstance(versao, int) or isinstance(versao, bool) \
+            or versao < 1:
+        return "O arquivo não diz a versão do formato do perfil."
+    if versao > VERSAO_FORMATO_PERFIL:
+        return ("Esse perfil foi exportado por uma versão "
+                "mais nova do Modo Foco. Atualize o aplicativo "
+                "para conseguir importar.")
+    return None
+
+
+def validar_importacao(dados, perfis_foco_existentes,
+                       perfis_prioridade_existentes,
+                       perfis_foco_no_arquivo=(),
+                       perfis_prioridade_no_arquivo=()):
+    """Confere arquivo de perfil vindo de fora.
+
+    Devolve (exportacao_normalizada, None) ou (None, motivo) com
+    o motivo em linguagem de usuario. Nada e aplicado aqui: quem
+    chama so aplica depois do sim, entao recusar nao quebra nada
+    do que ja existe e nunca importa metade."""
+    if not isinstance(dados, dict) \
+            or dados.get("formato") != FORMATO_PERFIL:
+        return None, ("Esse arquivo não é um perfil do Modo Foco. "
+                      "Peça para a pessoa exportar o perfil pelo "
+                      "botão Exportar perfil.")
+    erro = _validar_versao_formato_perfil(dados)
+    if erro:
+        return None, erro
+    tipo = dados.get("tipo")
+    if tipo not in ("foco", "prioridade"):
+        return None, "O arquivo não diz se o perfil é de foco ou de prioridade."
+    campos = ({"formato", "versao_formato", "tipo", "nome",
+               "aplicativos", "prioridades_vinculadas"}
+              if tipo == "foco" else
+              {"formato", "versao_formato", "tipo", "nome",
+               "niveis", "perfis_foco_vinculados"})
+    if set(dados) - campos:
+        return None, ("O arquivo traz informação fora do padrão "
+                      "de perfil do Modo Foco. Nada foi importado.")
+    nome, erro = _validar_nome_perfil_importado(dados.get("nome"))
+    if erro:
+        return None, erro
+    if tipo == "foco":
+        aplicativos = dados.get("aplicativos")
+        if not isinstance(aplicativos, list):
+            return None, "O arquivo não traz a lista de aplicativos do perfil."
+        if len(aplicativos) > LIMITE_APLICATIVOS_PERFIL:
+            return None, ("O arquivo traz aplicativo demais para "
+                          "um perfil só. Nada foi importado.")
+        validados = []
+        for bruto in aplicativos:
+            aplicativo, erro = _validar_aplicativo_importado(bruto)
+            if erro:
+                return None, erro
+            if aplicativo not in validados:
+                validados.append(aplicativo)
+        vinculos, erro = _validar_vinculos_importados(
+            dados.get("prioridades_vinculadas"),
+            set(perfis_prioridade_existentes)
+            | set(perfis_prioridade_no_arquivo),
+            "vínculo com perfil de prioridade")
+        if erro:
+            return None, erro
+        return montar_exportacao_foco(nome, validados, vinculos), None
+    niveis = dados.get("niveis")
+    if not isinstance(niveis, dict):
+        return None, "O arquivo não traz os níveis de prioridade do perfil."
+    if len(niveis) > LIMITE_APLICATIVOS_PERFIL:
+        return None, ("O arquivo traz aplicativo demais para um "
+                      "perfil só. Nada foi importado.")
+    validados = {}
+    for bruto, nivel in niveis.items():
+        aplicativo, erro = _validar_aplicativo_importado(bruto)
+        if erro:
+            return None, erro
+        if aplicativo in validados:
+            return None, (
+                f"O aplicativo '{aplicativo}' aparece mais de uma "
+                "vez no arquivo, com nível repetido ou diferente. "
+                "Nada foi importado.")
+        if nivel not in PRIORITY_LEVELS:
+            return None, (
+                f"O nivel '{nivel}' do aplicativo '{aplicativo}' "
+                "não existe. Os níveis são os mesmos do Gerenciador "
+                "de Tarefas: Tempo real, Alta, Acima do normal, "
+                "Normal, Abaixo do normal e Baixa.")
+        validados[aplicativo] = nivel
+    vinculos, erro = _validar_vinculos_importados(
+        dados.get("perfis_foco_vinculados"),
+        set(perfis_foco_existentes)
+        | set(perfis_foco_no_arquivo),
+        "vínculo com perfil de foco")
+    if erro:
+        return None, erro
+    return montar_exportacao_prioridade(nome, validados, vinculos), None
+
+
+def nome_disponivel(nome, existentes):
+    """Nome livre para guardar os dois: 'Nome (2)', 'Nome (3)'..."""
+    if nome not in existentes:
+        return nome
+    numero = 2
+    while f"{nome} ({numero})" in existentes:
+        numero += 1
+    return f"{nome} ({numero})"
+
+
+def aplicar_importacao(exportacao, perfis_foco, dados_prioridade,
+                       substituir=False):
+    """Aplica perfil ja validado, sem tocar nos originais.
+
+    Devolve (nome_final, novos_perfis_foco, novos_dados_prioridade).
+    Nome que ja existe: substituir=True troca o conteudo e os
+    vinculos; substituir=False guarda os dois, com nome ajustado.
+    Quem decide e a pessoa, na tela, nunca o aplicativo sozinho."""
+    perfis = copy.deepcopy(perfis_foco)
+    dados = copy.deepcopy(dados_prioridade)
+    dados.setdefault("profiles", {})
+    dados.setdefault("links", {})
+    nome = exportacao["nome"]
+    if exportacao["tipo"] == "foco":
+        nome_final = nome if substituir else nome_disponivel(
+            nome, perfis)
+        perfis[nome_final] = list(exportacao["aplicativos"])
+        dados["links"][nome_final] = list(
+            exportacao["prioridades_vinculadas"])
+        return nome_final, perfis, dados
+    nome_final = nome if substituir else nome_disponivel(
+        nome, dados["profiles"])
+    dados["profiles"][nome_final] = dict(exportacao["niveis"])
+    for ligados in dados["links"].values():
+        while nome_final in ligados:
+            ligados.remove(nome_final)
+    for perfil_foco in exportacao["perfis_foco_vinculados"]:
+        dados["links"].setdefault(perfil_foco, []).append(nome_final)
+    return nome_final, perfis, dados
+
+
+def validar_importacoes(dados, perfis_foco_existentes,
+                        perfis_prioridade_existentes):
+    """Confere arquivo de um perfil ou de varios perfis juntos.
+
+    Devolve (lista_de_exportacoes, None) ou (None, motivo). No
+    arquivo juntado, vinculo pode apontar para perfil que ja
+    existe neste computador ou que veio no mesmo arquivo. Um
+    perfil ruim recusa o arquivo inteiro, dizendo qual falhou:
+    nunca importa metade em silencio."""
+    if not isinstance(dados, dict) \
+            or dados.get("formato") != FORMATO_PERFIS:
+        exportacao, erro = validar_importacao(
+            dados, perfis_foco_existentes,
+            perfis_prioridade_existentes)
+        if erro:
+            return None, erro
+        return [exportacao], None
+    if set(dados) - {"formato", "versao_formato", "perfis"}:
+        return None, ("O arquivo traz informação fora do padrão "
+                      "de perfis do Modo Foco. Nada foi importado.")
+    erro = _validar_versao_formato_perfil(dados)
+    if erro:
+        return None, erro
+    perfis = dados.get("perfis")
+    if not isinstance(perfis, list) or not perfis:
+        return None, "O arquivo não traz nenhum perfil para importar."
+    if len(perfis) > LIMITE_PERFIS_ARQUIVO:
+        return None, ("O arquivo traz perfil demais de uma vez. "
+                      "Nada foi importado.")
+    foco_no_arquivo = []
+    prioridade_no_arquivo = []
+    vistos = set()
+    entradas = 0
+    for numero, item in enumerate(perfis, 1):
+        if not isinstance(item, dict):
+            return None, (f"O perfil número {numero} do arquivo "
+                          "está fora do padrão. Nada foi importado.")
+        tipo = item.get("tipo")
+        nome, erro_nome = _validar_nome_perfil_importado(
+            item.get("nome"))
+        if tipo in ("foco", "prioridade") and not erro_nome:
+            if (tipo, nome) in vistos:
+                rotulo = ("de foco" if tipo == "foco"
+                          else "de prioridade")
+                return None, (
+                    f"O arquivo traz dois perfis {rotulo} com o "
+                    f"mesmo nome, '{nome_exibicao(nome, 60)}'. "
+                    "Nada foi importado.")
+            vistos.add((tipo, nome))
+            if tipo == "foco":
+                foco_no_arquivo.append(nome)
+            else:
+                prioridade_no_arquivo.append(nome)
+        conteudo = (item.get("aplicativos") if tipo == "foco"
+                    else item.get("niveis"))
+        if isinstance(conteudo, (list, dict)):
+            entradas += len(conteudo)
+    if entradas > LIMITE_ENTRADAS_ARQUIVO_PERFIS:
+        return None, ("O arquivo traz aplicativo demais de uma "
+                      "vez. Nada foi importado.")
+    exportacoes = []
+    for numero, item in enumerate(perfis, 1):
+        exportacao, erro = validar_importacao(
+            item, perfis_foco_existentes,
+            perfis_prioridade_existentes, foco_no_arquivo,
+            prioridade_no_arquivo)
+        if erro:
+            nome = item.get("nome")
+            if isinstance(nome, str) and nome.strip():
+                quem = (f"O perfil '{nome_exibicao(nome.strip(), 60)}' "
+                        "do arquivo não foi aceito: ")
+            else:
+                quem = (f"O perfil número {numero} do arquivo "
+                        "não foi aceito: ")
+            return None, quem + erro + " Nada foi importado."
+        exportacoes.append(exportacao)
+    return exportacoes, None
+
+
+def aplicar_importacoes(exportacoes, perfis_foco, dados_prioridade,
+                        substituicoes):
+    """Aplica lote ja validado, sem tocar nos originais.
+
+    substituicoes e uma lista, na mesma ordem dos perfis, dizendo
+    por perfil se nome repetido substitui (True) ou guarda os
+    dois com nome ajustado (False). Vinculo para perfil que veio
+    no mesmo lote aponta para o nome final dele, mesmo se ele
+    ganhou nome ajustado. Devolve (nomes_finais, perfis, dados),
+    com nomes_finais como [(tipo, nome_final), ...]."""
+    perfis = copy.deepcopy(perfis_foco)
+    dados = copy.deepcopy(dados_prioridade)
+    dados.setdefault("profiles", {})
+    dados.setdefault("links", {})
+    simulados = {"foco": set(perfis),
+                 "prioridade": set(dados["profiles"])}
+    finais = []
+    mapa = {}
+    for exportacao, substituir in zip(exportacoes, substituicoes):
+        tipo = exportacao["tipo"]
+        nome = exportacao["nome"]
+        nome_final = nome if substituir else nome_disponivel(
+            nome, simulados[tipo])
+        simulados[tipo].add(nome_final)
+        finais.append((tipo, nome_final))
+        mapa[(tipo, nome)] = nome_final
+    # Conteudo primeiro, vinculos depois: assim vinculo declarado
+    # dos dois lados (foco->prioridade e prioridade->foco) entra
+    # junto, sem um lado apagar o outro.
+    for exportacao, (_tipo, nome_final) in zip(exportacoes, finais):
+        if exportacao["tipo"] == "foco":
+            perfis[nome_final] = list(exportacao["aplicativos"])
+        else:
+            dados["profiles"][nome_final] = dict(
+                exportacao["niveis"])
+    for exportacao, substituir, (_tipo, nome_final) in zip(
+            exportacoes, substituicoes, finais):
+        if not substituir:
+            continue
+        if exportacao["tipo"] == "foco":
+            dados["links"][nome_final] = []
+        else:
+            for ligados in dados["links"].values():
+                while nome_final in ligados:
+                    ligados.remove(nome_final)
+    for exportacao, (_tipo, nome_final) in zip(exportacoes, finais):
+        if exportacao["tipo"] == "foco":
+            ligados = dados["links"].setdefault(nome_final, [])
+            for vinculo in exportacao["prioridades_vinculadas"]:
+                alvo = mapa.get(("prioridade", vinculo), vinculo)
+                if alvo not in ligados:
+                    ligados.append(alvo)
+        else:
+            for vinculo in exportacao["perfis_foco_vinculados"]:
+                origem = mapa.get(("foco", vinculo), vinculo)
+                ligados = dados["links"].setdefault(origem, [])
+                if nome_final not in ligados:
+                    ligados.append(nome_final)
+    return finais, perfis, dados
+
+
+def nome_arquivo_perfil(tipo, nome):
+    """Nome de arquivo sugerido ao exportar, seguro em qualquer PC."""
+    slug = re.sub(r"[^a-z0-9]+", "-",
+                  str(nome).lower().encode("ascii", "ignore")
+                  .decode("ascii")).strip("-")[:60].strip("-")
+    return f"modo-foco-{tipo}-{slug or 'perfil'}.json"
+
+
+def nomes_arquivos_exportacao(exportacoes, existentes=(),
+                              substituir_existentes=False):
+    """Nome de arquivo de cada perfil exportado separado.
+
+    Nunca repete nome dentro da mesma exportacao. Arquivo que ja
+    existe na pasta so e substituido se a pessoa escolheu isso;
+    sem essa escolha, o novo ganha " (2)", " (3)"... no nome."""
+    usados = set() if substituir_existentes else {
+        str(nome).lower() for nome in existentes or []}
+    nomes = []
+    for exportacao in exportacoes or []:
+        base = nome_arquivo_perfil(exportacao["tipo"],
+                                   exportacao["nome"])
+        candidato = base
+        numero = 2
+        while candidato.lower() in usados:
+            candidato = f"{base[:-5]} ({numero}).json"
+            numero += 1
+        usados.add(candidato.lower())
+        nomes.append(candidato)
+    return nomes
 
 WM_CLOSE = 0x0010
 
@@ -797,6 +1574,7 @@ TITULOS_EXPLICACOES = {
     "config_aviso_indefinidamente": "Aviso do Indefinidamente",
     "config_jogo_abrir": "Quando um jogo abrir",
     "config_icones_ocultos": "Ícones ocultos",
+    "config_copias_antigas": "Cópias antigas na pasta",
     "cpu_como_trabalha": "Como o limitador trabalha",
     "cpu_desligado_padrao": "Desligado é o padrão",
     "cpu_limite_aplicativo": "Limite por aplicativo",
@@ -805,6 +1583,8 @@ TITULOS_EXPLICACOES = {
     "cpu_esperar": "Esperar antes de limitar",
     "prioridade_aplicativos": "Prioridade dos aplicativos",
     "prioridade_perfis_ligados": "Perfis de foco ligados",
+    "foco_compartilhar": "Compartilhar perfil",
+    "prioridade_compartilhar": "Compartilhar perfil",
 }
 
 
@@ -857,6 +1637,95 @@ def explicacoes_iniciais_fechamentos(limite):
     if limite == -1:
         return {"config_aviso_indefinidamente"}
     return set()
+
+
+# Novidades das ultimas versoes, embutidas no aplicativo: a aba
+# Novidades nao consulta a internet. Cada versao e (versao,
+# assuntos), e cada assunto e (titulo, texto curto), na mesma
+# logica da setinha: fechado so aparece o titulo. A lista fica da
+# mais nova para a mais antiga; quando sair release nova, a versao
+# nova entra no topo e a mais antiga cai fora, mantendo tres.
+# So entra aqui o que ja saiu em release: recurso ainda em teste
+# nao vira novidade antes da hora.
+SITE_MODO_FOCO = "https://developer-freitas.github.io/Modo-Foco/"
+
+
+def abrir_site_modo_foco():
+    """Abre o site do projeto no navegador padrao."""
+    import webbrowser
+    return webbrowser.open(SITE_MODO_FOCO)
+
+
+NOVIDADES = (
+    ("v1.12", (
+        ("Perfis mudaram de casa",
+         "Perfis e configurações agora moram na pasta de dados "
+         "do usuário, então atualizar não apaga perfil. Na "
+         "primeira abertura, se ficarem cópias antigas na pasta "
+         "do aplicativo, ele pergunta se quer excluir para não "
+         "poluir."),
+        ("Exportar e importar vários perfis",
+         "Ao exportar, dá para marcar vários perfis e juntar "
+         "tudo num arquivo só para mandar a um amigo, ou gerar "
+         "um arquivo por perfil. Importar valida tudo antes e "
+         "recusa perfil fora do padrão, sem mexer nos seus."),
+        ("Aba Novidades com link para o site",
+         "Esta aba conta, curto e com setinha, o que mudou nas "
+         "últimas três versões. Embaixo dela tem o link para o "
+         "site, onde fica o histórico completo."),
+        ("Licença nova",
+         "Uso pessoal continua grátis e o código continua "
+         "aberto para ler, estudar e contribuir. Uso comercial "
+         "só com permissão do autor."),
+    )),
+    ("v1.11.0.37", (
+        ("Limitador de CPU de verdade",
+         "Quem passar do limite fica segurado nele, com limite "
+         "por aplicativo em porcentagem (ex.: 6,2%) e cada cópia "
+         "do mesmo programa com o próprio limite. Esperar antes "
+         "de limitar agora aceita zero."),
+        ("Quem foi limitado fica na lista",
+         "A aba do limitador mantém, durante toda a ativação do "
+         "foco, a lista de quem foi limitado, mesmo depois de "
+         "acalmar ou fechar."),
+        ("Reabrir com o foco ativo",
+         "Fechar e abrir o aplicativo com o foco ligado religa a "
+         "vigilância e o limitador. Se algo der errado por "
+         "dentro, o motivo aparece escrito na aba, sem derrubar "
+         "o limitador calado."),
+        ("Tela mais simples",
+         "Os textos quebram linha conforme a janela, sem cortar, "
+         "as explicações ficam atrás de setinha com o nome do "
+         "assunto e a linguagem ficou simples. O aviso do "
+         "Indefinidamente abre sozinho ao escolher a opção e "
+         "fecha ao sair dela."),
+    )),
+    ("v1.9.0.35", (
+        ("Perfis de prioridade com nome",
+         "Dá para salvar conjuntos de prioridade com nome, com "
+         "seletor, salvar, novo e excluir, e ligar cada um a "
+         "vários perfis de foco, e o contrário também."),
+        ("Barra de tarefas quieta",
+         "Durante o foco a barra de tarefas fica quieta, sem "
+         "pesquisa e Widgets chamando o Edge de volta. Ao "
+         "desativar, tudo volta ao normal."),
+        ("Foco ativa mesmo sem nada para fechar",
+         "Se já estiver tudo limpo, o foco liga do mesmo jeito, "
+         "com vigilância, energia e prioridade valendo."),
+    )),
+)
+
+
+def novidades_recentes(limite=3):
+    """Ultimas versoes da aba Novidades, da mais nova para a
+    mais antiga, no maximo o limite pedido (tres, o padrao)."""
+    try:
+        limite = int(limite)
+    except (TypeError, ValueError):
+        limite = 3
+    if limite < 0:
+        limite = 0
+    return NOVIDADES[:limite]
 
 
 # Nome de perfil nao tem limite de caracteres na digitacao: o cara
@@ -2473,6 +3342,8 @@ PERFIS
 Salvar perfil: ajuste as marcações e clique em Salvar perfil.
 Novo perfil: clique em Novo perfil, dê um nome e ajuste as marcações.
 Exemplo: perfil "Battlefield + Discord", marcando o jogo e o Discord.
+Compartilhar perfil: Exportar perfil abre a lista de todos os perfis, de foco e de prioridade, para marcar os que quer exportar, do jeito que estão salvos. Com a caixa "Juntar os perfis marcados num arquivo só" marcada, sai um arquivo com todos; desmarcada, sai um arquivo para cada perfil. Importar perfil lê arquivo de um perfil ou de vários juntos, e vínculo pode apontar para perfil que veio no mesmo arquivo. Só entra aplicativo que o Modo Foco já conhece e nível de prioridade que existe; se um perfil do arquivo estiver errado ou oferecer risco, o arquivo inteiro é recusado com o motivo, sem mexer nos seus perfis e sem importar metade. Se já existir perfil com o mesmo nome, você escolhe substituir ou guardar os dois, perfil por perfil.
+Onde ficam os dados: perfis, prioridades e configurações moram na pasta de dados do usuário do Windows, fora da pasta do aplicativo. Atualizar o aplicativo não apaga perfil nenhum. Se ainda houver cópia antiga na pasta do aplicativo, ele pergunta se quer mandar para a Lixeira para deixar a pasta limpa; mantendo, não pergunta de novo, e dá para limpar depois em Configurações, em "Limpar cópias antigas da pasta". Durante o foco esse aviso espera, para não aparecer no meio do jogo.
 
 Perfis que já vêm prontos:
 
@@ -2619,7 +3490,7 @@ class TrayIcon:
             nid.hIcon = user32.LoadIconW(None, ctypes.c_void_p(32512))
             added = shell32.Shell_NotifyIconW(0, ctypes.byref(nid))
         try:
-            with open(os.path.join(APP_DIR, "icone-oculto.log"), "a",
+            with open(LOG_FILE, "a",
                       encoding="utf-8") as fh:
                 fh.write(f"hwnd={self.hwnd} icone={icon} "
                          f"caminho={self.icon_path} adicionado={added}\n")
@@ -2690,13 +3561,29 @@ class ModoFoco(tk.Tk):
         self._explicacoes_abertas = set()
         self._controles_explicacoes = {}
         self.build_ui()
+        if ARQUIVOS_MIGRADOS:
+            self.write_log(
+                "Perfis e configurações agora ficam na pasta de "
+                f"dados do usuário do Windows ({DATA_DIR}). As "
+                "cópias antigas ficaram na pasta do aplicativo "
+                "como reserva; pode apagar quando conferir que "
+                "está tudo aqui.")
+        if AVISO_PASTA_DADOS:
+            self.write_log(AVISO_PASTA_DADOS)
+            self.after(400, lambda: messagebox.showwarning(
+                "Modo Foco", AVISO_PASTA_DADOS))
         self.bind("<Configure>", self._ajustar_textos_reativos,
                   add="+")
         self.refresh()
         self.update_ram()
         self.auto_refresh()
+        self._copias_antigas_pendentes = False
+        self._popup_copias_aberto = False
         self._retomar_foco_ativo()
         self.after(600, self.offer_desktop_shortcut)
+        # Pop-up das copias antigas depois do atalho, um de cada
+        # vez: abrir o aplicativo nao vira fila de janelinhas.
+        self.after(1100, self._oferecer_limpeza_copias_antigas)
         threading.Thread(target=self.check_update, daemon=True).start()
         # Com o aplicativo aberto tambem confere, a cada 30 minutos:
         # lancou versao nova, a caixinha aparece na hora, sem reabrir.
@@ -2781,8 +3668,10 @@ class ModoFoco(tk.Tk):
         self.after(60 * 1000, self._periodic_update_check)
 
     def check_update(self, periodic=False):
-        # Confere a ultima release no GitHub. Atualizar troca so o .exe:
-        # perfis.json fica intacto, ninguem perde as listas que fez.
+        # Confere a ultima release no GitHub. Atualizar troca so os
+        # arquivos do aplicativo: perfis e configuracoes moram na
+        # pasta de dados do usuario, fora da pasta do aplicativo,
+        # entao ninguem perde as listas que fez.
         try:
             import urllib.request
             req = urllib.request.Request(
@@ -3033,6 +3922,169 @@ class ModoFoco(tk.Tk):
         self.wait_window(dialog)
         return result["value"]
 
+    def _salvar_config_direto(self):
+        """Grava a configuracao atual sem passar pelos controles
+        da aba: usado pelas escolhas de pop-up, que nao podem
+        depender de a aba Configuracoes ter sido montada."""
+        try:
+            with open(CONFIG_FILE, "w", encoding="utf-8") as fh:
+                json.dump(self.config, fh, ensure_ascii=False,
+                          indent=2)
+            return True
+        except OSError:
+            return False
+
+    def _oferecer_limpeza_copias_antigas(self, manual=False):
+        """Pop-up da migracao: copias antigas na pasta do
+        aplicativo, depois que os dados ja moram no lugar novo.
+
+        So aparece com copia antiga E dado novo conferido, nunca
+        durante o foco (adiado para desativar ou proxima
+        abertura, para nao roubar a tela no meio do jogo) e nunca
+        empilhado em outro pop-up. Manter lembra a escolha daquelas
+        copias; limpar depois continua possivel em Configuracoes,
+        pelo botao que chama isto com manual=True."""
+        if getattr(self, "_popup_copias_aberto", False):
+            return
+        config = getattr(self, "config", None) or self.load_config()
+        self.config = config
+        foco_ativo = bool(getattr(self, "focus_active", False))
+        nomes = copias_antigas_para_limpar(
+            APP_DIR, pasta_dados_usuario(), pasta_escolhida=DATA_DIR,
+            foco_ativo=foco_ativo)
+        if foco_ativo:
+            if nomes:
+                self._copias_antigas_pendentes = True
+            if manual:
+                messagebox.showinfo(
+                    "Modo Foco",
+                    "O foco está ativo, então não vou mexer nisso "
+                    "agora. Desative o foco e tente de novo; seus "
+                    "perfis já estão no lugar novo.")
+            return
+        if not nomes:
+            if manual:
+                messagebox.showinfo(
+                    "Modo Foco",
+                    "Nenhuma cópia antiga na pasta do aplicativo. "
+                    "A pasta já está limpa e seus perfis moram na "
+                    "pasta de dados do usuário do Windows.")
+            return
+        assinaturas = assinaturas_copias_antigas(APP_DIR, nomes)
+        if not manual and not deve_perguntar_copias_antigas(
+                config, assinaturas):
+            return
+        if not manual and (self.grab_current() is not None
+                           or not self.winfo_viewable()):
+            # Outro pop-up na frente ou janela escondida: espera
+            # um pouco em vez de empilhar janela ou roubar foco.
+            self.after(1000, self._oferecer_limpeza_copias_antigas)
+            return
+        escolha = self._perguntar_copias_antigas(nomes)
+        if escolha != "excluir":
+            # Manter por enquanto, fechar no X ou Esc: lembra
+            # daquelas copias e nao pergunta de novo a cada
+            # abertura. Copia nova ou alterada pergunta de novo.
+            config["copias_antigas_mantidas"] = assinaturas
+            self._salvar_config_direto()
+            self.write_log(
+                "Cópias antigas mantidas na pasta do aplicativo, "
+                "como você escolheu. Dá para limpar depois em "
+                "Configurações, em Cópias antigas na pasta.")
+            return
+        excluidos, _ficaram, erro = excluir_copias_antigas(
+            APP_DIR, pasta_dados_usuario(), nomes,
+            pasta_escolhida=DATA_DIR,
+            foco_ativo=bool(getattr(self, "focus_active", False)))
+        if erro:
+            self.write_log(erro)
+            messagebox.showwarning("Modo Foco", erro)
+            return
+        if excluidos:
+            config.pop("copias_antigas_mantidas", None)
+            self._salvar_config_direto()
+            self.write_log(
+                "Cópias antigas foram para a Lixeira: "
+                + ", ".join(excluidos)
+                + ". Perfis e configurações continuam na pasta "
+                "de dados do usuário do Windows.")
+            messagebox.showinfo(
+                "Modo Foco",
+                "Pronto: as cópias antigas foram para a Lixeira "
+                "e a pasta do aplicativo ficou limpa.\n\n"
+                "Seus perfis continuam como estavam, no lugar "
+                "novo. Se mudar de ideia, dá para recuperar da "
+                "Lixeira.")
+
+    def _perguntar_copias_antigas(self, nomes):
+        """Janelinha da migracao, curta e em linguagem de gente:
+        explica a casa nova, lista o que ficou para tras e deixa
+        a escolha com a pessoa. Nada e excluido sem o clique."""
+        dialog = tk.Toplevel(self)
+        dialog.title("Modo Foco")
+        dialog.configure(bg="#0d1117")
+        dialog.resizable(False, False)
+        dialog.transient(self)
+        dialog.grab_set()
+        self._popup_copias_aberto = True
+        try:
+            ttk.Label(
+                dialog, padding=(18, 16, 18, 4),
+                text="Seus perfis mudaram de casa",
+                font=("Segoe UI", 14, "bold"),
+                foreground="#58a6ff").pack(anchor="w")
+            amigaveis = ", ".join(
+                NOMES_DADOS_AMIGAVEIS.get(nome, nome)
+                for nome in nomes)
+            ttk.Label(
+                dialog, padding=(18, 2, 18, 4), wraplength=420,
+                justify="left",
+                text="Perfis e configurações agora moram na pasta "
+                     "de dados do usuário do Windows. Atualizar o "
+                     "Modo Foco não apaga mais perfil nenhum.\n\n"
+                     "Na pasta do aplicativo ficaram cópias antigas "
+                     f"que não são mais usadas: {amigaveis}. Quer "
+                     "excluir essas cópias para deixar a pasta "
+                     "limpa? Elas vão para a Lixeira, dá para "
+                     "recuperar.").pack(anchor="w")
+            ttk.Label(
+                dialog, padding=(18, 2, 18, 10), wraplength=420,
+                justify="left", foreground="#8b949e",
+                text="Se manter, não pergunto de novo. Dá para "
+                     "limpar depois em Configurações.").pack(
+                         anchor="w")
+            result = {"value": "manter"}
+            def choose(value):
+                result["value"] = value
+                dialog.destroy()
+            row = ttk.Frame(dialog, padding=(18, 0, 18, 16))
+            row.pack(fill="x")
+            ttk.Button(
+                row, text="Excluir cópias antigas",
+                style="Accent.TButton",
+                command=lambda: choose("excluir")).pack(
+                    side="left", padx=(0, 8))
+            ttk.Button(
+                row, text="Manter por enquanto",
+                command=lambda: choose("manter")).pack(side="left")
+            dialog.protocol("WM_DELETE_WINDOW",
+                            lambda: choose("manter"))
+            dialog.bind("<Escape>", lambda _e: choose("manter"))
+            # Nasce no meio da janela principal, nao no canto da
+            # tela nem em cima do jogo.
+            dialog.update_idletasks()
+            x = self.winfo_rootx() + max(
+                0, (self.winfo_width() - dialog.winfo_reqwidth()) // 2)
+            y = self.winfo_rooty() + max(
+                0, (self.winfo_height()
+                    - dialog.winfo_reqheight()) // 3)
+            dialog.geometry(f"+{x}+{y}")
+            dialog.lift()
+            dialog.focus_force()
+            self.wait_window(dialog)
+            return result["value"]
+        finally:
+            self._popup_copias_aberto = False
 
     def load_profiles(self):
         try:
@@ -3157,6 +4209,100 @@ class ModoFoco(tk.Tk):
         # a palavra continuar descendo em vez de cortar.
         return self._registrar_texto_reativo(corpo, margem + 18)
 
+    def _dropdown_assunto(self, parent, chave, titulo, texto=None,
+                          margem=54, padding=(12, 0),
+                          fonte=("Segoe UI", 10, "bold")):
+        """Setinha com titulo ao lado, igual as explicacoes.
+
+        Fechado (o padrao) mostra so a setinha e o titulo. Com
+        texto, o corpo e o texto curto, um pouco para dentro e
+        quebrando linha conforme a janela. Sem texto, o corpo e
+        uma caixa vazia para receber outros assuntos dentro
+        (a versao da aba Novidades, com os assuntos dela em
+        baixo). Devolve o corpo."""
+        abertas = getattr(self, "_explicacoes_abertas", None)
+        if abertas is None:
+            abertas = self._explicacoes_abertas = set()
+        caixa = ttk.Frame(parent)
+        caixa.pack(anchor="w", fill="x", pady=(2, 2))
+        cabecalho = ttk.Frame(caixa)
+        cabecalho.pack(anchor="w", fill="x", padx=(padding[0], 0))
+        seta = ttk.Label(cabecalho, width=2, cursor="hand2",
+                         text=setinha_explicacao(chave in abertas))
+        seta.pack(side="left")
+        rotulo_titulo = ttk.Label(
+            cabecalho, text=titulo, cursor="hand2",
+            foreground="#c9d1d9", font=fonte)
+        rotulo_titulo.pack(side="left")
+        if texto is None:
+            corpo = ttk.Frame(caixa, padding=(padding[0] + 18, 2, 0, 4))
+        else:
+            corpo = ttk.Label(
+                caixa, text=texto, foreground="#8b949e",
+                justify="left", padding=(padding[0] + 18, 2, 0, 4))
+            self._registrar_texto_reativo(corpo, margem + 18)
+        if chave in abertas:
+            corpo.pack(anchor="w", fill="x")
+        controles = getattr(self, "_controles_explicacoes", None)
+        if controles is None:
+            controles = self._controles_explicacoes = {}
+        controles[chave] = (seta, corpo)
+
+        def alternar(_evento=None):
+            alternar_explicacao(abertas, chave)
+            self._mostrar_explicacao(chave)
+
+        seta.bind("<Button-1>", alternar)
+        rotulo_titulo.bind("<Button-1>", alternar)
+        return corpo
+
+    def build_novidades_tab(self, tab):
+        """Ultimas tres versoes, curtas, com setinha por assunto.
+
+        Conteudo embutido (NOVIDADES), sem consultar a internet.
+        Cada versao e um titulo com setinha; abrindo, aparecem
+        os assuntos daquela versao, cada um tambem com setinha
+        e o texto curto embaixo ao clicar. Tudo nasce fechado."""
+        ttk.Label(tab, text="Novidades",
+                  font=("Segoe UI", 14, "bold"),
+                  padding=(12, 12)).pack(anchor="w")
+        intro = ttk.Label(
+            tab, foreground="#8b949e", justify="left",
+            padding=(12, 0),
+            text="O que mudou nas últimas versões. Clique na "
+                 "setinha da versão para ver os assuntos, e na "
+                 "setinha do assunto para ler o que mudou.")
+        intro.pack(anchor="w", fill="x", pady=(0, 6))
+        self._registrar_texto_reativo(intro, margem=54)
+        for versao, assuntos in novidades_recentes():
+            corpo_versao = self._dropdown_assunto(
+                tab, chave=f"novidades_{versao}", titulo=versao,
+                margem=50, padding=(12, 0),
+                fonte=("Segoe UI", 11, "bold"))
+            for indice, (titulo, texto) in enumerate(assuntos):
+                self._dropdown_assunto(
+                    corpo_versao,
+                    chave=f"novidades_{versao}_{indice}",
+                    titulo=titulo, texto=texto,
+                    margem=86, padding=(0, 0))
+        rodape = ttk.Label(
+            tab, foreground="#8b949e", justify="left",
+            padding=(12, 10, 12, 0),
+            text="Quer ver as versões mais antigas a fundo? "
+                 "O histórico completo de cada versão fica no site:")
+        rodape.pack(anchor="w", fill="x")
+        self._registrar_texto_reativo(rodape, margem=54)
+        link = ttk.Label(
+            tab, text=SITE_MODO_FOCO, cursor="hand2",
+            foreground="#58a6ff", justify="left",
+            padding=(12, 2, 12, 12),
+            font=("Segoe UI", 10, "underline"))
+        link.pack(anchor="w", fill="x")
+        self._registrar_texto_reativo(link, margem=54)
+        link.bind("<Button-1>",
+                  lambda _evento: abrir_site_modo_foco())
+        self.link_site_novidades = link
+
     def _ajustar_textos_reativos(self, event):
         # So largura importa. Mudar a quebra muda a altura do
         # rotulo e dispara Configure de novo: ignorar altura e o
@@ -3201,8 +4347,11 @@ class ModoFoco(tk.Tk):
         style.configure("TCheckbutton", background="#0d1117", foreground="#e6edf3")
         style.map("TCheckbutton", background=[("active", "#161b22")])
         style.configure("TNotebook", background="#0d1117", borderwidth=0)
+        # Respiro e fonte menores na aba: com seis abas, o
+        # tamanho antigo empurrava a ultima para fora na
+        # largura minima da janela.
         style.configure("TNotebook.Tab", background="#161b22", foreground="#8b949e",
-                        padding=(11, 7), font=("Segoe UI", 10, "bold"))
+                        padding=(5, 7), font=("Segoe UI", 9, "bold"))
         style.map("TNotebook.Tab", background=[("selected", "#1f6feb")],
                   foreground=[("selected", "white")])
         style.configure("TCombobox", fieldbackground="#161b22", foreground="#e6edf3")
@@ -3230,8 +4379,12 @@ class ModoFoco(tk.Tk):
         config_tab = ttk.Frame(notebook)
         self.config_tab = config_tab
         notebook.add(config_tab, text="Configurações")
+        novidades_tab = ttk.Frame(notebook)
+        self.novidades_tab = novidades_tab
+        notebook.add(novidades_tab, text="Novidades")
         help_tab = ttk.Frame(notebook)
         notebook.add(help_tab, text="Ajuda")
+        self.build_novidades_tab(self.scrollable(novidades_tab))
         self.build_config_tab(self.scrollable(config_tab))
         self.build_priority_tab(prio_tab)
         self.build_cpu_tab(self.scrollable(cpu_tab))
@@ -3259,6 +4412,26 @@ class ModoFoco(tk.Tk):
         ttk.Button(top, text="Salvar perfil", command=self.save_current_profile).pack(side="left", padx=3)
         ttk.Button(top, text="Novo perfil", command=self.new_profile).pack(side="left", padx=3)
         ttk.Button(top, text="Excluir perfil", command=self.delete_profile).pack(side="left", padx=3)
+
+        compartilhar = ttk.Frame(tab, padding=(10, 0))
+        compartilhar.pack(fill="x")
+        ttk.Button(compartilhar, text="Exportar perfil",
+                   command=lambda: self.exportar_perfil("foco")
+                   ).pack(side="left", padx=3)
+        ttk.Button(compartilhar, text="Importar perfil",
+                   command=self.importar_perfil).pack(side="left", padx=3)
+        self._rotulo_explicativo(
+            tab, chave="foco_compartilhar", margem=50, padding=(10, 2),
+            text="Exportar abre a lista de todos os perfis, de foco "
+                 "e de prioridade, para você marcar os que quer, do "
+                 "jeito que estão salvos. Dá para juntar os marcados "
+                 "num arquivo só ou gerar um arquivo para cada "
+                 "perfil. Importar lê arquivo de um perfil ou de "
+                 "vários juntos. Só entra aplicativo que o Modo Foco "
+                 "já conhece; se um perfil do arquivo estiver errado, "
+                 "o arquivo inteiro é recusado com o motivo, sem "
+                 "mexer nos seus perfis. Se o nome já existir, você "
+                 "escolhe substituir ou guardar os dois.")
 
         self._rotulo_explicativo(
             tab, chave="foco_pode_rodar", margem=50, padding=(10, 0),
@@ -3509,6 +4682,19 @@ class ModoFoco(tk.Tk):
                  "ícones ocultos, perto do relógio. Duplo clique no "
                  "ícone abre de volta; o botão direito tem Abrir, "
                  "Configurações, Ativar ou Desativar foco e Fechar.")
+        ttk.Button(
+            tab, text="Limpar cópias antigas da pasta",
+            command=lambda: self._oferecer_limpeza_copias_antigas(
+                manual=True)).pack(anchor="w", padx=12, pady=(14, 2))
+        self._rotulo_explicativo(
+            tab, chave="config_copias_antigas", margem=74,
+            text="Perfis e configurações moram na pasta de dados "
+                 "do usuário do Windows, fora da pasta do "
+                 "aplicativo, e atualizar não apaga perfil nenhum. "
+                 "Se ainda houver cópia antiga na pasta do "
+                 "aplicativo, este botão pergunta se quer mandar "
+                 "para a Lixeira. Sem cópia antiga, ele só avisa "
+                 "que a pasta já está limpa.")
     def _update_open_changed(self):
         if self.update_open_var.get():
             self.update_interval_row.pack(anchor="w", padx=12, pady=(6, 2),
@@ -3873,6 +5059,27 @@ class ModoFoco(tk.Tk):
                    command=self.new_priority_profile).pack(side="left", padx=3)
         ttk.Button(top, text="Excluir perfil",
                    command=self.delete_priority_profile).pack(side="left", padx=3)
+        compartilhar = ttk.Frame(tab, padding=(10, 4, 10, 0))
+        compartilhar.pack(fill="x")
+        ttk.Button(compartilhar, text="Exportar perfil",
+                   command=lambda: self.exportar_perfil("prioridade")
+                   ).pack(side="left", padx=3)
+        ttk.Button(compartilhar, text="Importar perfil",
+                   command=self.importar_perfil).pack(side="left", padx=3)
+        self._rotulo_explicativo(
+            tab, chave="prioridade_compartilhar", margem=50,
+            padding=(10, 2),
+            text="Exportar abre a lista de todos os perfis, de "
+                 "prioridade e de foco, para você marcar os que quer, "
+                 "do jeito que estão salvos. Dá para juntar os "
+                 "marcados num arquivo só ou gerar um arquivo para "
+                 "cada perfil. Importar lê arquivo de um perfil ou "
+                 "de vários juntos, e vínculo pode apontar para "
+                 "perfil que veio no mesmo arquivo. Só entra "
+                 "aplicativo que o Modo Foco já conhece e nível que "
+                 "existe; se um perfil estiver errado, o arquivo "
+                 "inteiro é recusado com o motivo, sem mexer nos "
+                 "seus perfis.")
         self._rotulo_explicativo(
             tab, chave="prioridade_perfis_ligados", margem=50, padding=(10, 8, 10, 0),
             text="Usar este perfil de prioridade junto com estes "
@@ -4427,6 +5634,415 @@ class ModoFoco(tk.Tk):
         entry.bind("<Return>", lambda _e: create())
         dialog.bind("<Escape>", lambda _e: dialog.destroy())
 
+    def _selecionar_perfis_exportacao(self, tipo_inicial):
+        # Janela de selecao: todos os perfis, de foco e de
+        # prioridade, cada um com caixinha. Devolve
+        # (selecionados, juntar) ou None se cancelar.
+        dialog = tk.Toplevel(self)
+        dialog.title("Exportar perfis")
+        dialog.geometry("540x600")
+        dialog.transient(self)
+        ttk.Label(
+            dialog, padding=(12, 12, 12, 4), justify="left",
+            wraplength=500,
+            text="Marque os perfis que quer exportar. Eles saem do "
+                 "jeito que estão salvos: marcação mexida sem "
+                 "salvar não vai junto.").pack(anchor="w", fill="x")
+        area = ttk.Frame(dialog, padding=(12, 4))
+        area.pack(fill="both", expand=True)
+        canvas = tk.Canvas(area, highlightthickness=0, bg="#0d1117")
+        scrollbar = ttk.Scrollbar(area, orient="vertical",
+                                  command=canvas.yview)
+        lista = ttk.Frame(canvas)
+        lista.bind(
+            "<Configure>",
+            lambda _e: canvas.configure(
+                scrollregion=canvas.bbox("all")))
+        janela_lista = canvas.create_window(
+            (0, 0), window=lista, anchor="nw")
+        canvas.bind(
+            "<Configure>",
+            lambda e: canvas.itemconfigure(janela_lista,
+                                           width=e.width))
+        canvas.configure(yscrollcommand=scrollbar.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+        canvas.bind(
+            "<MouseWheel>",
+            lambda e: canvas.yview_scroll(
+                -int(e.delta / 120), "units"))
+        variaveis = []
+        atuais = {"foco": self._nome_perfil_atual(),
+                  "prioridade": self._nome_prio_atual()}
+        grupos = (("foco", "Perfis de foco", list(self.profiles)),
+                  ("prioridade", "Perfis de prioridade",
+                   list(self.priority_data["profiles"])))
+        for tipo, titulo, nomes in grupos:
+            ttk.Label(lista, text=titulo,
+                      padding=(4, 10, 4, 2)).pack(anchor="w")
+            for nome in nomes:
+                var = tk.BooleanVar(
+                    value=(tipo == tipo_inicial
+                           and nome == atuais[tipo]))
+                variaveis.append((tipo, nome, var))
+                rotulo = ("perfil de foco" if tipo == "foco"
+                          else "perfil de prioridade")
+                ttk.Checkbutton(
+                    lista, variable=var,
+                    text=f"{nome_exibicao(nome, 44)} — {rotulo}"
+                    ).pack(anchor="w", padx=8, pady=1)
+        juntar = tk.BooleanVar(value=True)
+        ttk.Checkbutton(
+            dialog, variable=juntar,
+            text="Juntar os perfis marcados num arquivo só"
+            ).pack(anchor="w", padx=12, pady=(8, 0))
+        ttk.Label(
+            dialog, padding=(34, 0, 12, 4), justify="left",
+            wraplength=480,
+            text="Marcado: um arquivo com todos, para mandar tudo "
+                 "junto para um amigo. Desmarcado: um arquivo "
+                 "para cada perfil, para mandar separado."
+            ).pack(anchor="w", fill="x")
+        resultado = {"valor": None}
+
+        def marcar_todos(valor):
+            for _tipo, _nome, var in variaveis:
+                var.set(valor)
+
+        def confirmar():
+            selecionados = [(tipo, nome)
+                            for tipo, nome, var in variaveis
+                            if var.get()]
+            if not selecionados:
+                messagebox.showwarning(
+                    "Modo Foco",
+                    "Marque pelo menos um perfil para exportar.",
+                    parent=dialog)
+                return
+            resultado["valor"] = (selecionados, bool(juntar.get()))
+            dialog.destroy()
+
+        linha = ttk.Frame(dialog, padding=12)
+        linha.pack(fill="x")
+        ttk.Button(linha, text="Marcar todos",
+                   command=lambda: marcar_todos(True)
+                   ).pack(side="left", padx=3)
+        ttk.Button(linha, text="Desmarcar todos",
+                   command=lambda: marcar_todos(False)
+                   ).pack(side="left", padx=3)
+        ttk.Button(linha, text="Cancelar",
+                   command=dialog.destroy).pack(side="right", padx=3)
+        ttk.Button(linha, text="Exportar", style="Accent.TButton",
+                   command=confirmar).pack(side="right", padx=3)
+        dialog.protocol("WM_DELETE_WINDOW", dialog.destroy)
+        dialog.grab_set()
+        self.wait_window(dialog)
+        return resultado["valor"]
+
+    def _salvar_json_exportacao(self, caminho, dados):
+        with open(caminho, "w", encoding="utf-8") as fh:
+            json.dump(dados, fh, ensure_ascii=False, indent=2)
+            fh.write("\n")
+
+    def _perguntar_arquivos_existentes(self, nomes):
+        # Arquivo com o mesmo nome ja existe na pasta escolhida:
+        # quem decide e a pessoa. Devolve "substituir", "ambos"
+        # ou None (cancelou).
+        dialog = tk.Toplevel(self)
+        dialog.title("Arquivo com esse nome já existe")
+        dialog.geometry("440x200")
+        dialog.transient(self)
+        mostrados = "\n".join(f"- {nome}" for nome in nomes[:5])
+        extra = (f"\n... e mais {len(nomes) - 5}"
+                 if len(nomes) > 5 else "")
+        texto = ttk.Label(
+            dialog, padding=12, justify="left",
+            text=("Na pasta escolhida já existe arquivo com o "
+                  f"mesmo nome:\n{mostrados}{extra}\n"
+                  "Substituir troca o arquivo antigo pelo novo. "
+                  "Guardar os dois salva o novo com nome ajustado, "
+                  "sem apagar nada."))
+        texto.pack(anchor="w", fill="x")
+        self._registrar_texto_reativo(texto, margem=70)
+        resultado = {"valor": None}
+
+        def escolher(valor):
+            resultado["valor"] = valor
+            dialog.destroy()
+
+        linha = ttk.Frame(dialog)
+        linha.pack(pady=10)
+        ttk.Button(linha, text="Substituir arquivos",
+                   command=lambda: escolher("substituir")
+                   ).pack(side="left", padx=4)
+        ttk.Button(linha, text="Guardar os dois",
+                   command=lambda: escolher("ambos")
+                   ).pack(side="left", padx=4)
+        ttk.Button(linha, text="Cancelar",
+                   command=lambda: escolher(None)
+                   ).pack(side="left", padx=4)
+        dialog.protocol("WM_DELETE_WINDOW", lambda: escolher(None))
+        dialog.grab_set()
+        self.wait_window(dialog)
+        return resultado["valor"]
+
+    def exportar_perfil(self, tipo_inicial):
+        # Seleciona perfis e exporta juntos num arquivo so ou
+        # separados, um arquivo por perfil.
+        from tkinter import filedialog
+        selecao = self._selecionar_perfis_exportacao(tipo_inicial)
+        if selecao is None:
+            return
+        selecionados, juntar = selecao
+        exportacoes = montar_exportacoes_selecionadas(
+            self.profiles, self.priority_data, selecionados)
+        if not exportacoes:
+            return
+        quantidade = len(exportacoes)
+        rotulo_quantidade = ("1 perfil" if quantidade == 1
+                             else f"{quantidade} perfis")
+        if juntar:
+            caminho = filedialog.asksaveasfilename(
+                title="Exportar perfis juntos",
+                defaultextension=".json",
+                initialfile="modo-foco-perfis.json",
+                filetypes=[("Perfis do Modo Foco", "*.json"),
+                           ("Todos os arquivos", "*.*")])
+            if not caminho:
+                return
+            try:
+                self._salvar_json_exportacao(
+                    caminho, montar_exportacao_perfis(exportacoes))
+            except OSError:
+                messagebox.showerror(
+                    "Modo Foco",
+                    "Não consegui salvar o arquivo dos perfis "
+                    "nesse lugar. Tente outra pasta.")
+                return
+            self.write_log(
+                f"{rotulo_quantidade} exportado(s) num arquivo só.")
+            messagebox.showinfo(
+                "Modo Foco",
+                f"{rotulo_quantidade} exportado(s) num arquivo só.\n"
+                "É só mandar o arquivo para quem quiser usar.")
+            return
+        pasta = filedialog.askdirectory(
+            title="Escolher a pasta dos arquivos de perfil")
+        if not pasta:
+            return
+        try:
+            existentes = os.listdir(pasta)
+        except OSError:
+            messagebox.showerror(
+                "Modo Foco",
+                "Não consegui ler essa pasta. Tente outra pasta.")
+            return
+        planejados = nomes_arquivos_exportacao(exportacoes)
+        existentes_minusculos = {nome.lower()
+                                 for nome in existentes}
+        conflitos = [nome for nome in planejados
+                     if nome.lower() in existentes_minusculos]
+        substituir = False
+        if conflitos:
+            escolha = self._perguntar_arquivos_existentes(conflitos)
+            if escolha is None:
+                return
+            substituir = escolha == "substituir"
+        nomes = nomes_arquivos_exportacao(
+            exportacoes, existentes, substituir)
+        salvos = []
+        falhas = []
+        for exportacao, nome_arquivo in zip(exportacoes, nomes):
+            try:
+                self._salvar_json_exportacao(
+                    os.path.join(pasta, nome_arquivo), exportacao)
+                salvos.append(nome_arquivo)
+            except OSError:
+                falhas.append(nome_arquivo)
+        if falhas:
+            messagebox.showerror(
+                "Modo Foco",
+                f"Salvei {len(salvos)} arquivo(s), mas não "
+                "consegui salvar estes:\n"
+                + "\n".join(f"- {nome}" for nome in falhas)
+                + "\nTente outra pasta para os que faltaram.")
+            if salvos:
+                self.write_log(
+                    f"{len(salvos)} arquivo(s) de perfil "
+                    "exportado(s), com falha em "
+                    f"{len(falhas)}.")
+            return
+        ajustados = [nome for nome, planejado in zip(nomes, planejados)
+                     if nome != planejado]
+        aviso = ""
+        if ajustados:
+            aviso = ("\nAlguns nomes foram ajustados para não "
+                     "sobrescrever arquivo existente: "
+                     + ", ".join(ajustados[:5]) + ".")
+        self.write_log(
+            f"{rotulo_quantidade} exportado(s) em arquivos "
+            "separados.")
+        messagebox.showinfo(
+            "Modo Foco",
+            f"{rotulo_quantidade} exportado(s), um arquivo para "
+            f"cada perfil, na pasta escolhida.{aviso}\n"
+            "É só mandar cada arquivo para quem quiser usar.")
+
+    def _perguntar_nome_duplicado(self, nome, rotulo, lote=False):
+        # Nome ja existe: quem decide e a pessoa.
+        # Devolve "substituir", "ambos" ou None (cancelou).
+        dialog = tk.Toplevel(self)
+        dialog.title("Perfil com esse nome já existe")
+        dialog.geometry("420x190")
+        dialog.transient(self)
+        aviso_lote = ("\nCancelar cancela a importação inteira: "
+                      "nenhum perfil do arquivo entra."
+                      if lote else "")
+        texto = ttk.Label(
+            dialog, padding=12, justify="left",
+            text=(f"Já existe um {rotulo} chamado "
+                  f"'{nome_exibicao(nome, NOME_PERFIL_LIMITE_MENSAGEM)}'.\n"
+                  "Substituir troca o conteúdo e os vínculos dele "
+                  "pelos do arquivo. Guardar os dois mantém o seu "
+                  "e importa o novo com nome ajustado."
+                  + aviso_lote))
+        texto.pack(anchor="w", fill="x")
+        self._registrar_texto_reativo(texto, margem=70)
+        resultado = {"valor": None}
+
+        def escolher(valor):
+            resultado["valor"] = valor
+            dialog.destroy()
+
+        linha = ttk.Frame(dialog)
+        linha.pack(pady=10)
+        ttk.Button(linha, text="Substituir",
+                   command=lambda: escolher("substituir")
+                   ).pack(side="left", padx=4)
+        ttk.Button(linha, text="Guardar os dois",
+                   command=lambda: escolher("ambos")
+                   ).pack(side="left", padx=4)
+        ttk.Button(linha, text="Cancelar",
+                   command=lambda: escolher(None)
+                   ).pack(side="left", padx=4)
+        dialog.protocol("WM_DELETE_WINDOW", lambda: escolher(None))
+        dialog.grab_set()
+        self.wait_window(dialog)
+        return resultado["valor"]
+
+    def importar_perfil(self):
+        # Importa um perfil ou varios perfis juntos de um arquivo.
+        # Arquivo de fora e entrada nao confiavel: valida tudo
+        # antes de tocar nos perfis existentes. Um perfil ruim
+        # recusa o arquivo inteiro. Recusou ou cancelou, nada
+        # muda; importou, salva e ja seleciona os perfis novos.
+        from tkinter import filedialog
+        caminho = filedialog.askopenfilename(
+            title="Importar perfil",
+            filetypes=[("Perfil do Modo Foco", "*.json"),
+                       ("Todos os arquivos", "*.*")])
+        if not caminho:
+            return
+        try:
+            if os.path.getsize(caminho) > LIMITE_ARQUIVO_PERFIL_BYTES:
+                messagebox.showerror(
+                    "Modo Foco",
+                    "Esse arquivo é grande demais para ser perfil "
+                    "do Modo Foco. Nada foi importado.")
+                return
+            with open(caminho, encoding="utf-8") as fh:
+                dados = json.load(fh)
+        except (OSError, ValueError):
+            messagebox.showerror(
+                "Modo Foco",
+                "Não consegui ler esse arquivo como perfil do Modo "
+                "Foco. Ele pode estar quebrado ou não ser um perfil "
+                "exportado pelo botão Exportar perfil.")
+            return
+        exportacoes, erro = validar_importacoes(
+            dados, self.profiles, self.priority_data["profiles"])
+        if erro:
+            messagebox.showerror("Modo Foco", erro)
+            return
+        lote = len(exportacoes) > 1
+        simulados = {"foco": set(self.profiles),
+                     "prioridade": set(
+                         self.priority_data["profiles"])}
+        substituicoes = []
+        for exportacao in exportacoes:
+            tipo = exportacao["tipo"]
+            rotulo = ("perfil de foco" if tipo == "foco"
+                      else "perfil de prioridade")
+            substituir = False
+            if exportacao["nome"] in simulados[tipo]:
+                escolha = self._perguntar_nome_duplicado(
+                    exportacao["nome"], rotulo, lote)
+                if escolha is None:
+                    return
+                substituir = escolha == "substituir"
+            substituicoes.append(substituir)
+            nome_final = (exportacao["nome"] if substituir else
+                          nome_disponivel(exportacao["nome"],
+                                          simulados[tipo]))
+            simulados[tipo].add(nome_final)
+        finais, perfis, dados_prioridade = aplicar_importacoes(
+            exportacoes, self.profiles, self.priority_data,
+            substituicoes)
+        perfis_antigos = self.profiles
+        prioridade_antiga = self.priority_data
+        self.profiles = perfis
+        self.priority_data = dados_prioridade
+        try:
+            self.save_profiles()
+            if not self._save_priority_data():
+                raise OSError("prioridades")
+        except OSError:
+            self.profiles = perfis_antigos
+            self.priority_data = prioridade_antiga
+            messagebox.showerror(
+                "Modo Foco",
+                "Não consegui salvar o perfil importado. Nada foi "
+                "mudado nos seus perfis.")
+            return
+        foco_final = self._nome_perfil_atual()
+        prioridade_final = self.priority_data.get("selected")
+        for tipo, nome_final in finais:
+            if tipo == "foco":
+                foco_final = nome_final
+            else:
+                prioridade_final = nome_final
+        if prioridade_final not in self.priority_data["profiles"]:
+            prioridade_final = next(
+                iter(self.priority_data["profiles"]))
+        self.priority_data["selected"] = prioridade_final
+        self.priority_profile = self.priority_data["profiles"][
+            prioridade_final]
+        self._definir_opcoes_perfil(foco_final)
+        self.apply_profile_checks()
+        self._definir_opcoes_prio(prioridade_final)
+        self._rebuild_prio_links()
+        self._prio_signature = None
+        self.refresh_priority()
+        descricoes = []
+        for tipo, nome_final in finais:
+            rotulo = ("perfil de foco" if tipo == "foco"
+                      else "perfil de prioridade")
+            descricoes.append(
+                f"{rotulo} '"
+                f"{nome_exibicao(nome_final, NOME_PERFIL_LIMITE_MENSAGEM)}'")
+        self.write_log(
+            "Importado(s): " + "; ".join(descricoes) + ".")
+        if len(finais) == 1:
+            mensagem = (f"{descricoes[0].capitalize()} importado "
+                        "e já selecionado.")
+        else:
+            mostrados = "\n".join(f"- {d}" for d in descricoes[:10])
+            extra = (f"\n... e mais {len(descricoes) - 10}"
+                     if len(descricoes) > 10 else "")
+            mensagem = (f"{len(finais)} perfis importados e já "
+                        f"selecionados:\n{mostrados}{extra}")
+        messagebox.showinfo("Modo Foco", mensagem)
+
     def _update_toggle_btn(self):
         if hasattr(self, "tray_state"):
             self.tray_state["active"] = bool(self.focus_active)
@@ -4951,6 +6567,9 @@ class ModoFoco(tk.Tk):
                 state = json.load(fh)
         except Exception:
             messagebox.showinfo("Modo Foco", "Nenhum foco ativo para desligar.")
+            if getattr(self, "_copias_antigas_pendentes", False):
+                self._copias_antigas_pendentes = False
+                self.after(600, self._oferecer_limpeza_copias_antigas)
             return
         if state.get("previous_scheme"):
             set_power_scheme(state["previous_scheme"])
@@ -4981,6 +6600,11 @@ class ModoFoco(tk.Tk):
         self.write_log(f"Foco desligado. Energia restaurada. Reabertos: "
                        f"{', '.join(reopened) or 'nenhum'}.")
         self.refresh()
+        # Pop-up das copias antigas adiado durante o foco so
+        # aparece agora, com o jogo ja fora da frente.
+        if getattr(self, "_copias_antigas_pendentes", False):
+            self._copias_antigas_pendentes = False
+            self.after(600, self._oferecer_limpeza_copias_antigas)
 
 
 _mutex = None

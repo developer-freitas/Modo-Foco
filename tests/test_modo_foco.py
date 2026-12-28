@@ -6,7 +6,9 @@ tkinter fingido e testam as regras que nao podem quebrar.
     python -m unittest discover -s tests -v
 """
 import importlib.util
+import json
 import os
+import pathlib
 import sys
 import types
 import unittest
@@ -1553,6 +1555,57 @@ class TestExplicacoesComSetinha(unittest.TestCase):
                          sorted(mf.TITULOS_EXPLICACOES))
 
 
+class TestNovidades(unittest.TestCase):
+    def test_tres_versoes_da_mais_nova_para_a_mais_antiga(self):
+        versoes = [versao for versao, _assuntos
+                   in mf.novidades_recentes()]
+        self.assertEqual(
+            versoes, ["v1.12", "v1.11.0.37", "v1.9.0.35"])
+
+    def test_limite_de_tres(self):
+        # Release nova entra no topo e a mais antiga cai fora:
+        # a aba mostra sempre no maximo tres versoes.
+        self.assertLessEqual(len(mf.novidades_recentes()), 3)
+        self.assertEqual(len(mf.novidades_recentes(2)), 2)
+        self.assertEqual(mf.novidades_recentes(0), ())
+        self.assertEqual(len(mf.novidades_recentes(99)),
+                         len(mf.NOVIDADES))
+
+    def test_assuntos_com_titulo_e_texto_curto(self):
+        for versao, assuntos in mf.novidades_recentes():
+            self.assertTrue(assuntos, versao)
+            for titulo, texto in assuntos:
+                self.assertTrue(titulo.strip(), versao)
+                self.assertTrue(texto.strip(), titulo)
+                # Titulo de assunto curto, texto curto: a aba e
+                # para ler rapido, nao e a nota completa.
+                self.assertLessEqual(len(titulo), 42, titulo)
+                self.assertLessEqual(len(texto), 320, titulo)
+                self.assertNotIn("explica", titulo.lower(), titulo)
+
+    def test_v112_conta_o_que_saiu_nela(self):
+        # A v1.12 e a release destes recursos: dados na pasta
+        # do usuario, exportar varios, aba Novidades e licenca.
+        versao, assuntos = mf.novidades_recentes()[0]
+        self.assertEqual(versao, "v1.12")
+        tudo = " ".join(t + " " + x for t, x in assuntos).lower()
+        self.assertIn("exportar", tudo)
+        self.assertIn("pasta de dados", tudo)
+        self.assertIn("licença", tudo)
+
+    def test_link_para_o_site_na_aba_novidades(self):
+        # Combinado com o usuario: embaixo da aba Novidades vai
+        # o link clicavel para o site, com o historico completo.
+        self.assertEqual(
+            mf.SITE_MODO_FOCO,
+            "https://developer-freitas.github.io/Modo-Foco/")
+        fonte = pathlib.Path(mf.__file__).read_text(
+            encoding="utf-8")
+        self.assertIn("link_site_novidades", fonte)
+        self.assertIn("abrir_site_modo_foco()", fonte)
+        self.assertIn("versões mais antigas", fonte)
+
+
 class TestTesteDezInstancias(unittest.TestCase):
     def test_dez_instancias_dois_workers(self):
         self.assertEqual(tl.INSTANCIAS, 10)
@@ -1601,3 +1654,573 @@ class TestTesteDezInstancias(unittest.TestCase):
         # Teto alto demais encosta no livre: nao prova nada.
         self.assertIn("INCONCLUSIVO",
                       tl.veredito_teste(98.0, 90.0, 9.0))
+
+
+class TestPastaDeDadosDoUsuario(unittest.TestCase):
+    """Dados fora da pasta do aplicativo, sem perder perfil."""
+
+    def _pastas(self):
+        import tempfile
+        raiz = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, raiz, True)
+        app = os.path.join(raiz, "aplicativo")
+        usuario = os.path.join(raiz, "dados", "ModoFoco")
+        os.makedirs(app)
+        return app, usuario
+
+    def _escrever(self, pasta, nome, texto):
+        os.makedirs(pasta, exist_ok=True)
+        with open(os.path.join(pasta, nome), "w",
+                  encoding="utf-8") as fh:
+            fh.write(texto)
+
+    def _ler(self, pasta, nome):
+        with open(os.path.join(pasta, nome), encoding="utf-8") as fh:
+            return fh.read()
+
+    def test_pasta_do_usuario_vem_do_appdata(self):
+        self.assertEqual(
+            mf.pasta_dados_usuario({"APPDATA": "C:/Users/x/AppData/Roaming"}),
+            os.path.join("C:/Users/x/AppData/Roaming", "ModoFoco"))
+        self.assertIsNone(mf.pasta_dados_usuario({}))
+        self.assertIsNone(mf.pasta_dados_usuario({"APPDATA": "  "}))
+
+    def test_so_antigo_migra_e_antigo_fica(self):
+        app, usuario = self._pastas()
+        self._escrever(app, "perfis.json", '{"Estudo": ["code.exe"]}')
+        self._escrever(app, "configuracoes.json", '{"a": 1}')
+        pasta, aviso, migrados = mf.preparar_pasta_dados(app, usuario)
+        self.assertEqual(pasta, usuario)
+        self.assertIsNone(aviso)
+        self.assertEqual(sorted(migrados),
+                         ["configuracoes.json", "perfis.json"])
+        self.assertEqual(self._ler(usuario, "perfis.json"),
+                         '{"Estudo": ["code.exe"]}')
+        # Antigo nunca e apagado na migracao: fica como reserva.
+        self.assertEqual(self._ler(app, "perfis.json"),
+                         '{"Estudo": ["code.exe"]}')
+
+    def test_so_novo_manda_sem_aviso(self):
+        app, usuario = self._pastas()
+        self._escrever(usuario, "perfis.json", '{"Novo": []}')
+        pasta, aviso, migrados = mf.preparar_pasta_dados(app, usuario)
+        self.assertEqual((pasta, aviso, migrados), (usuario, None, []))
+        self.assertEqual(self._ler(usuario, "perfis.json"),
+                         '{"Novo": []}')
+
+    def test_os_dois_novo_manda_e_antigo_intocado(self):
+        app, usuario = self._pastas()
+        self._escrever(app, "perfis.json", '{"Antigo": []}')
+        self._escrever(usuario, "perfis.json", '{"Novo": []}')
+        pasta, aviso, migrados = mf.preparar_pasta_dados(app, usuario)
+        self.assertEqual((pasta, aviso, migrados), (usuario, None, []))
+        # Nunca sobrescreve dado novo com antigo.
+        self.assertEqual(self._ler(usuario, "perfis.json"),
+                         '{"Novo": []}')
+        self.assertEqual(self._ler(app, "perfis.json"),
+                         '{"Antigo": []}')
+
+    def test_nenhum_cria_pasta_nova(self):
+        app, usuario = self._pastas()
+        pasta, aviso, migrados = mf.preparar_pasta_dados(app, usuario)
+        self.assertEqual((pasta, aviso, migrados), (usuario, None, []))
+        self.assertTrue(os.path.isdir(usuario))
+
+    def test_sem_pasta_do_usuario_volta_com_aviso(self):
+        app, _usuario = self._pastas()
+        pasta, aviso, migrados = mf.preparar_pasta_dados(app, None)
+        self.assertEqual(pasta, app)
+        self.assertIn("pasta do aplicativo", aviso)
+        self.assertEqual(migrados, [])
+
+    def test_falha_de_permissao_volta_com_aviso_sem_perder(self):
+        app, usuario = self._pastas()
+        self._escrever(app, "perfis.json", '{"Estudo": []}')
+        # Pasta do usuario onde ja existe um ARQUIVO no caminho:
+        # criar a pasta falha igual a falta de permissao.
+        bloqueio = os.path.join(os.path.dirname(usuario), "arquivo")
+        self._escrever(os.path.dirname(usuario), "arquivo", "x")
+        pasta, aviso, migrados = mf.preparar_pasta_dados(
+            app, os.path.join(bloqueio, "ModoFoco"))
+        self.assertEqual(pasta, app)
+        self.assertIn("sem perder nada", aviso)
+        self.assertEqual(migrados, [])
+        self.assertEqual(self._ler(app, "perfis.json"),
+                         '{"Estudo": []}')
+
+
+class TestPopupCopiasAntigas(unittest.TestCase):
+    """Pop-up da migracao: pergunta so com dado novo conferido,
+    manter lembra a escolha e excluir so toca copia conhecida."""
+
+    def _pastas(self):
+        import tempfile
+        raiz = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, raiz, True)
+        app = os.path.join(raiz, "aplicativo")
+        usuario = os.path.join(raiz, "dados", "ModoFoco")
+        os.makedirs(app)
+        os.makedirs(usuario)
+        return app, usuario
+
+    def _escrever(self, pasta, nome, texto):
+        with open(os.path.join(pasta, nome), "w",
+                  encoding="utf-8") as fh:
+            fh.write(texto)
+
+    def test_so_pergunta_com_migracao_conferida(self):
+        app, usuario = self._pastas()
+        self._escrever(app, "perfis.json", '{"Estudo": []}')
+        # So antigo, sem dado novo: migracao nao conferida,
+        # pop-up nem aparece e nada e oferecido para excluir.
+        self.assertEqual(
+            mf.copias_antigas_para_limpar(app, usuario), ())
+        # Dado novo quebrado tambem nao confere.
+        self._escrever(usuario, "perfis.json", "{quebrado")
+        self.assertEqual(
+            mf.copias_antigas_para_limpar(app, usuario), ())
+        # Dado novo valido: agora sim, a copia antiga pode sair.
+        self._escrever(usuario, "perfis.json", '{"Estudo": []}')
+        self.assertEqual(
+            mf.copias_antigas_para_limpar(app, usuario),
+            ("perfis.json",))
+        # Migracao que caiu para a pasta do aplicativo: o
+        # arquivo antigo e o dado vivo, nunca copia para limpar.
+        self.assertEqual(
+            mf.copias_antigas_para_limpar(
+                app, usuario, pasta_escolhida=app), ())
+
+    def test_sem_copia_antiga_sem_popup(self):
+        app, usuario = self._pastas()
+        self._escrever(usuario, "perfis.json", '{"Estudo": []}')
+        self.assertEqual(
+            mf.copias_antigas_para_limpar(app, usuario), ())
+
+    def test_manter_lembra_e_copia_nova_pergunta_de_novo(self):
+        app, usuario = self._pastas()
+        self._escrever(app, "perfis.json", '{"Estudo": []}')
+        self._escrever(usuario, "perfis.json", '{"Estudo": []}')
+        nomes = mf.copias_antigas_para_limpar(app, usuario)
+        assinaturas = mf.assinaturas_copias_antigas(app, nomes)
+        self.assertTrue(
+            mf.deve_perguntar_copias_antigas({}, assinaturas))
+        config = {"copias_antigas_mantidas": assinaturas}
+        # Mesmas copias: nao pergunta de novo a cada abertura.
+        self.assertFalse(
+            mf.deve_perguntar_copias_antigas(config, assinaturas))
+        # Copia que mudou e situacao nova: pergunta de novo.
+        self._escrever(app, "perfis.json", '{"Estudo": ["code.exe"]}')
+        novas = mf.assinaturas_copias_antigas(app, nomes)
+        self.assertTrue(
+            mf.deve_perguntar_copias_antigas(config, novas))
+        # Copia nova aparecendo tambem pergunta.
+        self._escrever(app, "configuracoes.json", "{}")
+        self._escrever(usuario, "configuracoes.json", "{}")
+        nomes = mf.copias_antigas_para_limpar(app, usuario)
+        self.assertTrue(mf.deve_perguntar_copias_antigas(
+            config, mf.assinaturas_copias_antigas(app, nomes)))
+
+    def test_excluir_so_conhecidos_para_a_lixeira(self):
+        app, usuario = self._pastas()
+        self._escrever(app, "perfis.json", '{"Estudo": []}')
+        self._escrever(usuario, "perfis.json", '{"Estudo": []}')
+        self._escrever(app, "ModoFoco.exe", "executavel")
+        enviados = []
+
+        def lixeira_falsa(caminhos):
+            enviados.extend(caminhos)
+            for caminho in caminhos:
+                os.remove(caminho)
+            return True
+
+        excluidos, ficaram, erro = mf.excluir_copias_antigas(
+            app, usuario,
+            ["perfis.json", "ModoFoco.exe", "../perfis.json"],
+            enviar_lixeira=lixeira_falsa)
+        self.assertIsNone(erro)
+        self.assertEqual(excluidos, ["perfis.json"])
+        self.assertEqual(ficaram, [])
+        # So a copia conhecida foi para a Lixeira; o executavel
+        # nem foi oferecido e continua na pasta.
+        self.assertEqual(
+            enviados, [os.path.join(app, "perfis.json")])
+        self.assertTrue(os.path.isfile(
+            os.path.join(app, "ModoFoco.exe")))
+        self.assertTrue(os.path.isfile(
+            os.path.join(usuario, "perfis.json")))
+
+    def test_falha_na_lixeira_nao_apaga_nada(self):
+        app, usuario = self._pastas()
+        self._escrever(app, "perfis.json", '{"Estudo": []}')
+        self._escrever(usuario, "perfis.json", '{"Estudo": []}')
+
+        def lixeira_que_falha(_caminhos):
+            raise OSError("recusou")
+
+        excluidos, ficaram, erro = mf.excluir_copias_antigas(
+            app, usuario, ["perfis.json"],
+            enviar_lixeira=lixeira_que_falha)
+        self.assertEqual(excluidos, [])
+        self.assertEqual(ficaram, ["perfis.json"])
+        self.assertIn("Nada foi apagado", erro)
+        # Sem cair para apagar permanente escondido.
+        self.assertTrue(os.path.isfile(
+            os.path.join(app, "perfis.json")))
+
+    def test_foco_ativo_adia_e_nao_exclui(self):
+        app, usuario = self._pastas()
+        self._escrever(app, "perfis.json", '{"Estudo": []}')
+        self._escrever(usuario, "perfis.json", '{"Estudo": []}')
+        chamados = []
+        excluidos, ficaram, erro = mf.excluir_copias_antigas(
+            app, usuario, ["perfis.json"], foco_ativo=True,
+            enviar_lixeira=lambda c: chamados.append(c) or True)
+        self.assertEqual((excluidos, chamados), ([], []))
+        self.assertEqual(ficaram, ["perfis.json"])
+        self.assertIn("foco está ativo", erro)
+        self.assertTrue(os.path.isfile(
+            os.path.join(app, "perfis.json")))
+        # A interface adia o pop-up para desativar o foco, em
+        # vez de roubar a tela no meio do jogo.
+        with open(os.path.join(ROOT, "modo_foco.pyw"),
+                  encoding="utf-8") as fh:
+            fonte = fh.read()
+        self.assertIn("_copias_antigas_pendentes", fonte)
+        self.assertIn("Limpar cópias antigas da pasta", fonte)
+
+    def test_teste_do_limitador_fora_da_instalacao(self):
+        # O teste do limitador mora no repositorio para a suite,
+        # mas nao entra no pacote: o workflow so empacota o
+        # aplicativo e o icone, e o site nao o menciona.
+        with open(os.path.join(
+                ROOT, ".github", "workflows", "release.yml"),
+                encoding="utf-8") as fh:
+            workflow = fh.read()
+        self.assertNotIn("teste-limitador", workflow)
+        self.assertNotIn("teste-perfil", workflow)
+        self.assertIn("--name ModoFoco modo_foco.pyw", workflow)
+        with open(os.path.join(ROOT, "docs", "index.html"),
+                  encoding="utf-8") as fh:
+            site = fh.read()
+        self.assertNotIn("teste-limitador", site)
+        self.assertNotIn("teste-perfil", site)
+
+
+class TestExportarImportarPerfil(unittest.TestCase):
+    """Compartilhar perfil sem importar metade nem inventar app."""
+
+    FOCO = {"Battlefield solo": ["bf4.exe", "steam.exe"],
+            "Estudo": ["code.exe", "chrome.exe"]}
+    PRIO = {"profiles": {"Padrao": {"steam.exe": "Alta"},
+                         "Jogo": {"bf4.exe": "Alta"}},
+            "links": {"Battlefield solo": ["Jogo"]},
+            "selected": "Padrao"}
+
+    def _validar(self, dados):
+        return mf.validar_importacao(dados, self.FOCO,
+                                     self.PRIO["profiles"])
+
+    def test_exportar_foco_so_leva_o_perfil(self):
+        exportacao = mf.montar_exportacao_foco(
+            "Battlefield solo",
+            ["Steam.exe", "bf4.exe", "bf4.exe",
+             "webview2:steam.exe", "desconhecido.exe"],
+            ["Jogo"])
+        self.assertEqual(exportacao["formato"], "modo-foco-perfil")
+        self.assertEqual(exportacao["versao_formato"], 1)
+        self.assertEqual(exportacao["tipo"], "foco")
+        self.assertEqual(exportacao["aplicativos"],
+                         ["bf4.exe", "steam.exe"])
+        self.assertEqual(exportacao["prioridades_vinculadas"],
+                         ["Jogo"])
+        # Nada de caminho pessoal, configuracao ou estado.
+        self.assertEqual(set(exportacao),
+                         {"formato", "versao_formato", "tipo", "nome",
+                          "aplicativos", "prioridades_vinculadas"})
+
+    def test_exportar_prioridade_filtra_nivel_e_app(self):
+        exportacao = mf.montar_exportacao_prioridade(
+            "Jogo", {"BF4.exe": "Alta", "steam.exe": "Turbo",
+                     "desconhecido.exe": "Alta"},
+            ["Battlefield solo"])
+        self.assertEqual(exportacao["niveis"], {"bf4.exe": "Alta"})
+        self.assertEqual(exportacao["perfis_foco_vinculados"],
+                         ["Battlefield solo"])
+
+    def test_importar_valido_e_aplicar(self):
+        exportacao, erro = self._validar(mf.montar_exportacao_foco(
+            "Do amigo", ["discord.exe", "Chrome.exe"], ["Jogo"]))
+        self.assertIsNone(erro)
+        nome, perfis, dados = mf.aplicar_importacao(
+            exportacao, self.FOCO, self.PRIO)
+        self.assertEqual(nome, "Do amigo")
+        self.assertEqual(perfis["Do amigo"],
+                         ["chrome.exe", "discord.exe"])
+        self.assertEqual(dados["links"]["Do amigo"], ["Jogo"])
+        # Original intocado: aplicar trabalha em copia.
+        self.assertNotIn("Do amigo", self.FOCO)
+
+    def test_importar_prioridade_valida_com_vinculo(self):
+        exportacao, erro = self._validar(
+            mf.montar_exportacao_prioridade(
+                "Do amigo", {"discord.exe": "Baixa"}, ["Estudo"]))
+        self.assertIsNone(erro)
+        nome, _perfis, dados = mf.aplicar_importacao(
+            exportacao, self.FOCO, self.PRIO)
+        self.assertEqual(dados["profiles"][nome],
+                         {"discord.exe": "Baixa"})
+        self.assertIn(nome, dados["links"]["Estudo"])
+
+    def test_arquivo_quebrado_ou_de_outro_programa_recusa(self):
+        for dados in (None, [], "texto", {},
+                      {"formato": "outro", "versao_formato": 1,
+                       "tipo": "foco", "nome": "X",
+                       "aplicativos": []}):
+            exportacao, erro = self._validar(dados)
+            self.assertIsNone(exportacao, dados)
+            self.assertIn("não é um perfil do Modo Foco", erro)
+
+    def test_versao_mais_nova_recusa_pedindo_atualizar(self):
+        dados = mf.montar_exportacao_foco("X", ["chrome.exe"])
+        dados["versao_formato"] = 99
+        exportacao, erro = self._validar(dados)
+        self.assertIsNone(exportacao)
+        self.assertIn("Atualize o aplicativo", erro)
+
+    def test_aplicativo_fora_da_lista_recusa_tudo(self):
+        dados = mf.montar_exportacao_foco("X", ["chrome.exe"])
+        dados["aplicativos"] = ["chrome.exe", "qualquercoisa.exe"]
+        exportacao, erro = self._validar(dados)
+        self.assertIsNone(exportacao)
+        self.assertIn("qualquercoisa.exe", erro)
+        self.assertIn("lista conhecida", erro)
+
+    def test_caminho_no_lugar_de_aplicativo_recusa(self):
+        dados = mf.montar_exportacao_foco("X", ["chrome.exe"])
+        dados["aplicativos"] = ["C:/Windows/System32/cmd.exe"]
+        exportacao, erro = self._validar(dados)
+        self.assertIsNone(exportacao)
+        self.assertIn("não parece nome de aplicativo", erro)
+
+    def test_nivel_fora_da_faixa_recusa(self):
+        dados = mf.montar_exportacao_prioridade(
+            "X", {"chrome.exe": "Alta"})
+        dados["niveis"] = {"chrome.exe": "Turbo maximo"}
+        exportacao, erro = self._validar(dados)
+        self.assertIsNone(exportacao)
+        self.assertIn("não existe", erro)
+
+    def test_vinculo_com_perfil_inexistente_recusa(self):
+        dados = mf.montar_exportacao_foco(
+            "X", ["chrome.exe"], ["Perfil que nao tenho"])
+        exportacao, erro = self._validar(dados)
+        self.assertIsNone(exportacao)
+        self.assertIn("não existe neste computador", erro)
+        self.assertIn("Nada foi importado", erro)
+
+    def test_nome_vazio_ou_com_controle_recusa(self):
+        for nome in ("", "   ", "com\nquebra", None, 42):
+            dados = mf.montar_exportacao_foco("X", ["chrome.exe"])
+            dados["nome"] = nome
+            exportacao, erro = self._validar(dados)
+            self.assertIsNone(exportacao, nome)
+            self.assertTrue(erro)
+
+    def test_nome_longo_sem_limite_continua_valendo(self):
+        nome = " + ".join(f"Programa {i}" for i in range(60))
+        exportacao, erro = self._validar(
+            mf.montar_exportacao_foco(nome, ["chrome.exe"]))
+        self.assertIsNone(erro)
+        self.assertEqual(exportacao["nome"], nome)
+        # Exibicao corta com +N, nome completo continua salvo.
+        self.assertIn("+", mf.nome_exibicao(nome, 36))
+
+    def test_nome_duplicado_guardar_os_dois(self):
+        exportacao, erro = self._validar(mf.montar_exportacao_foco(
+            "Estudo", ["discord.exe"]))
+        self.assertIsNone(erro)
+        nome, perfis, _dados = mf.aplicar_importacao(
+            exportacao, self.FOCO, self.PRIO, substituir=False)
+        self.assertEqual(nome, "Estudo (2)")
+        self.assertEqual(perfis["Estudo"],
+                         ["code.exe", "chrome.exe"])
+        self.assertEqual(perfis["Estudo (2)"], ["discord.exe"])
+        self.assertEqual(
+            mf.nome_disponivel("Estudo", {"Estudo", "Estudo (2)"}),
+            "Estudo (3)")
+
+    def test_nome_duplicado_substituir(self):
+        exportacao, erro = self._validar(mf.montar_exportacao_foco(
+            "Estudo", ["discord.exe"], ["Jogo"]))
+        self.assertIsNone(erro)
+        nome, perfis, dados = mf.aplicar_importacao(
+            exportacao, self.FOCO, self.PRIO, substituir=True)
+        self.assertEqual(nome, "Estudo")
+        self.assertEqual(perfis["Estudo"], ["discord.exe"])
+        self.assertEqual(dados["links"]["Estudo"], ["Jogo"])
+
+    def test_nome_de_arquivo_sugerido_seguro(self):
+        self.assertEqual(
+            mf.nome_arquivo_perfil("foco", "Battlefield + WhatsApp"),
+            "modo-foco-foco-battlefield-whatsapp.json")
+        self.assertEqual(mf.nome_arquivo_perfil("prioridade", "!!!"),
+                         "modo-foco-prioridade-perfil.json")
+
+    def _selecionadas(self):
+        return mf.montar_exportacoes_selecionadas(
+            self.FOCO, self.PRIO,
+            [("foco", "Battlefield solo"),
+             ("prioridade", "Jogo"),
+             ("foco", "Estudo"),
+             ("foco", "Perfil que nao existe")])
+
+    def test_selecionar_varios_exporta_na_ordem(self):
+        exportacoes = self._selecionadas()
+        self.assertEqual(
+            [(e["tipo"], e["nome"]) for e in exportacoes],
+            [("foco", "Battlefield solo"),
+             ("prioridade", "Jogo"),
+             ("foco", "Estudo")])
+        self.assertEqual(exportacoes[0]["prioridades_vinculadas"],
+                         ["Jogo"])
+        self.assertEqual(exportacoes[1]["perfis_foco_vinculados"],
+                         ["Battlefield solo"])
+
+    def test_juntar_varios_num_arquivo_so(self):
+        arquivo = mf.montar_exportacao_perfis(self._selecionadas())
+        self.assertEqual(arquivo["formato"], "modo-foco-perfis")
+        self.assertEqual(arquivo["versao_formato"], 1)
+        self.assertEqual(len(arquivo["perfis"]), 3)
+        exportacoes, erro = mf.validar_importacoes(
+            arquivo, {}, {"profiles": {}}["profiles"])
+        self.assertIsNone(erro)
+        self.assertEqual(len(exportacoes), 3)
+
+    def test_separar_um_arquivo_por_perfil_sem_sobrescrever(self):
+        exportacoes = self._selecionadas()
+        nomes = mf.nomes_arquivos_exportacao(
+            exportacoes,
+            existentes=["modo-foco-foco-battlefield-solo.json"])
+        self.assertEqual(nomes, [
+            "modo-foco-foco-battlefield-solo (2).json",
+            "modo-foco-prioridade-jogo.json",
+            "modo-foco-foco-estudo.json"])
+        # Substituir escolhido pela pessoa: nome original volta.
+        nomes = mf.nomes_arquivos_exportacao(
+            exportacoes,
+            existentes=["modo-foco-foco-battlefield-solo.json"],
+            substituir_existentes=True)
+        self.assertEqual(nomes[0],
+                         "modo-foco-foco-battlefield-solo.json")
+        # Dois perfis com o mesmo nome de arquivo nao colidem.
+        iguais = [mf.montar_exportacao_foco("Estudo!", ["chrome.exe"]),
+                  mf.montar_exportacao_foco("Estudo?", ["code.exe"])]
+        self.assertEqual(mf.nomes_arquivos_exportacao(iguais), [
+            "modo-foco-foco-estudo.json",
+            "modo-foco-foco-estudo (2).json"])
+
+    def test_importar_juntado_valido_com_vinculo_no_mesmo_arquivo(self):
+        arquivo = mf.montar_exportacao_perfis([
+            mf.montar_exportacao_foco(
+                "Jogo do amigo", ["bf4.exe", "steam.exe"],
+                ["Prioridade do amigo"]),
+            mf.montar_exportacao_prioridade(
+                "Prioridade do amigo", {"bf4.exe": "Alta"},
+                ["Jogo do amigo"]),
+        ])
+        exportacoes, erro = mf.validar_importacoes(
+            arquivo, self.FOCO, self.PRIO["profiles"])
+        self.assertIsNone(erro)
+        finais, perfis, dados = mf.aplicar_importacoes(
+            exportacoes, self.FOCO, self.PRIO, [False, False])
+        self.assertEqual(finais, [("foco", "Jogo do amigo"),
+                                  ("prioridade",
+                                   "Prioridade do amigo")])
+        self.assertEqual(perfis["Jogo do amigo"],
+                         ["bf4.exe", "steam.exe"])
+        self.assertEqual(dados["links"]["Jogo do amigo"],
+                         ["Prioridade do amigo"])
+        self.assertNotIn("Jogo do amigo", self.FOCO)
+
+    def test_juntado_com_um_ruim_recusa_o_arquivo_inteiro(self):
+        ruim = mf.montar_exportacao_foco("Ruim", ["chrome.exe"])
+        ruim["aplicativos"] = ["chrome.exe", "qualquercoisa.exe"]
+        arquivo = mf.montar_exportacao_perfis([
+            mf.montar_exportacao_foco("Bom", ["chrome.exe"]), ruim])
+        exportacoes, erro = mf.validar_importacoes(
+            arquivo, self.FOCO, self.PRIO["profiles"])
+        self.assertIsNone(exportacoes)
+        self.assertIn("Ruim", erro)
+        self.assertIn("qualquercoisa.exe", erro)
+        self.assertIn("Nada foi importado", erro)
+
+    def test_juntado_duplicado_no_arquivo_e_campo_extra_recusam(self):
+        arquivo = mf.montar_exportacao_perfis([
+            mf.montar_exportacao_foco("Estudo", ["chrome.exe"]),
+            mf.montar_exportacao_foco("Estudo", ["code.exe"])])
+        exportacoes, erro = mf.validar_importacoes(
+            arquivo, self.FOCO, self.PRIO["profiles"])
+        self.assertIsNone(exportacoes)
+        self.assertIn("dois perfis de foco", erro)
+        dados = mf.montar_exportacao_foco("X", ["chrome.exe"])
+        dados["comando"] = "algo fora do padrao"
+        exportacoes, erro = mf.validar_importacoes(
+            dados, self.FOCO, self.PRIO["profiles"])
+        self.assertIsNone(exportacoes)
+        self.assertIn("fora do padrão", erro)
+
+    def test_duplicados_em_lote_guardar_e_substituir(self):
+        arquivo = mf.montar_exportacao_perfis([
+            mf.montar_exportacao_foco(
+                "Estudo", ["discord.exe"], ["Jogo"]),
+            mf.montar_exportacao_prioridade(
+                "Jogo", {"discord.exe": "Baixa"}, ["Estudo"]),
+        ])
+        exportacoes, erro = mf.validar_importacoes(
+            arquivo, self.FOCO, self.PRIO["profiles"])
+        self.assertIsNone(erro)
+        # Guardar os dois nos dois: vinculo aponta para o nome
+        # final ajustado, nao para o perfil antigo.
+        finais, perfis, dados = mf.aplicar_importacoes(
+            exportacoes, self.FOCO, self.PRIO, [False, False])
+        self.assertEqual(finais, [("foco", "Estudo (2)"),
+                                  ("prioridade", "Jogo (2)")])
+        self.assertEqual(perfis["Estudo"],
+                         ["code.exe", "chrome.exe"])
+        self.assertEqual(perfis["Estudo (2)"], ["discord.exe"])
+        self.assertEqual(dados["links"]["Estudo (2)"], ["Jogo (2)"])
+        self.assertEqual(dados["profiles"]["Jogo"],
+                         {"bf4.exe": "Alta"})
+        # Substituir nos dois: conteudo e vinculo trocam.
+        finais, perfis, dados = mf.aplicar_importacoes(
+            exportacoes, self.FOCO, self.PRIO, [True, True])
+        self.assertEqual(finais, [("foco", "Estudo"),
+                                  ("prioridade", "Jogo")])
+        self.assertEqual(perfis["Estudo"], ["discord.exe"])
+        self.assertEqual(dados["profiles"]["Jogo"],
+                         {"discord.exe": "Baixa"})
+        self.assertEqual(dados["links"]["Estudo"], ["Jogo"])
+        self.assertNotIn("Jogo", dados["links"].get(
+            "Battlefield solo", []))
+
+    def test_arquivos_de_teste_valido_importa_invalido_recusa(self):
+        with open(os.path.join(
+                ROOT, "teste-perfil-valido-para-importar.json"),
+                encoding="utf-8") as fh:
+            valido = json.load(fh)
+        exportacoes, erro = mf.validar_importacoes(
+            valido, self.FOCO, self.PRIO["profiles"])
+        self.assertIsNone(erro)
+        self.assertEqual(exportacoes[0]["nome"],
+                         "Teste válido do Chrome")
+        self.assertEqual(exportacoes[0]["aplicativos"],
+                         ["chrome.exe"])
+        with open(os.path.join(
+                ROOT, "teste-perfil-invalido-nao-importar.json"),
+                encoding="utf-8") as fh:
+            invalido = json.load(fh)
+        exportacoes, erro = mf.validar_importacoes(
+            invalido, self.FOCO, self.PRIO["profiles"])
+        self.assertIsNone(exportacoes)
+        self.assertIn("qualquercoisa.exe", erro)
+        self.assertIn("lista conhecida", erro)

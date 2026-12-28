@@ -111,7 +111,21 @@ py -m PyInstaller --windowed --icon=modo_foco.ico --add-data "modo_foco.ico;." -
 
 - Windows 10/11. Não roda em macOS, Linux ou Android. Levar para outros sistemas é plano futuro, não está pronto.
 - Widgets do Windows são a maior fonte de renascimento de processos em segundo plano (WebView2, feed de notícias). O Modo Foco mostra no rodapé da lista quanta memória esse WebView2 do Windows ocupa, sem tocar nele. Desligar em **Configurações → Personalização → Barra de tarefas → Widgets** corta o problema na raiz.
-- Licença MIT.
+
+## Licença
+
+Uso pessoal e sem fins comerciais é grátis. O código fica aberto para
+ler, estudar, contribuir e compartilhar sem fins comerciais, nos termos
+da [PolyForm Noncommercial 1.0.0](LICENSE).
+
+Empresa ou qualquer uso comercial — vender, cobrar pelo uso ou lançar
+produto baseado neste código — só com licença comercial escrita do
+autor. Para pedir, fale com o autor pelo
+[GitHub](https://github.com/developer-freitas).
+
+As versões até a v1.11.0.37 saíram com licença MIT, e quem baixou
+aquelas versões mantém os direitos da MIT sobre elas. A regra nova vale
+para o código a partir desta mudança e para as próximas versões.
 
 
 ## Privacidade

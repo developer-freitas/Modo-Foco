@@ -12,9 +12,9 @@ import sys
 import threading
 import time
 import tkinter as tk
-from tkinter import messagebox, simpledialog, ttk
+from tkinter import messagebox, ttk
 
-VERSION = "1.9.0.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
+VERSION = "1.10.0.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases?per_page=20"
 
 if getattr(sys, "frozen", False):
@@ -52,6 +52,7 @@ CLOSEABLE = {
     "code.exe", "cursor.exe", "chatgpt.exe", "bluestacks.exe",
     "bluestacksservices.exe", "hd-player.exe", "onedrive.exe",
     "postman.exe", "postman agent.exe", "figma.exe", "figma_agent.exe",
+    "olk.exe", "claude.exe", "copilot.exe",
     "spotify.exe", "obs64.exe", "docker desktop.exe", "qbittorrent.exe",
     "idman.exe", "ms-teams.exe", "teams.exe", "outlook.exe", "winword.exe",
     "excel.exe", "powerpnt.exe", "photoshop.exe", "gimp-3.0.exe",
@@ -233,7 +234,121 @@ def process_memory(pid):
         kernel32.CloseHandle(handle)
 
 
-def list_processes():
+def process_session(pid):
+    """Sessao do processo: 0 = servicos do Windows, 1+ = usuario logado.
+    None quando nao da para saber (na duvida, nao mexe)."""
+    if kernel32 is None:
+        return None
+    session = wt.DWORD()
+    if kernel32.ProcessIdToSessionId(pid, ctypes.byref(session)):
+        return session.value
+    return None
+
+
+TOKEN_QUERY = 0x0008
+
+
+def process_is_system(pid):
+    """True se roda como SYSTEM, False se e conta de usuario,
+    None quando nao da para saber."""
+    if kernel32 is None:
+        return None
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,
+                                  False, pid)
+    if not handle:
+        return None
+    token = wt.HANDLE()
+    try:
+        if not kernel32.OpenProcessToken(handle, TOKEN_QUERY,
+                                         ctypes.byref(token)):
+            return None
+        try:
+            # TokenUser = 1: SID do dono do processo.
+            size = wt.DWORD()
+            kernel32.GetTokenInformation(token, 1, None, 0,
+                                         ctypes.byref(size))
+            if not size.value:
+                return None
+            buffer = ctypes.create_string_buffer(size.value)
+            if not kernel32.GetTokenInformation(token, 1, buffer,
+                                                size.value,
+                                                ctypes.byref(size)):
+                return None
+            sid = ctypes.cast(buffer, ctypes.POINTER(ctypes.c_void_p))[0]
+            text = wt.LPWSTR()
+            if not ctypes.windll.advapi32.ConvertSidToStringSidW(
+                    sid, ctypes.byref(text)):
+                return None
+            try:
+                return text.value == "S-1-5-18"  # NT AUTHORITY\SYSTEM
+            finally:
+                kernel32.LocalFree(text)
+        finally:
+            kernel32.CloseHandle(token)
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+class _UNICODE_STRING(ctypes.Structure):
+    _fields_ = [("Length", wt.USHORT), ("MaximumLength", wt.USHORT),
+                ("Buffer", wt.LPWSTR)]
+
+
+def process_command_line(pid):
+    """Linha de comando via NtQueryInformationProcess (classe 60,
+    ProcessCommandLineInformation). Vazio quando nao da para ler."""
+    if kernel32 is None:
+        return ""
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,
+                                  False, pid)
+    if not handle:
+        return ""
+    try:
+        ntdll = ctypes.windll.ntdll
+        size = wt.ULONG()
+        ntdll.NtQueryInformationProcess(handle, 60, None, 0,
+                                        ctypes.byref(size))
+        if not size.value:
+            return ""
+        buffer = ctypes.create_string_buffer(size.value)
+        status = ntdll.NtQueryInformationProcess(
+            handle, 60, buffer, size.value, ctypes.byref(size))
+        if status != 0:
+            return ""
+        info = ctypes.cast(buffer, ctypes.POINTER(_UNICODE_STRING)).contents
+        return info.Buffer or ""
+    except Exception:
+        return ""
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def process_cpu_seconds(pid):
+    """Tempo de CPU acumulado (kernel + usuario), em segundos.
+    None quando nao da para ler."""
+    if kernel32 is None:
+        return None
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,
+                                  False, pid)
+    if not handle:
+        return None
+    try:
+        creation, exit_, kernel, user = (wt.FILETIME() for _ in range(4))
+        if not kernel32.GetProcessTimes(
+                handle, ctypes.byref(creation), ctypes.byref(exit_),
+                ctypes.byref(kernel), ctypes.byref(user)):
+            return None
+        total = (((kernel.dwHighDateTime << 32) | kernel.dwLowDateTime)
+                 + ((user.dwHighDateTime << 32) | user.dwLowDateTime))
+        return total / 10_000_000  # FILETIME conta intervalos de 100ns
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def list_processes(cache=None):
+    """cache (pid -> dados estaveis) deixa o ciclo de 1 segundo do
+    limitador leve: caminho, sessao e linha de comando nao mudam
+    durante a vida do processo, entao le uma vez so."""
     snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
     if snap == -1:
         return []
@@ -246,10 +361,29 @@ def list_processes():
             pid = entry.th32ProcessID
             name = entry.szExeFile
             if pid > 4:
+                lower = name.lower()
+                cached = cache.get(pid) if cache is not None else None
+                if cached is None or cached.get("lower") != lower:
+                    cached = {
+                        "lower": lower,
+                        "path": process_path(pid),
+                        "session": process_session(pid),
+                        # Linha de comando so do WebView2: e dela que
+                        # sai o dono (--webview-exe-name/--user-data-dir).
+                        "command_line": (process_command_line(pid)
+                                         if lower == "msedgewebview2.exe"
+                                         else ""),
+                    }
+                    if cache is not None:
+                        cache[pid] = cached
                 result.append({
                     "pid": pid, "parent": entry.th32ParentProcessID,
-                    "name": name, "lower": name.lower(),
-                    "path": process_path(pid), "memory": process_memory(pid),
+                    "name": name, "lower": lower,
+                    "path": cached["path"],
+                    "memory": 0 if cache is not None
+                    else process_memory(pid),
+                    "session": cached["session"],
+                    "command_line": cached["command_line"],
                 })
             ok = kernel32.Process32NextW(snap, ctypes.byref(entry))
     finally:
@@ -290,6 +424,187 @@ def update_silenced(config, latest):
 
 
 UPDATE_INTERVALS = [5, 10, 15, 30, 60, 120]  # minutos, escolhiveis
+UPDATE_CUSTOM_MAX_MINUTES = 1440
+RAM_LIMIT_MAX_MB = 65536
+CPU_TRIGGER_MAX_SECONDS = 30
+
+
+# --- Validacao de caixas de texto -------------------------------------
+# REGRA DO APP, para campo atual e futuro: caixa nova nasce validada
+# com aplicar_validacao_entrada(widget, tipo, maximo). Caractere que
+# nao faz sentido no campo simplesmente nao entra, nem colando:
+# numero nao aceita letra ("yes" numa caixa de numero, nunca), decimal
+# aceita um separador so (virgula ou ponto) e texto livre nao aceita
+# caractere de controle. Campo vazio durante a edicao e permitido
+# (apagar tudo para digitar de novo); o valor final continua corrigido
+# ao sair do campo ou apertar Enter, como cada campo ja fazia.
+def entrada_inteira_valida(texto, maximo=None):
+    """Inteiro em digitacao: vazio ou so digitos, ate o maximo."""
+    texto = "" if texto is None else str(texto)
+    if texto == "":
+        return True
+    if not texto.isascii() or not texto.isdigit():
+        return False
+    return maximo is None or int(texto) <= maximo
+
+
+def entrada_decimal_valida(texto):
+    """Decimal em digitacao: digitos e no maximo um separador
+    (virgula ou ponto). Vazio, '1,' e ',5' valem enquanto digita;
+    separador duplicado, sinal, letra e espaco nao entram."""
+    texto = "" if texto is None else str(texto)
+    if texto == "":
+        return True
+    return re.fullmatch(r"(?:[0-9]+(?:[,.][0-9]*)?|[,.][0-9]*)",
+                        texto) is not None
+
+
+def entrada_texto_valida(texto):
+    """Texto livre (nome de perfil): qualquer caractere visivel,
+    nenhum de controle (tab, quebra de linha e afins nao entram).
+    Vazio/so espacos e barrado na criacao, nao na digitacao."""
+    texto = "" if texto is None else str(texto)
+    return all(ord(c) >= 32 and ord(c) != 127 for c in texto)
+
+
+def validar_entrada(tipo, texto, maximo=None):
+    """Despacha pela regra do tipo: 'inteiro', 'decimal' ou 'texto'."""
+    if tipo == "inteiro":
+        return entrada_inteira_valida(texto, maximo)
+    if tipo == "decimal":
+        return entrada_decimal_valida(texto)
+    if tipo == "texto":
+        return entrada_texto_valida(texto)
+    raise ValueError(f"tipo de entrada desconhecido: {tipo!r}")
+
+
+def aplicar_validacao_entrada(widget, tipo, maximo=None):
+    """Liga a validacao na digitacao de um Entry/Spinbox.
+
+    O tkinter chama a funcao com o texto proposto (%P) antes de
+    aceitar cada tecla, apagar, selecionar-e-substituir e colar:
+    retornando False, nada daquilo entra."""
+    comando = widget.register(
+        lambda proposto: validar_entrada(tipo, proposto, maximo))
+    widget.configure(validate="key", validatecommand=(comando, "%P"))
+    return widget
+
+
+# Nome de perfil nao tem limite de caracteres na digitacao: o cara
+# pode nomear com 50 processos ("Discord + Battlefield + ...").
+# O corte e so de exibicao, para nome gigante nao estourar a
+# interface. Formato: inicio que cabe + " +N", com o sinal de mais
+# na frente e N sendo a quantidade de PALAVRAS que ficaram fora de
+# vista. Exemplo: "Discord + Battlefield +50". O nome completo
+# continua salvo e usado internamente sem corte.
+#
+# O que conta como palavra: em cada trecho separado por espaco,
+# removem-se TODOS os caracteres especiais (qualquer coisa que nao
+# seja letra -- acento conta como letra -- nem digito). O trecho
+# conta se o que sobra tiver pelo menos 2 letras ("Disc*rd" conta,
+# porque tirando o "*" forma "Discord") ou pelo menos 2 digitos
+# (numero como "2026" conta como termo). Sinal solto ("+", "-",
+# aspas), letra sozinha e digito sozinho nao contam. Se nenhuma
+# palavra de verdade ficou oculta (so sinais/letras soltas), o
+# sufixo e so " …", sem "+0" enganoso.
+# Limites em caracteres, casados com a largura de cada caixinha:
+# seletor de perfil de foco (width=36), seletor de prioridade
+# (width=27, a linha dele tem rotulo maior e os mesmos botoes),
+# caixinha de vinculo entre perfis e mensagens/log.
+NOME_PERFIL_LIMITE_FOCO = 36
+NOME_PERFIL_LIMITE_PRIORIDADE = 27
+NOME_PERFIL_LIMITE_VINCULO = 30
+NOME_PERFIL_LIMITE_MENSAGEM = 60
+
+
+def _trecho_e_palavra(trecho):
+    """Trecho separado por espaco conta como palavra?
+
+    Tira todo caractere especial (o que nao e letra nem digito) e
+    ve se sobra palavra: 2+ letras, ou numero de 2+ digitos. Sinal
+    solto, letra sozinha e digito sozinho nao contam."""
+    letras = sum(1 for c in trecho if c.isalpha())
+    digitos = sum(1 for c in trecho if c.isdigit())
+    return letras >= 2 or digitos >= 2
+
+
+def _sufixo_palavras_ocultas(quantidade):
+    if quantidade <= 0:
+        return " …"
+    return f" +{quantidade}"
+
+
+def nome_exibicao(nome, limite):
+    """Nome para mostrar, cortado no limite da caixinha.
+
+    Curto (ate o limite) mostra inteiro, sem sufixo. Longo mostra o
+    maior inicio de trechos inteiros que cabe junto do sufixo
+    " +N" (N = palavras de verdade fora de vista, pela regra de
+    _trecho_e_palavra; so sinais/letras soltas ocultos viram " …",
+    sem "+0"). O inicio exibido termina numa palavra de verdade,
+    para nao ficar sinal solto colado no sufixo. Se nem a primeira
+    palavra cabe inteira (palavra gigante sem espaco), corta no
+    meio dela mesmo, e ela conta como oculta. O resultado nunca
+    passa do limite."""
+    nome = "" if nome is None else str(nome)
+    if len(nome) <= limite:
+        return nome
+    trechos = list(re.finditer(r"\S+", nome))
+    if not trechos:
+        return nome[:limite]
+    e_palavra = [_trecho_e_palavra(t.group()) for t in trechos]
+    total_palavras = sum(e_palavra)
+    # Palavras ocultas depois de cada trecho, para nao recontar.
+    ocultas_depois = []
+    restantes = total_palavras
+    for palavra in e_palavra:
+        if palavra:
+            restantes -= 1
+        ocultas_depois.append(restantes)
+    for mostrados in range(len(trechos) - 1, 0, -1):
+        if not e_palavra[mostrados - 1]:
+            continue
+        inicio = nome[:trechos[mostrados - 1].end()]
+        exibido = inicio + _sufixo_palavras_ocultas(
+            ocultas_depois[mostrados - 1])
+        if len(exibido) <= limite:
+            return exibido
+    # Nem a primeira palavra inteira coube: corta no meio, e todas
+    # as palavras contam como fora de vista (nenhuma aparece inteira).
+    sufixo = _sufixo_palavras_ocultas(total_palavras)
+    inicio = nome[:max(1, limite - len(sufixo))].rstrip()
+    return inicio + sufixo
+
+
+def mapa_exibicao(nomes, limite):
+    """{texto exibido: nome completo}, para seletor mostrar cortado
+    sem perder qual perfil e qual. Se dois nomes cortados ficarem
+    iguais na tela, o segundo ganha " (2)", " (3)"... no fim,
+    encolhendo o inicio para continuar cabendo no limite."""
+    mapa = {}
+    for nome in nomes:
+        exibido = nome_exibicao(nome, limite)
+        if exibido not in mapa:
+            mapa[exibido] = nome
+            continue
+        numero = 2
+        while True:
+            marca = f" ({numero})"
+            # Sufixo do corte (" +N" ou " …") fica; quem encolhe
+            # para caber a marca e o inicio.
+            achou = re.search(r"( \+\d+| …)$", exibido)
+            if achou:
+                inicio = exibido[:achou.start()]
+                sufixo = achou.group(1)
+                corte = max(1, limite - len(sufixo) - len(marca))
+                candidato = inicio[:corte].rstrip() + sufixo + marca
+            else:
+                candidato = exibido[:limite - len(marca)].rstrip() + marca
+            if candidato not in mapa:
+                mapa[candidato] = nome
+                break
+            numero += 1
+    return mapa
 
 
 def update_interval_minutes(config):
@@ -298,7 +613,7 @@ def update_interval_minutes(config):
         minutes = int(config.get("intervalo_atualizacao_minutos", 30))
     except (TypeError, ValueError):
         return 30
-    return max(1, min(1440, minutes))
+    return max(1, min(UPDATE_CUSTOM_MAX_MINUTES, minutes))
 
 
 def update_due(last_check, now, minutes):
@@ -396,7 +711,84 @@ def group_apps(processes, windows):
             group["has_window"] = True
         if not group["path"] and proc["path"]:
             group["path"] = proc["path"]
-    return sorted(groups.values(), key=lambda g: -g["memory"])
+    # Filhos diretos rodando agora, agregados por nome: e informacao
+    # para mostrar embaixo do pai marcado quem cai junto com ele.
+    # Filho desconhecido NAO vira item fechavel por causa disso; a
+    # lista fechada continua mandando em quem fecha.
+    by_pid = {proc["pid"]: proc for proc in processes}
+    for group in groups.values():
+        filhos = {}
+        for pid in group["pids"]:
+            for proc in processes:
+                if proc.get("parent") != pid:
+                    continue
+                if proc["lower"] in (group["lower"], WEBVIEW_EXE):
+                    continue
+                if proc["lower"] in PROTECTED:
+                    continue
+                filho = filhos.setdefault(proc["lower"], {
+                    "name": proc["name"], "lower": proc["lower"],
+                    "pids": [], "memory": 0})
+                filho["pids"].append(proc["pid"])
+                filho["memory"] += proc["memory"]
+        group["filhos"] = sorted(filhos.values(),
+                                  key=lambda f: -f["memory"])
+    result = list(groups.values())
+    # WebView2 entra por dono, nunca como item generico solto.
+    result.extend(webview_groups(processes))
+    return sorted(result, key=lambda g: -g["memory"])
+
+
+def grupos_que_vao_junto(lower, groups):
+    """Grupos que sao marcados junto com este (familia inteira):
+    dependencias conhecidas, familia descoberta (pai, filho, mesma
+    pasta, nome derivado) em cadeia, e o WebView2 do dono (ou o dono,
+    se o item for o WebView2). E o que a lista mostra indentado
+    embaixo do pai marcado: quem e afetado junto com ele."""
+    by_lower = {g["lower"]: g for g in groups}
+    if lower not in by_lower:
+        return []
+    vistos = {lower}
+    fila = [lower]
+    while fila:
+        atual = fila.pop()
+        proximos = set(with_dependencies([atual]))
+        proximos |= related_apps(atual, groups)
+        grupo = by_lower.get(atual, {})
+        if grupo.get("is_webview") and grupo.get("owner"):
+            proximos.add(grupo["owner"])
+        for outro in groups:
+            if (outro.get("is_webview") and not outro.get("orphan")
+                    and outro.get("owner") == atual):
+                proximos.add(outro["lower"])
+        for proximo in proximos:
+            if proximo in by_lower and proximo not in vistos:
+                vistos.add(proximo)
+                fila.append(proximo)
+    return [g for g in groups
+            if g["lower"] in vistos and g["lower"] != lower]
+
+
+def linhas_filhos(group, groups):
+    """Textos indentados embaixo do pai: familia que vai junto
+    (dependencia, filho conhecido, WebView2 do dono) e filho direto
+    rodando agora. Vazio = pai sem filhos, sem setinha na lista."""
+    linhas = []
+    mostrados = set()
+    for outro in grupos_que_vao_junto(group["lower"], groups):
+        mostrados.add(outro["lower"])
+        mb = outro["memory"] / (1024 * 1024)
+        linhas.append(
+            f"\u21b3 {outro['name']}  -  {mb:.0f} MB  -  "
+            f"vai junto ({len(outro['pids'])} processo(s))")
+    for filho in group.get("filhos", []):
+        if filho["lower"] in mostrados:
+            continue
+        mb = filho["memory"] / (1024 * 1024)
+        linhas.append(
+            f"\u21b3 {filho['name']}  -  {mb:.0f} MB  -  "
+            f"filho dele rodando agora ({len(filho['pids'])} processo(s))")
+    return linhas
 
 
 GENERIC_FOLDERS = {"windows", "system32", "syswow64", "program files",
@@ -439,6 +831,654 @@ def related_apps(lower, groups):
         elif len(stem) >= 4 and other.startswith(stem):
             result.add(other)
     return result
+
+
+# --- WebView2 por dono -------------------------------------------------
+# msedgewebview2.exe e o motor do Edge embutido dentro de outro
+# programa. Fechar solto, com o dono aberto, deixa painel em branco e
+# o dono recria: por isso ele NUNCA entra como item generico. Cada
+# grupo aparece pelo dono ("WebView2 do Muse") e so fecha junto com
+# ele, ou sozinho quando e orfao (dono ja morreu). Na duvida sobre
+# quem e o dono, o grupo nem aparece. Chrome nao usa WebView2.
+WEBVIEW_EXE = "msedgewebview2.exe"
+WEBVIEW_OWNER_NAMES = {
+    "muse.exe": "Muse", "claude.exe": "Muse",
+    "ms-teams.exe": "Teams", "teams.exe": "Teams",
+    "outlook.exe": "Outlook", "olk.exe": "Outlook",
+    "whatsapp.exe": "WhatsApp", "whatsapp.root.exe": "WhatsApp",
+    "discord.exe": "Discord", "spotify.exe": "Spotify",
+    "notion.exe": "Notion", "obsidian.exe": "Obsidian",
+    "chatgpt.exe": "ChatGPT", "copilot.exe": "Copilot",
+    "msedge.exe": "Edge",
+}
+# Nome declarado na linha de comando nem sempre e o nome do processo
+# rodando (o Teams novo roda como ms-teams.exe, por exemplo).
+WEBVIEW_OWNER_ALIASES = {
+    "msteams.exe": "ms-teams.exe", "teams.exe": "ms-teams.exe",
+}
+# Tokens de pasta de dados que confirmam cada dono. A pasta real e
+# tipo ...\Packages\MSTeams_8wekyb3d8bbwe\...\EBWebView ou
+# ...\5319275A.WhatsAppDesktop_...\EBWebView: o nome do aplicativo
+# aparece grudado em outro texto, nao como componente exato.
+WEBVIEW_DATA_DIR_TOKENS = {
+    "muse.exe": ("muse",), "claude.exe": ("claude",),
+    "ms-teams.exe": ("msteams", "teams"),
+    "outlook.exe": ("outlook",), "olk.exe": ("outlook",),
+    "whatsapp.exe": ("whatsapp",),
+    "whatsapp.root.exe": ("whatsapp",),
+    "discord.exe": ("discord",), "spotify.exe": ("spotify",),
+    "notion.exe": ("notion",), "obsidian.exe": ("obsidian",),
+    "chatgpt.exe": ("chatgpt",), "copilot.exe": ("copilot",),
+}
+
+
+def webview_key(owner_lower):
+    return f"webview2:{owner_lower or 'orfa'}"
+
+
+def _normalizar_dono_declarado(nome):
+    nome = (nome or "").replace("/", "\\").rsplit("\\", 1)[-1].lower()
+    return WEBVIEW_OWNER_ALIASES.get(nome, nome)
+
+
+def _webview_owner_from_command_line(command_line):
+    """Dono declarado na linha de comando do WebView2, se houver."""
+    match = re.search(r"--webview-exe-name[= ]\"?([^\"\s]+)",
+                      command_line or "", re.IGNORECASE)
+    if match:
+        return _normalizar_dono_declarado(match.group(1))
+    return ""
+
+
+def _webview_data_dir(command_line):
+    # Sem aspas, a pasta pode ter espaco: captura ate o proximo
+    # argumento (--alguma-coisa), nao ate o primeiro espaco.
+    match = re.search(
+        r"--user-data-dir=(?:\"([^\"]+)\"|(.+?)(?=\s+--\w|$))",
+        command_line or "", re.IGNORECASE)
+    if match:
+        return (match.group(1) or match.group(2) or "").strip().lower()
+    return ""
+
+
+def _owner_from_data_dir(data_dir, candidatos):
+    """Pasta de dados confirma o dono quando um token conhecido do
+    aplicativo aparece num componente do caminho. So dono plausivel
+    de WebView2 entra, e so quando UM candidato casa: dois donos
+    possiveis e duvida, e na duvida nao aparece."""
+    if not data_dir:
+        return ""
+    componentes = [c for c in re.split(r"[\\/]", data_dir) if c]
+    casados = set()
+    for lower in candidatos:
+        tokens = WEBVIEW_DATA_DIR_TOKENS.get(lower)
+        if not tokens:
+            continue
+        for componente in componentes:
+            limpo = re.sub(r"[^a-z0-9]", "", componente)
+            if any(token in limpo for token in tokens):
+                casados.add(lower)
+                break
+    # whatsapp.exe e whatsapp.root.exe sao o mesmo dono na pratica:
+    # se os dois casaram e um esta rodando, quem manda e o que roda.
+    if len(casados) > 1:
+        nomes = {WEBVIEW_OWNER_NAMES.get(c, c) for c in casados}
+        if len(nomes) == 1:
+            rodando = [c for c in casados if c in candidatos]
+            return sorted(rodando)[0] if rodando else sorted(casados)[0]
+        return ""
+    return casados.pop() if casados else ""
+
+
+def _webview_analise(processes):
+    """Analise de cada grupo de WebView2: dono, orfao, visivel e o
+    motivo. webview_groups mostra os visiveis; o diagnostico explica
+    os escondidos (dono do Windows, conflito, duvida)."""
+    by_pid = {p["pid"]: p for p in processes}
+    running = {p["lower"] for p in processes}
+    webviews = [p for p in processes if p["lower"] == WEBVIEW_EXE]
+
+    def root_of(proc):
+        seen = set()
+        atual = proc
+        while True:
+            pai = by_pid.get(atual.get("parent", 0))
+            if (pai is None or pai["lower"] != WEBVIEW_EXE
+                    or pai["pid"] in seen):
+                return atual
+            seen.add(atual["pid"])
+            atual = pai
+
+    trees = {}
+    for proc in webviews:
+        trees.setdefault(root_of(proc)["pid"], []).append(proc)
+
+    analises = []
+    for root_pid, members in trees.items():
+        root = by_pid[root_pid]
+        parent = by_pid.get(root.get("parent", 0))
+        declared = ""
+        data_dir = ""
+        for member in members:
+            declared = declared or _webview_owner_from_command_line(
+                member.get("command_line", ""))
+            data_dir = data_dir or _webview_data_dir(
+                member.get("command_line", ""))
+
+        # Sobe a arvore a partir do gerente: dono conhecido pode
+        # estar alguns niveis acima (dono -> ajudante -> WebView2).
+        # Para no primeiro protegido/Explorer/servico: acima dele
+        # nao e dono, e o Windows.
+        ancestor_owner = ""
+        ancestor_blocked = ""
+        atual = parent
+        seen = set()
+        while atual is not None and atual["pid"] not in seen:
+            seen.add(atual["pid"])
+            lower = atual["lower"]
+            if lower == "chrome.exe":
+                ancestor_blocked = "chrome"
+                break
+            if lower in CLOSEABLE and lower not in PROTECTED:
+                ancestor_owner = lower
+                break
+            if lower in PROTECTED or lower in (
+                    "services.exe", "svchost.exe"):
+                ancestor_blocked = lower
+                break
+            atual = by_pid.get(atual.get("parent", 0))
+
+        data_owner = _owner_from_data_dir(
+            data_dir, running & set(WEBVIEW_DATA_DIR_TOKENS))
+        candidatos = {c for c in (ancestor_owner, data_owner)
+                      if c and c in running}
+        if declared in CLOSEABLE and declared in running:
+            candidatos.add(declared)
+        # whatsapp.exe x whatsapp.root.exe: mesmo dono, sem conflito.
+        if len(candidatos) > 1 and len(
+                {WEBVIEW_OWNER_NAMES.get(c, c) for c in candidatos}) == 1:
+            candidatos = {ancestor_owner or declared or data_owner}
+        conflito = len(candidatos) > 1 or (
+            bool(ancestor_owner) and declared in CLOSEABLE
+            and declared != ancestor_owner
+            and WEBVIEW_OWNER_NAMES.get(declared, declared)
+            != WEBVIEW_OWNER_NAMES.get(ancestor_owner, ancestor_owner))
+
+        owner = ""
+        orphan = False
+        visible = False
+        if conflito:
+            motivo = "conflito entre pai e dono declarado"
+        elif len(candidatos) == 1:
+            owner = candidatos.pop()
+            visible = True
+            motivo = "dono conhecido rodando"
+        elif parent is None or (
+                declared in CLOSEABLE and declared not in running
+                and parent is not None
+                and parent["lower"] == "explorer.exe"):
+            # Pai morto (ou dono declarado morto com o Explorer de
+            # pai): orfao de verdade, fecha sozinho. Rotulo so se
+            # a pasta/declarado casar com dono conhecido.
+            orphan = True
+            visible = True
+            owner = declared if declared in CLOSEABLE else \
+                _owner_from_data_dir(
+                    data_dir, set(WEBVIEW_DATA_DIR_TOKENS))
+            if owner in running:
+                # Dono vivo nao e orfao: sem confirmacao de que este
+                # grupo e dele, nao aparece (nunca fechar motor com
+                # dono aberto).
+                orphan = False
+                visible = False
+                motivo = "pai morto mas dono possivel vivo, sem certeza"
+            else:
+                motivo = "orfao, sem dono vivo"
+        elif ancestor_blocked == "chrome":
+            motivo = "Chrome nao usa WebView2"
+        elif ancestor_blocked:
+            motivo = f"dono e do Windows ({ancestor_blocked})"
+        else:
+            motivo = "dono desconhecido ou incerto"
+        analises.append({
+            "root_pid": root_pid, "members": members,
+            "parent_name": parent["name"] if parent else "",
+            "parent_lower": parent["lower"] if parent else "",
+            "declared": declared, "data_dir": data_dir,
+            "owner": owner, "orphan": orphan, "visible": visible,
+            "motivo": motivo,
+            "memory": sum(m["memory"] for m in members),
+            "pids": [m["pid"] for m in members],
+        })
+    return analises
+
+
+def webview_diagnostico(processes):
+    """Resumo por grupo de WebView2, incluindo os escondidos e o
+    porque. Serve para explicar a memoria que nao aparece na lista."""
+    return [{k: a[k] for k in ("root_pid", "parent_name", "declared",
+                                "data_dir", "owner", "orphan",
+                                "visible", "motivo", "memory", "pids")}
+            for a in _webview_analise(processes)]
+
+
+def webview_groups(processes):
+    """Grupos de WebView2 por dono, no mesmo formato de group_apps.
+
+    So aparece grupo com dono conhecido da lista fechada e vivo, ou
+    grupo orfao (pai morto). Dono protegido, desconhecido ou incerto:
+    o grupo nao aparece e nunca fecha.
+    """
+    groups = {}
+    for analise in _webview_analise(processes):
+        if not analise["visible"]:
+            continue
+        owner = analise["owner"]
+        orphan = analise["orphan"]
+        key = webview_key(owner or None)
+        if orphan:
+            label = (f"WebView2 órfão do "
+                     f"{WEBVIEW_OWNER_NAMES.get(owner, owner[:-4])}"
+                     if owner else "WebView2 órfão (sem dono)")
+        else:
+            label = ("WebView2 do "
+                     + WEBVIEW_OWNER_NAMES.get(
+                         owner, owner[:-4] if owner.endswith(".exe")
+                         else owner))
+        group = groups.setdefault(key, {
+            "name": label, "lower": key, "pids": [], "memory": 0,
+            "path": "", "has_window": False, "parents": [],
+            "is_webview": True, "owner": owner, "orphan": orphan,
+            "filhos": [],
+        })
+        for member in analise["members"]:
+            group["pids"].append(member["pid"])
+            group["parents"].append(member.get("parent", 0))
+            group["memory"] += member["memory"]
+    return list(groups.values())
+
+
+def expand_webview_allowed(allowed, groups):
+    """Dono permitido puxa o WebView2 dele; WebView2 permitido puxa o
+    dono. Sem cadeia: um dono nunca puxa o WebView2 de outro."""
+    result = set(allowed)
+    for group in groups:
+        if not group.get("is_webview") or group.get("orphan"):
+            continue
+        if group.get("owner") in result or group["lower"] in result:
+            result.add(group["lower"])
+            if group.get("owner"):
+                result.add(group["owner"])
+    return result
+
+
+# --- Limitador de CPU --------------------------------------------------
+# Teto duro por Job Object do Windows, familia somada num job so.
+# Quem esta no perfil (pai e filhos) nunca e limitado. Desconhecido
+# fora do perfil pode, menos: protegido, sessao 0, conta SYSTEM,
+# filho de servico (services.exe) e caminho dentro de C:\Windows.
+# Na duvida (sem sessao, sem conta, sem caminho), nao limita.
+CPU_CORE_OPTIONS = {"Meio núcleo": 0.5, "Um núcleo": 1.0,
+                    "Dois núcleos": 2.0}
+CPU_CUSTOM_LABEL = "Personalizado"
+CPU_MIN_CORES = 0.5
+
+
+def clamp_nucleos(valor, maximo):
+    """Quantidade de nucleos do teto dentro da faixa da maquina:
+    minimo meio nucleo, maximo os nucleos fisicos detectados."""
+    try:
+        maximo = float(maximo)
+    except (TypeError, ValueError):
+        maximo = CPU_MIN_CORES
+    if maximo != maximo or maximo in (float("inf"), float("-inf")):
+        maximo = CPU_MIN_CORES
+    maximo = max(CPU_MIN_CORES, maximo)
+    try:
+        valor = float(valor)
+    except (TypeError, ValueError):
+        return CPU_MIN_CORES
+    if valor != valor or valor in (float("inf"), float("-inf")):
+        return CPU_MIN_CORES
+    return max(CPU_MIN_CORES, min(maximo, valor))
+
+
+def parse_nucleos(texto, maximo, ultimo_valido=1.0):
+    """Le a quantidade digitada (virgula ou ponto decimal) e corrige
+    para a faixa da maquina. Texto invalido volta ao ultimo valido."""
+    if isinstance(texto, (int, float)):
+        return clamp_nucleos(texto, maximo)
+    limpo = str(texto or "").strip().replace(",", ".")
+    try:
+        valor = float(limpo)
+    except ValueError:
+        return clamp_nucleos(ultimo_valido, maximo)
+    if valor != valor or valor in (float("inf"), float("-inf")):
+        return clamp_nucleos(ultimo_valido, maximo)
+    return clamp_nucleos(valor, maximo)
+
+
+def formatar_nucleos(valor):
+    """1.5 -> '1,5'; 3.0 -> '3' (como o usuario digita)."""
+    texto = f"{float(valor):.2f}".rstrip("0").rstrip(".")
+    return texto.replace(".", ",")
+
+
+def nucleos_do_config(config, maximo):
+    """(opcao, nucleos efetivos, valor personalizado) a partir das
+    configuracoes salvas, corrigidos para os nucleos desta maquina.
+    Config antiga sem opcao: preset se casar, senao Personalizado."""
+    config = config or {}
+    salvo = config.get("limitador_cpu_nucleos", 1.0)
+    personalizado = clamp_nucleos(
+        config.get("limitador_cpu_personalizado", salvo), maximo)
+    opcao = config.get("limitador_cpu_opcao")
+    if opcao == CPU_CUSTOM_LABEL:
+        return opcao, personalizado, personalizado
+    if opcao in CPU_CORE_OPTIONS:
+        return opcao, clamp_nucleos(CPU_CORE_OPTIONS[opcao], maximo), \
+            personalizado
+    for label, valor in CPU_CORE_OPTIONS.items():
+        try:
+            if float(salvo) == valor:
+                return label, clamp_nucleos(valor, maximo), personalizado
+        except (TypeError, ValueError):
+            break
+    return CPU_CUSTOM_LABEL, personalizado, personalizado
+
+
+def cpu_cap_percent(cores, nucleos):
+    """Teto em % do total da maquina, na base dos nucleos FISICOS:
+    1 nucleo fisico em 8 = 12,5%. E esse percentual que vai para o
+    CpuRate do Job Object, e o mesmo que o texto da aba mostra."""
+    cores = max(1, int(cores or 1))
+    return max(0.01, min(100.0, float(nucleos) * 100.0 / cores))
+
+
+def contar_nucleos_fisicos_ex(buffer):
+    """Conta entradas RelationProcessorCore (0) no buffer de
+    GetLogicalProcessorInformationEx: cada entrada comeca com
+    Relationship (DWORD) e Size (DWORD), tamanho variavel."""
+    import struct
+    count = 0
+    offset = 0
+    while offset + 8 <= len(buffer):
+        relationship, size = struct.unpack_from("<II", buffer, offset)
+        if size < 8 or offset + size > len(buffer):
+            break
+        if relationship == 0:
+            count += 1
+        offset += size
+    return count
+
+
+_nucleos_fisicos_cache = "nao-detectado-ainda"
+
+
+def nucleos_fisicos():
+    """Nucleos fisicos de verdade, via GetLogicalProcessorInformationEx
+    (RelationProcessorCore). None quando nao da para detectar: ai o
+    texto e o teto usam as threads logicas e dizem isso."""
+    global _nucleos_fisicos_cache
+    if _nucleos_fisicos_cache != "nao-detectado-ainda":
+        return _nucleos_fisicos_cache
+    result = None
+    if kernel32 is not None:
+        try:
+            length = wt.DWORD(0)
+            kernel32.GetLogicalProcessorInformationEx(
+                0, None, ctypes.byref(length))
+            if length.value:
+                buffer = ctypes.create_string_buffer(length.value)
+                if kernel32.GetLogicalProcessorInformationEx(
+                        0, buffer, ctypes.byref(length)):
+                    count = contar_nucleos_fisicos_ex(
+                        buffer.raw[:length.value])
+                    logicos = os.cpu_count() or 0
+                    if 1 <= count <= max(logicos, count):
+                        result = count
+        except Exception:
+            result = None
+    _nucleos_fisicos_cache = result
+    return result
+
+
+def base_teto_cpu():
+    """(base do teto, nucleos fisicos ou None, threads logicas).
+    Base = nucleos fisicos quando detectados, senao as threads."""
+    logicos = os.cpu_count() or 1
+    fisicos = nucleos_fisicos()
+    return (fisicos or logicos), fisicos, logicos
+
+
+def texto_teto_cpu(nucleos, fisicos, logicos):
+    """Texto da aba, consistente com o teto aplicado."""
+    base = fisicos or logicos or 1
+    percent = cpu_cap_percent(base, nucleos)
+    percent_txt = f"{percent:.1f}".replace(".", ",")
+    if fisicos:
+        return (f"\u2248 {percent_txt}% do total nesta máquina "
+                f"({fisicos} núcleos físicos, {logicos} threads)")
+    return (f"\u2248 {percent_txt}% do total nesta máquina "
+            f"({logicos} threads; núcleos físicos não detectados)")
+
+
+def cpu_rate_value(percent):
+    """CpuRate do Job Object: percentual x 100 (10000 = 100%)."""
+    return max(1, min(10000, int(round(float(percent) * 100))))
+
+
+def _path_in_windows(path):
+    normalized = (path or "").replace("/", "\\").lower()
+    return bool(re.match(r"^[a-z]:\\windows(\\|$)", normalized))
+
+
+def pode_limitar(proc, allowed, by_pid=None):
+    """Decisao pura: este processo pode entrar no limitador?"""
+    lower = proc["lower"]
+    if proc["pid"] in (os.getpid(), os.getppid()):
+        return False
+    if lower in PROTECTED or lower == WEBVIEW_EXE:
+        # WebView2 so limita dentro do job do dono, nunca solto:
+        # limitar o motor de um dono permitido quebraria o painel dele.
+        return False
+    if lower in allowed:
+        return False
+    if proc.get("session") in (None, 0):
+        return False
+    if proc.get("is_system") is not False:
+        return False
+    if not proc.get("path") or _path_in_windows(proc["path"]):
+        return False
+    parent = (by_pid or {}).get(proc.get("parent", 0))
+    if parent is not None and parent["lower"] == "services.exe":
+        return False
+    if proc.get("parent_lower") == "services.exe":
+        return False
+    # Filho de quem esta no perfil tambem esta no perfil.
+    seen = set()
+    atual = proc
+    while by_pid:
+        pai = by_pid.get(atual.get("parent", 0))
+        if pai is None or pai["pid"] in seen:
+            break
+        if pai["lower"] in allowed:
+            return False
+        seen.add(pai["pid"])
+        atual = pai
+    return True
+
+
+def cpu_family(proc, processes, allowed):
+    """Familia do processo para somar no job: (chave, nome, pids).
+
+    Conhecido fora do perfil: familia pelo nome, incluindo filhos e o
+    WebView2 dele. Desconhecido: familia pela raiz da arvore dele.
+    Devolve None quando nao pode limitar.
+    """
+    by_pid = {p["pid"]: p for p in processes}
+    if not pode_limitar(proc, allowed, by_pid):
+        return None
+    # Sobe ate a raiz limitavel: filho de aplicativo conhecido soma
+    # na familia do pai, nao vira familia separada.
+    root = proc
+    seen_root = set()
+    while True:
+        pai = by_pid.get(root.get("parent", 0))
+        if (pai is None or pai["pid"] in seen_root
+                or pai["lower"] in PROTECTED
+                or pai["lower"] == "explorer.exe"
+                or not pode_limitar(pai, allowed, by_pid)):
+            break
+        seen_root.add(root["pid"])
+        root = pai
+    if root["lower"] in CLOSEABLE:
+        key, name = root["lower"], root["name"]
+        pids = [p["pid"] for p in processes if p["lower"] == key]
+        # Filhos (ajudantes e WebView2 do dono) somam na mesma familia,
+        # menos protegido e quem esta no perfil.
+        for group in webview_groups(processes):
+            if group.get("owner") == key and not group.get("orphan"):
+                pids.extend(group["pids"])
+        seen = set(pids)
+        fila = list(pids)
+        while fila:
+            atual_pid = fila.pop()
+            for outro in processes:
+                if (outro.get("parent") == atual_pid
+                        and outro["pid"] not in seen
+                        and outro["lower"] not in PROTECTED
+                        and outro["lower"] not in allowed):
+                    seen.add(outro["pid"])
+                    pids.append(outro["pid"])
+                    fila.append(outro["pid"])
+        return key, name, sorted(set(pids))
+    # Desconhecido: familia e a arvore inteira a partir da raiz.
+    pids = []
+    fila = [root["pid"]]
+    vistos = set()
+    while fila:
+        atual_pid = fila.pop()
+        if atual_pid in vistos:
+            continue
+        vistos.add(atual_pid)
+        atual = by_pid.get(atual_pid)
+        if atual is not None and atual["lower"] not in PROTECTED \
+                and atual["lower"] not in allowed:
+            pids.append(atual_pid)
+        for outro in processes:
+            if outro.get("parent") == atual_pid:
+                fila.append(outro["pid"])
+    return f"pid:{root['pid']}", root["name"], sorted(set(pids))
+
+
+class GatilhoCpu:
+    """Estilo Process Lasso: so limita quem passar do teto pelo tempo
+    do gatilho, sem parar. Limitado, so sai quando o uso cair bem
+    abaixo do teto pelo mesmo tempo (uso colado no teto e o limite
+    segurando, nao calmaria)."""
+
+    def __init__(self, limite_percent, segundos=3):
+        self.limite = float(limite_percent)
+        self.segundos = max(1, int(segundos))
+        self._acima_desde = {}
+        self._abaixo_desde = {}
+        self.limitados = set()
+
+    def update(self, key, uso_percent, agora):
+        if key in self.limitados:
+            if uso_percent >= self.limite * 0.9:
+                self._abaixo_desde.pop(key, None)
+                return True
+            desde = self._abaixo_desde.setdefault(key, agora)
+            if agora - desde >= self.segundos:
+                self.limitados.discard(key)
+                self._abaixo_desde.pop(key, None)
+                self._acima_desde.pop(key, None)
+                return False
+            return True
+        if uso_percent <= self.limite:
+            self._acima_desde.pop(key, None)
+            return False
+        desde = self._acima_desde.setdefault(key, agora)
+        if agora - desde >= self.segundos:
+            self.limitados.add(key)
+            self._acima_desde.pop(key, None)
+            return True
+        return False
+
+    def forget(self, key):
+        self.limitados.discard(key)
+        self._acima_desde.pop(key, None)
+        self._abaixo_desde.pop(key, None)
+
+
+class RastreadorRenasce:
+    """Processo limitado que morre e volta com o mesmo nome varias
+    vezes em pouco tempo: desiste dele na sessao, sem brigar."""
+
+    def __init__(self, limite=3, janela_segundos=60):
+        self.limite = limite
+        self.janela = janela_segundos
+        self._voltas = {}
+        self.desistidos = set()
+
+    def registrar_volta(self, nome, agora):
+        nome = str(nome).lower()
+        if nome in self.desistidos:
+            return True
+        voltas = [t for t in self._voltas.get(nome, [])
+                  if agora - t <= self.janela]
+        voltas.append(agora)
+        self._voltas[nome] = voltas
+        if len(voltas) >= self.limite:
+            self.desistidos.add(nome)
+            return True
+        return False
+
+
+JOB_OBJECT_CPU_RATE_CONTROL = 15
+JOB_CPU_ENABLE = 0x00000001
+JOB_CPU_HARD_CAP = 0x00000004
+PROCESS_SET_QUOTA = 0x0100
+
+
+class _JOBOBJECT_CPU_RATE_CONTROL(ctypes.Structure):
+    _fields_ = [("ControlFlags", wt.DWORD), ("CpuRate", wt.DWORD)]
+
+
+def job_criar():
+    if kernel32 is None:
+        return None
+    handle = kernel32.CreateJobObjectW(None, None)
+    return handle or None
+
+
+def job_definir_teto(job, percent):
+    """percent None/0 desliga o teto (processo continua no job, sem
+    limite: nao existe sair de job, entao o mesmo job liga e desliga)."""
+    if kernel32 is None or not job:
+        return False
+    info = _JOBOBJECT_CPU_RATE_CONTROL()
+    if percent:
+        info.ControlFlags = JOB_CPU_ENABLE | JOB_CPU_HARD_CAP
+        info.CpuRate = cpu_rate_value(percent)
+    return bool(kernel32.SetInformationJobObject(
+        job, JOB_OBJECT_CPU_RATE_CONTROL, ctypes.byref(info),
+        ctypes.sizeof(info)))
+
+
+def job_adicionar(job, pid):
+    if kernel32 is None or not job:
+        return False
+    handle = kernel32.OpenProcess(
+        PROCESS_SET_QUOTA | PROCESS_TERMINATE, False, pid)
+    if not handle:
+        return False
+    try:
+        return bool(kernel32.AssignProcessToJobObject(job, handle))
+    finally:
+        kernel32.CloseHandle(handle)
 
 
 def terminate(pid):
@@ -580,6 +1620,29 @@ Lista tudo que esta rodando. Marque o aplicativo, escolha o nivel
 (Tempo real, Alta, Acima do normal, Normal, Abaixo do normal ou
 Baixa, igual ao Gerenciador de Tarefas) e clique em Aplicar.
 Tempo real pode travar o PC: use so se souber o que esta fazendo.
+
+WEBVIEW2 POR DONO
+
+Alguns programas mostram pagina web por dentro usando o motor do
+Edge (WebView2). Ele aparece na lista pelo dono, por exemplo
+"WebView2 do Muse", e so fecha junto com o dono, nunca sozinho
+com ele aberto. Grupo orfao, sem dono vivo, fecha sozinho.
+WebView2 de dono do Windows (Widgets, pesquisa) nao aparece nem
+fecha; o rodape da lista mostra quanta memoria ele ocupa.
+Na lista, aplicativo com setinha ao lado tem filhos ou familia:
+clique na setinha para ver, indentado embaixo dele, quem vai
+junto com ele. Fechado, os filhos nao ocupam espaco.
+
+ABA LIMITADOR DE CPU
+
+Durante o foco, quem esta fora do perfil e passar do teto pelo
+tempo do gatilho fica limitado ao teto (meio, um, dois nucleos
+fisicos ou quantidade personalizada, de meio nucleo ate o total
+de nucleos fisicos da maquina; a aba mostra o percentual),
+com a familia inteira somada. Quem esta no perfil nunca e limitado,
+e sistema, servico e processo do Windows nunca sao tocados.
+Desligado e o padrao. Sem aviso na tela: a lista de quem esta
+limitado fica na propria aba.
 
 ICONES OCULTOS
 
@@ -848,7 +1911,7 @@ class ModoFoco(tk.Tk):
         # aplicativo que abriu depois, sem brigar a cada 4 segundos
         # com ajuste manual feito no Gerenciador de Tarefas.
         try:
-            for lower, level in linked_levels(self.priority_data, self.profile_var.get()).items():
+            for lower, level in linked_levels(self.priority_data, self._nome_perfil_atual()).items():
                 row = self.prio_rows.get(lower)
                 if row:
                     for pid in row[2]:
@@ -1176,6 +2239,9 @@ class ModoFoco(tk.Tk):
         notebook.add(tab, text="Foco")
         prio_tab = ttk.Frame(notebook)
         notebook.add(prio_tab, text="Prioridade")
+        cpu_tab = ttk.Frame(notebook)
+        self.cpu_tab = cpu_tab
+        notebook.add(cpu_tab, text="Limitador de CPU")
         config_tab = ttk.Frame(notebook)
         self.config_tab = config_tab
         notebook.add(config_tab, text="Configurações")
@@ -1183,6 +2249,7 @@ class ModoFoco(tk.Tk):
         notebook.add(help_tab, text="Ajuda")
         self.build_config_tab(self.scrollable(config_tab))
         self.build_priority_tab(prio_tab)
+        self.build_cpu_tab(cpu_tab)
         help_text = tk.Text(help_tab, wrap="word", bg="#0d1117", fg="#e6edf3",
                             font=("Segoe UI", 11), borderwidth=0, padx=14, pady=12)
         help_scroll = ttk.Scrollbar(help_tab, orient="vertical",
@@ -1196,9 +2263,12 @@ class ModoFoco(tk.Tk):
         top = ttk.Frame(tab, padding=10)
         top.pack(fill="x")
         ttk.Label(top, text="Perfil:").pack(side="left")
-        self.profile_var = tk.StringVar(value=next(iter(self.profiles)))
-        self.profile_box = ttk.Combobox(top, textvariable=self.profile_var,
-                                        values=list(self.profiles), state="readonly", width=26)
+        self.profile_var = tk.StringVar(value="")
+        self._perfil_exibicao = {}
+        self.profile_box = ttk.Combobox(
+            top, textvariable=self.profile_var, values=[],
+            state="readonly", width=NOME_PERFIL_LIMITE_FOCO)
+        self._definir_opcoes_perfil(next(iter(self.profiles)))
         self.profile_box.pack(side="left", padx=6)
         self.profile_box.bind("<<ComboboxSelected>>", lambda _e: self.apply_profile_checks())
         ttk.Button(top, text="Salvar perfil", command=self.save_current_profile).pack(side="left", padx=3)
@@ -1330,6 +2400,8 @@ class ModoFoco(tk.Tk):
         self.update_custom_var = tk.StringVar(value=str(current))
         self.update_custom_entry = ttk.Entry(
             row, width=6, textvariable=self.update_custom_var)
+        aplicar_validacao_entrada(self.update_custom_entry, "inteiro",
+                                  UPDATE_CUSTOM_MAX_MINUTES)
         self.update_custom_entry.pack(side="left", padx=(0, 6))
         if current in UPDATE_INTERVALS:
             self.update_custom_entry.pack_forget()
@@ -1366,6 +2438,8 @@ class ModoFoco(tk.Tk):
             value=str(ram_limit) if ram_label == "Personalizado" else "")
         self.ram_custom_entry = ttk.Entry(
             ram_row, textvariable=self.ram_custom_var, width=8)
+        aplicar_validacao_entrada(self.ram_custom_entry, "inteiro",
+                                  RAM_LIMIT_MAX_MB)
         self.ram_custom_entry.pack(side="left")
         ttk.Label(ram_row, text="MB").pack(side="left", padx=4)
         self.ram_custom_entry.bind("<FocusOut>", self._ram_custom_saved)
@@ -1468,8 +2542,13 @@ class ModoFoco(tk.Tk):
         try:
             value = int(self.ram_custom_var.get())
         except ValueError:
+            # Vazio ao sair: volta ao ultimo valor salvo, sem erro.
+            salvo = int(self.config.get("limitador_ram_mb", 0))
+            self.ram_custom_var.set(str(salvo) if salvo else "")
             return
-        self.config["limitador_ram_mb"] = max(1, min(value, 65536))
+        value = max(1, min(value, RAM_LIMIT_MAX_MB))
+        self.config["limitador_ram_mb"] = value
+        self.ram_custom_var.set(str(value))
         self.save_config()
 
     def _attempts_changed(self, _event=None):
@@ -1489,14 +2568,56 @@ class ModoFoco(tk.Tk):
         if hasattr(self, "update_open_var"):
             self.config["perguntar_atualizacao_aberto"] = bool(
                 self.update_open_var.get())
+        if hasattr(self, "cpu_on_var"):
+            self.config["limitador_cpu_ligado"] = bool(
+                self.cpu_on_var.get())
+            base, _fisicos, _logicos = base_teto_cpu()
+            opcao = self.cpu_cap_var.get()
+            if opcao == CPU_CUSTOM_LABEL:
+                nucleos = parse_nucleos(
+                    self.cpu_custom_var.get()
+                    if hasattr(self, "cpu_custom_var") else "", base,
+                    getattr(self, "_cpu_custom_last", 1.0))
+                self._cpu_custom_last = nucleos
+                # Mostra o valor corrigido (faixa da maquina ou
+                # ultimo valido), sem erro feio.
+                if hasattr(self, "cpu_custom_var"):
+                    self.cpu_custom_var.set(formatar_nucleos(nucleos))
+                self.config["limitador_cpu_personalizado"] = nucleos
+            elif opcao in CPU_CORE_OPTIONS:
+                nucleos = clamp_nucleos(CPU_CORE_OPTIONS[opcao], base)
+                # Guarda o personalizado para quando voltar a ele.
+                self.config["limitador_cpu_personalizado"] = \
+                    parse_nucleos(
+                        self.cpu_custom_var.get()
+                        if hasattr(self, "cpu_custom_var") else "", base,
+                        getattr(self, "_cpu_custom_last", 1.0))
+            else:
+                opcao = "Um núcleo"
+                nucleos = clamp_nucleos(1.0, base)
+            self.config["limitador_cpu_opcao"] = opcao
+            self.config["limitador_cpu_nucleos"] = nucleos
+            try:
+                gatilho = int(self.cpu_trigger_var.get())
+            except (TypeError, ValueError):
+                gatilho = 3
+            gatilho = max(1, min(CPU_TRIGGER_MAX_SECONDS, gatilho))
+            self.config["limitador_cpu_gatilho_seg"] = gatilho
+            # Campo mostra o valor corrigido (vazio vira o padrao).
+            self.cpu_trigger_var.set(str(gatilho))
+            self._cpu_cap_info_update()
         if hasattr(self, "update_interval_var"):
             chosen = self.update_interval_var.get()
-            if chosen == "Personalizado":
+            personalizado = chosen == "Personalizado"
+            if personalizado:
                 chosen = getattr(self, "update_custom_var", None)
                 chosen = chosen.get() if chosen else 30
-            self.config["intervalo_atualizacao_minutos"] = \
-                update_interval_minutes(
-                    {"intervalo_atualizacao_minutos": chosen})
+            minutos = update_interval_minutes(
+                {"intervalo_atualizacao_minutos": chosen})
+            self.config["intervalo_atualizacao_minutos"] = minutos
+            if personalizado and hasattr(self, "update_custom_var"):
+                # Campo mostra o valor corrigido (vazio vira 30).
+                self.update_custom_var.set(str(minutos))
         try:
             with open(CONFIG_FILE, "w", encoding="utf-8") as fh:
                 json.dump(self.config, fh, ensure_ascii=False, indent=2)
@@ -1504,6 +2625,184 @@ class ModoFoco(tk.Tk):
             pass
         self.write_log("Configurações salvas.")
 
+
+    def build_cpu_tab(self, tab):
+        # Limitador de CPU: teto duro por familia durante o foco,
+        # em silencio total. Sem notificacao: quem quiser saber o
+        # que esta limitado abre esta aba e ve a lista ao vivo.
+        self.cpu_status = {}
+        self.cpu_desistidos = []
+        ttk.Label(tab, text="Limitador de CPU", font=("Segoe UI", 14, "bold"),
+                  padding=(12, 12)).pack(anchor="w")
+        ttk.Label(
+            tab, foreground="#8b949e", padding=(12, 0),
+            text="Durante o foco, quem estiver fora do perfil e passar do "
+                 "teto pelo tempo do\ngatilho fica limitado ao teto, com a "
+                 "família inteira somada. Quem está no perfil\n"
+                 "(pai e filhos) nunca é limitado. Sistema, serviço e "
+                 "processo do Windows\nnunca são tocados. Sem aviso na tela: "
+                 "o foco trabalha em silêncio.").pack(anchor="w")
+        self.cpu_on_var = tk.BooleanVar(
+            value=bool(self.config.get("limitador_cpu_ligado", False)))
+        ttk.Checkbutton(
+            tab, variable=self.cpu_on_var,
+            text="Ligar o limitador de CPU durante o foco",
+            command=self.save_config).pack(anchor="w", padx=12, pady=(14, 2))
+        ttk.Label(
+            tab, foreground="#8b949e", padding=(12, 0),
+            text="Desligado é o padrão, igual ao limitador de RAM: "
+                 "quem decide é você.").pack(anchor="w")
+        base, _fisicos, _logicos = base_teto_cpu()
+        # Valor salvo corrigido para os nucleos desta maquina (ex.:
+        # personalizado 8 salvo, maquina de 4: vira 4 ja na abertura).
+        label, nucleos, personalizado = nucleos_do_config(
+            self.config, base)
+        self.config["limitador_cpu_opcao"] = label
+        self.config["limitador_cpu_nucleos"] = nucleos
+        self.config["limitador_cpu_personalizado"] = personalizado
+        self._cpu_custom_last = personalizado
+        row = ttk.Frame(tab)
+        row.pack(anchor="w", padx=12, pady=(14, 2))
+        ttk.Label(row, text="Teto por família:").pack(side="left")
+        self.cpu_cap_var = tk.StringVar(value=label)
+        cap_box = ttk.Combobox(
+            row, textvariable=self.cpu_cap_var, width=16,
+            state="readonly",
+            values=list(CPU_CORE_OPTIONS) + [CPU_CUSTOM_LABEL])
+        cap_box.pack(side="left", padx=6)
+        cap_box.bind("<<ComboboxSelected>>", lambda _e: self.save_config())
+        self.cpu_custom_var = tk.StringVar(
+            value=formatar_nucleos(personalizado))
+        self.cpu_custom_entry = ttk.Entry(
+            row, textvariable=self.cpu_custom_var, width=6)
+        # Decimal: a faixa (0,5 ate os nucleos da maquina) continua
+        # corrigida ao sair/Enter, para o percentual ao vivo mostrar
+        # o que foi digitado antes da correcao.
+        aplicar_validacao_entrada(self.cpu_custom_entry, "decimal")
+        self.cpu_custom_entry.bind(
+            "<FocusOut>", lambda _e: self.save_config())
+        self.cpu_custom_entry.bind(
+            "<Return>", lambda _e: self.save_config())
+        # Percentual acompanha ao vivo enquanto digita, sem corrigir
+        # o campo no meio da digitacao (correcao no FocusOut/Enter).
+        self.cpu_custom_var.trace_add(
+            "write", lambda *_a: self._cpu_cap_info_update())
+        self.cpu_custom_label = ttk.Label(
+            row, foreground="#8b949e",
+            text=f"núcleos (0,5 a {formatar_nucleos(base)})")
+        self.cpu_cap_info = ttk.Label(row, foreground="#8b949e")
+        self.cpu_cap_info.pack(side="left")
+        self._cpu_cap_info_update()
+        row2 = ttk.Frame(tab)
+        row2.pack(anchor="w", padx=12, pady=(10, 2))
+        ttk.Label(row2, text="Tempo do gatilho:").pack(side="left")
+        self.cpu_trigger_var = tk.StringVar(
+            value=str(int(self.config.get("limitador_cpu_gatilho_seg", 3))))
+        trigger = ttk.Spinbox(row2, textvariable=self.cpu_trigger_var,
+                              width=6, from_=1, to=CPU_TRIGGER_MAX_SECONDS,
+                              command=self.save_config)
+        aplicar_validacao_entrada(trigger, "inteiro",
+                                  CPU_TRIGGER_MAX_SECONDS)
+        trigger.pack(side="left", padx=6)
+        trigger.bind("<FocusOut>", lambda _e: self.save_config())
+        trigger.bind("<Return>", lambda _e: self.save_config())
+        ttk.Label(row2, text="segundos acima do teto para limitar",
+                  foreground="#8b949e").pack(side="left")
+        ttk.Label(tab, text="Limitado agora", font=("Segoe UI", 11, "bold"),
+                  padding=(12, 16, 12, 4)).pack(anchor="w")
+        self.cpu_list = tk.Text(tab, height=12, state="disabled", wrap="word",
+                                bg="#161b22", fg="#e6edf3",
+                                font=("Consolas", 10), borderwidth=0,
+                                padx=10, pady=8)
+        self.cpu_list.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+        self.after(1000, self._cpu_list_refresh)
+
+    def _cpu_cap_info_update(self):
+        base, fisicos, logicos = base_teto_cpu()
+        opcao = self.cpu_cap_var.get() \
+            if hasattr(self, "cpu_cap_var") else "Um núcleo"
+        personalizado = opcao == CPU_CUSTOM_LABEL
+        # Campo personalizado so aparece nessa opcao, antes do texto
+        # do percentual.
+        if hasattr(self, "cpu_custom_entry"):
+            if personalizado:
+                if not self.cpu_custom_entry.winfo_ismapped():
+                    self.cpu_custom_entry.pack(
+                        side="left", padx=(0, 4),
+                        before=self.cpu_cap_info)
+                    self.cpu_custom_label.pack(
+                        side="left", padx=(0, 6),
+                        before=self.cpu_cap_info)
+            else:
+                self.cpu_custom_entry.pack_forget()
+                self.cpu_custom_label.pack_forget()
+        if personalizado:
+            nucleos = parse_nucleos(
+                self.cpu_custom_var.get(), base,
+                getattr(self, "_cpu_custom_last", 1.0))
+        else:
+            nucleos = clamp_nucleos(
+                CPU_CORE_OPTIONS.get(opcao, 1.0), base)
+        if hasattr(self, "cpu_cap_info"):
+            self.cpu_cap_info.configure(
+                text=texto_teto_cpu(nucleos, fisicos, logicos))
+
+    def _cpu_list_refresh(self):
+        try:
+            lines = []
+            for info in sorted(getattr(self, "cpu_status", {}).values(),
+                               key=lambda i: -i.get("uso", 0)):
+                lines.append(
+                    f"{info['name']}  -  usando {info['uso']:.1f}%  -  "
+                    f"teto {info['teto']:.1f}%  ({info['processos']} "
+                    f"processo(s))")
+            for nome in getattr(self, "cpu_desistidos", []):
+                lines.append(f"{nome}  -  renasce toda hora, "
+                             "limitador desistiu nesta sessão")
+            if not lines:
+                lines = ["Nada limitado agora."]
+            text = "\n".join(lines)
+            if text != getattr(self, "_cpu_list_text", None):
+                self._cpu_list_text = text
+                self.cpu_list.configure(state="normal")
+                self.cpu_list.delete("1.0", "end")
+                self.cpu_list.insert("1.0", text)
+                self.cpu_list.configure(state="disabled")
+        except Exception:
+            pass
+        self.after(1000, self._cpu_list_refresh)
+
+    # Seletor de perfil mostra o nome cortado (nome_exibicao), mas
+    # por dentro quem manda e o nome completo: o mapa traduz o
+    # texto da caixinha de volta para o perfil de verdade.
+    def _definir_opcoes_perfil(self, selecionado):
+        self._perfil_exibicao = mapa_exibicao(
+            list(self.profiles), NOME_PERFIL_LIMITE_FOCO)
+        if selecionado not in self.profiles:
+            selecionado = next(iter(self.profiles))
+        self.profile_box.configure(values=list(self._perfil_exibicao))
+        self.profile_var.set(next(
+            exibido for exibido, completo in self._perfil_exibicao.items()
+            if completo == selecionado))
+
+    def _nome_perfil_atual(self):
+        exibido = self.profile_var.get()
+        return getattr(self, "_perfil_exibicao", {}).get(exibido, exibido)
+
+    def _definir_opcoes_prio(self, selecionado):
+        self._prio_exibicao = mapa_exibicao(
+            list(self.priority_data["profiles"]),
+            NOME_PERFIL_LIMITE_PRIORIDADE)
+        if selecionado not in self.priority_data["profiles"]:
+            selecionado = next(iter(self.priority_data["profiles"]))
+        self.prio_profile_box.configure(values=list(self._prio_exibicao))
+        self.prio_profile_var.set(next(
+            exibido for exibido, completo in self._prio_exibicao.items()
+            if completo == selecionado))
+
+    def _nome_prio_atual(self):
+        exibido = self.prio_profile_var.get()
+        return getattr(self, "_prio_exibicao", {}).get(exibido, exibido)
 
     def build_priority_tab(self, tab):
         ttk.Label(tab, text="Aplicativos rodando agora. Marque os que quer ajustar,\n"
@@ -1514,9 +2813,10 @@ class ModoFoco(tk.Tk):
         top.pack(fill="x")
         ttk.Label(top, text="Perfil de prioridade:").pack(side="left")
         self.prio_profile_var = tk.StringVar(value="Padrao")
+        self._prio_exibicao = {"Padrao": "Padrao"}
         self.prio_profile_box = ttk.Combobox(
             top, textvariable=self.prio_profile_var, state="readonly",
-            width=24, values=["Padrao"])
+            width=NOME_PERFIL_LIMITE_PRIORIDADE, values=["Padrao"])
         self.prio_profile_box.pack(side="left", padx=6)
         self.prio_profile_box.bind(
             "<<ComboboxSelected>>", lambda _e: self._prio_profile_selected())
@@ -1562,9 +2862,7 @@ class ModoFoco(tk.Tk):
         self.priority_data = migrate_priority_data(data)
         self.priority_profile = self.priority_data["profiles"][
             self.priority_data["selected"]]
-        self.prio_profile_var.set(self.priority_data["selected"])
-        self.prio_profile_box.configure(
-            values=list(self.priority_data["profiles"]))
+        self._definir_opcoes_prio(self.priority_data["selected"])
         self._rebuild_prio_links()
         self.refresh_priority()
 
@@ -1635,17 +2933,19 @@ class ModoFoco(tk.Tk):
         for child in self.prio_link_frame.winfo_children():
             child.destroy()
         self.prio_link_vars = {}
-        current = self.prio_profile_var.get()
+        current = self._nome_prio_atual()
         for focus in self.profiles:
             var = tk.BooleanVar(
                 value=current in self.priority_data["links"].get(focus, []))
             self.prio_link_vars[focus] = var
-            ttk.Checkbutton(self.prio_link_frame, variable=var, text=focus,
+            ttk.Checkbutton(
+                self.prio_link_frame, variable=var,
+                text=nome_exibicao(focus, NOME_PERFIL_LIMITE_VINCULO),
                             command=self._prio_link_changed).pack(
                                 side="left", padx=6)
 
     def _prio_link_changed(self):
-        current = self.prio_profile_var.get()
+        current = self._nome_prio_atual()
         for focus, var in self.prio_link_vars.items():
             linked = self.priority_data["links"].setdefault(focus, [])
             if var.get() and current not in linked:
@@ -1653,10 +2953,12 @@ class ModoFoco(tk.Tk):
             elif not var.get() and current in linked:
                 linked.remove(current)
         self._save_priority_data()
-        self.write_log(f"Vinculos de '{current}' atualizados.")
+        self.write_log(
+            f"Vinculos de '{nome_exibicao(current, NOME_PERFIL_LIMITE_MENSAGEM)}'"
+            " atualizados.")
 
     def _prio_profile_selected(self):
-        name = self.prio_profile_var.get()
+        name = self._nome_prio_atual()
         self.priority_data["selected"] = name
         self.priority_profile = self.priority_data["profiles"].get(name, {})
         self._save_priority_data()
@@ -1666,32 +2968,51 @@ class ModoFoco(tk.Tk):
         self.refresh_priority()
 
     def new_priority_profile(self):
-        name = simpledialog.askstring(
-            "Novo perfil de prioridade", "Nome do perfil:", parent=self)
-        if not name or not name.strip():
-            return
-        name = name.strip()
-        self.priority_data["profiles"].setdefault(name, {})
-        self.prio_profile_box.configure(
-            values=list(self.priority_data["profiles"]))
-        self.prio_profile_var.set(name)
-        self._prio_profile_selected()
+        # Dialogo proprio (nao o askstring pronto) para o campo de
+        # nome nascer com a mesma validacao de texto dos outros.
+        dialog = tk.Toplevel(self)
+        dialog.title("Novo perfil de prioridade")
+        dialog.geometry("320x140")
+        ttk.Label(dialog, text="Nome do perfil:", padding=10).pack(
+            anchor="w")
+        entry = ttk.Entry(dialog)
+        aplicar_validacao_entrada(entry, "texto")
+        entry.pack(fill="x", padx=10)
+        entry.focus_set()
+
+        def create():
+            name = entry.get().strip()
+            dialog.destroy()
+            if not name:
+                return
+            self.priority_data["profiles"].setdefault(name, {})
+            self._definir_opcoes_prio(name)
+            self._prio_profile_selected()
+
+        row = ttk.Frame(dialog)
+        row.pack(pady=10)
+        ttk.Button(row, text="Criar", command=create).pack(
+            side="left", padx=4)
+        ttk.Button(row, text="Cancelar",
+                   command=dialog.destroy).pack(side="left", padx=4)
+        entry.bind("<Return>", lambda _e: create())
+        dialog.bind("<Escape>", lambda _e: dialog.destroy())
 
     def delete_priority_profile(self):
-        name = self.prio_profile_var.get()
+        name = self._nome_prio_atual()
         if len(self.priority_data["profiles"]) <= 1:
             messagebox.showinfo("Modo Foco", "Precisa sobrar pelo menos um perfil.")
             return
-        if not messagebox.askyesno("Excluir perfil", f"Excluir '{name}'?"):
+        if not messagebox.askyesno(
+                "Excluir perfil",
+                f"Excluir '{nome_exibicao(name, NOME_PERFIL_LIMITE_MENSAGEM)}'?"):
             return
         del self.priority_data["profiles"][name]
         for linked in self.priority_data["links"].values():
             if name in linked:
                 linked.remove(name)
         first = next(iter(self.priority_data["profiles"]))
-        self.prio_profile_box.configure(
-            values=list(self.priority_data["profiles"]))
-        self.prio_profile_var.set(first)
+        self._definir_opcoes_prio(first)
         self._prio_profile_selected()
 
     def save_priority_profile(self):
@@ -1702,9 +3023,9 @@ class ModoFoco(tk.Tk):
             lower: level.get()
             for lower, (check, level, _p) in self.prio_rows.items()
             if check.get()}
-        self.priority_data["profiles"][self.prio_profile_var.get()] = \
+        self.priority_data["profiles"][self._nome_prio_atual()] = \
             self.priority_profile
-        self.priority_data["selected"] = self.prio_profile_var.get()
+        self.priority_data["selected"] = self._nome_prio_atual()
         if not self._save_priority_data():
             messagebox.showerror("Modo Foco", "Nao consegui salvar o Perfil de Prioridade.")
             return
@@ -1762,12 +3083,13 @@ class ModoFoco(tk.Tk):
             processes = list_processes()
             windows = visible_windows()
             groups = group_apps(processes, windows)
-            signature = tuple(sorted(
-                (g["lower"], len(g["pids"]), g["has_window"],
-                 round(g["memory"] / (50 * 1024 * 1024)))
-                for g in groups))
+            oculto_mb = sum(
+                d["memory"] for d in webview_diagnostico(processes)
+                if not d["visible"]) / (1024 * 1024)
+            signature = self._assinatura(groups, oculto_mb)
             if signature != getattr(self, "_signature", None):
-                self.refresh(groups=groups, signature=signature, quiet=True)
+                self.refresh(groups=groups, signature=signature,
+                             quiet=True, webview_oculto_mb=oculto_mb)
             self.refresh_priority()
             self._check_game_started(groups)
         except Exception:
@@ -1800,7 +3122,16 @@ class ModoFoco(tk.Tk):
                     self._game_gone_checks = 0
                     self.restore()
 
-    def refresh(self, groups=None, signature=None, quiet=False):
+    @staticmethod
+    def _assinatura(groups, webview_oculto_mb=0):
+        return tuple(sorted(
+            (g["lower"], len(g["pids"]), g["has_window"],
+             round(g["memory"] / (50 * 1024 * 1024)),
+             tuple(f["lower"] for f in g.get("filhos", [])))
+            for g in groups)) + (round(webview_oculto_mb / 50),)
+
+    def refresh(self, groups=None, signature=None, quiet=False,
+                webview_oculto_mb=None):
         # Preserva as marcacoes manuais do usuario ao redesenhar a lista.
         previous = {lower: var.get() for lower, var in self.check_vars.items()}
         scroll = self.canvas.yview()[0] if hasattr(self, "canvas") else 0
@@ -1811,37 +3142,137 @@ class ModoFoco(tk.Tk):
             processes = list_processes()
             windows = visible_windows()
             groups = group_apps(processes, windows)
-            signature = tuple(sorted(
-                (g["lower"], len(g["pids"]), g["has_window"],
-                 round(g["memory"] / (50 * 1024 * 1024)))
-                for g in groups))
+            webview_oculto_mb = sum(
+                d["memory"] for d in webview_diagnostico(processes)
+                if not d["visible"]) / (1024 * 1024)
+            signature = self._assinatura(groups, webview_oculto_mb)
+        if webview_oculto_mb is not None:
+            self._webview_oculto_mb = webview_oculto_mb
         self.groups = groups
         self._signature = signature
-        allowed = with_dependencies(self.profiles.get(self.profile_var.get(), []))
+        allowed = expand_webview_allowed(
+            with_dependencies(self.profiles.get(self._nome_perfil_atual(), [])),
+            groups)
+        # Primeiro cria todas as variaveis: saber quem esta marcado
+        # decide quais filhos aparecem embaixo de cada pai.
+        valores = {}
         for group in self.groups:
             lower = group["lower"]
-            value = previous[lower] if lower in previous else lower in allowed
-            var = tk.BooleanVar(value=value)
-            self.check_vars[lower] = var
+            valores[lower] = previous[lower] if lower in previous \
+                else lower in allowed
+            self.check_vars[lower] = tk.BooleanVar(value=valores[lower])
+        for group in self.groups:
+            lower = group["lower"]
+            var = self.check_vars[lower]
             mb = group["memory"] / (1024 * 1024)
-            kind = "janela aberta" if group["has_window"] else "segundo plano / icone oculto"
+            if group.get("is_webview"):
+                kind = ("órfão, fecha sozinho" if group.get("orphan")
+                        else "fecha junto com o dono")
+            else:
+                kind = "janela aberta" if group["has_window"] else "segundo plano / icone oculto"
             publisher = publisher_of(group.get("path", ""))
             who = f"  -  {publisher}" if publisher else ""
             label = (f"{group['name']}{who}  -  {mb:.0f} MB  -  {kind}  "
                      f"({len(group['pids'])} processo(s))")
-            ttk.Checkbutton(self.list_frame, text=label, variable=var,
-                            command=lambda n=lower: self._check_toggled(n)).pack(anchor="w", pady=1)
+            linhas = linhas_filhos(group, self.groups)
+            abertos = getattr(self, "_filhos_abertos", None)
+            if abertos is None:
+                abertos = self._filhos_abertos = set()
+            row = ttk.Frame(self.list_frame)
+            row.pack(anchor="w", fill="x", pady=1)
+            if linhas:
+                # Setinha tipo menu: fechado esconde os filhos e nao
+                # consome espaco; aberto mostra indentado embaixo.
+                seta = ttk.Label(
+                    row, width=2, cursor="hand2",
+                    text="\u25bc" if lower in abertos else "\u25b6")
+                seta.pack(side="left")
+                seta.bind("<Button-1>",
+                          lambda _e, n=lower: self._alternar_filhos(n))
+            else:
+                ttk.Label(row, width=2, text="").pack(side="left")
+            ttk.Checkbutton(
+                row, text=label, variable=var,
+                command=lambda n=lower: self._check_toggled(n)
+            ).pack(side="left", anchor="w")
+            if linhas and lower in abertos:
+                for linha in linhas:
+                    ttk.Label(self.list_frame, foreground="#8b949e",
+                              text=linha).pack(
+                                  anchor="w", padx=(28, 0), pady=0)
         self.canvas.yview_moveto(scroll)
         self._update_status()
+
+    def _alternar_filhos(self, lower):
+        abertos = getattr(self, "_filhos_abertos", None)
+        if abertos is None:
+            abertos = self._filhos_abertos = set()
+        if lower in abertos:
+            abertos.discard(lower)
+        else:
+            abertos.add(lower)
+        # Estado fica guardado no conjunto: atualizar a lista
+        # (auto_refresh, marcar, trocar perfil) nao fecha a setinha.
+        self._agendar_refresh_lista()
+
+    def _agendar_refresh_lista(self):
+        # Redesenha depois do clique, para os filhos aparecerem ou
+        # sumirem embaixo do pai sem destruir o botao clicado.
+        if getattr(self, "_refresh_agendado", False):
+            return
+        self._refresh_agendado = True
+
+        def redesenhar():
+            self._refresh_agendado = False
+            self.refresh(groups=self.groups, signature=self._signature)
+
+        self.after(10, redesenhar)
 
     def _update_status(self):
         total_mb = sum(g["memory"] for g in self.groups) / (1024 * 1024)
         free_mb = reclaimable_mb(self.groups, self.selected_allowed())
-        self.status_var.set(
-            f"{len(self.groups)} aplicativos fechaveis  -  {total_mb:.0f} MB "
-            f"somados  -  ativar libera ~{free_mb:.0f} MB")
+        texto = (f"{len(self.groups)} aplicativos fechaveis  -  "
+                 f"{total_mb:.0f} MB somados  -  ativar libera "
+                 f"~{free_mb:.0f} MB")
+        oculto = getattr(self, "_webview_oculto_mb", 0) or 0
+        if oculto >= 1:
+            # WebView2 de dono do Windows (Widgets, pesquisa e
+            # afins) nao aparece nem fecha: a memoria dele nao e
+            # liberavel pelo foco, e o rodape diz isso em vez de
+            # deixar a soma parecer errada.
+            texto += (f"  |  WebView2 do Windows ~{oculto:.0f} MB "
+                      "oculto (dono do sistema, nao fecha)")
+        self.status_var.set(texto)
 
     def _check_toggled(self, lower):
+        group = next((g for g in self.groups if g["lower"] == lower), {})
+        if not self.check_vars[lower].get():
+            # WebView2 e dono sao inseparaveis: desmarcar um desmarca
+            # o outro, para nunca fechar o motor com o dono aberto.
+            if group.get("is_webview") and not group.get("orphan"):
+                owner = group.get("owner")
+                if owner in self.check_vars:
+                    self.check_vars[owner].set(False)
+            else:
+                for outro in self.groups:
+                    if (outro.get("is_webview")
+                            and not outro.get("orphan")
+                            and outro.get("owner") == lower
+                            and outro["lower"] in self.check_vars):
+                        self.check_vars[outro["lower"]].set(False)
+            self._update_status()
+            self._agendar_refresh_lista()
+            return
+        if group.get("is_webview") and not group.get("orphan"):
+            # Filho puxa o proprio pai (e a familia dele), nunca
+            # outro dono de WebView2.
+            owner = group.get("owner")
+            if owner in self.check_vars and not self.check_vars[owner].get():
+                self.check_vars[owner].set(True)
+                self._check_toggled(owner)
+            self._update_status()
+            self._agendar_refresh_lista()
+            return
         # Marcou um aplicativo: marca junto o que ele precisa para rodar.
         if self.check_vars[lower].get():
             fila = [lower]
@@ -1858,42 +3289,59 @@ class ModoFoco(tk.Tk):
                         self.check_vars[dep].set(True)
                         fila.append(dep)
         self._update_status()
+        self._agendar_refresh_lista()
 
     def apply_profile_checks(self):
-        allowed = with_dependencies(
-            self.profiles.get(self.profile_var.get(), []))
+        allowed = expand_webview_allowed(
+            with_dependencies(
+                self.profiles.get(self._nome_perfil_atual(), [])),
+            self.groups)
         for lower, var in self.check_vars.items():
             var.set(lower in allowed)
+        self._update_status()
+        self._agendar_refresh_lista()
 
     def selected_allowed(self):
         # Mantem tambem permitidos do perfil que nao estao rodando agora (ex.: bf4 fechado).
-        allowed = {name.lower() for name in self.profiles.get(self.profile_var.get(), [])}
+        allowed = {name.lower() for name in self.profiles.get(self._nome_perfil_atual(), [])}
         for lower, var in self.check_vars.items():
             if var.get():
                 allowed.add(lower)
             else:
                 allowed.discard(lower)
-        return with_dependencies(allowed)
+        return expand_webview_allowed(with_dependencies(allowed),
+                                      self.groups)
+
+    def _profile_to_save(self):
+        # WebView2 nao vai para o arquivo: quem manda e o dono, e a
+        # expansao recoloca o grupo dele ao aplicar o perfil.
+        return sorted(name for name in self.selected_allowed()
+                      if not name.startswith("webview2:"))
 
     def save_current_profile(self):
-        self.profiles[self.profile_var.get()] = sorted(self.selected_allowed())
+        self.profiles[self._nome_perfil_atual()] = self._profile_to_save()
         self.save_profiles()
-        self.write_log(f"Perfil '{self.profile_var.get()}' salvo.")
+        self.write_log(
+            f"Perfil '{nome_exibicao(self._nome_perfil_atual(), NOME_PERFIL_LIMITE_MENSAGEM)}'"
+            " salvo.")
 
     def delete_profile(self):
-        name = self.profile_var.get()
+        name = self._nome_perfil_atual()
         if len(self.profiles) <= 1:
             messagebox.showinfo("Modo Foco", "Esse e o unico perfil. Crie outro antes de excluir.")
             return
         if not messagebox.askyesno(
-                "Modo Foco", f"Excluir o perfil '{name}' de vez?"):
+                "Modo Foco",
+                f"Excluir o perfil '{nome_exibicao(name, NOME_PERFIL_LIMITE_MENSAGEM)}'"
+                " de vez?"):
             return
         del self.profiles[name]
         self.save_profiles()
-        self.profile_box.configure(values=list(self.profiles))
-        self.profile_var.set(next(iter(self.profiles)))
+        self._definir_opcoes_perfil(next(iter(self.profiles)))
         self.apply_profile_checks()
-        self.write_log(f"Perfil '{name}' excluido.")
+        self.write_log(
+            f"Perfil '{nome_exibicao(name, NOME_PERFIL_LIMITE_MENSAGEM)}'"
+            " excluido.")
 
     def new_profile(self):
         dialog = tk.Toplevel(self)
@@ -1901,20 +3349,24 @@ class ModoFoco(tk.Tk):
         dialog.geometry("320x120")
         ttk.Label(dialog, text="Nome do perfil:", padding=10).pack(anchor="w")
         entry = ttk.Entry(dialog)
+        aplicar_validacao_entrada(entry, "texto")
         entry.pack(fill="x", padx=10)
         entry.focus_set()
 
         def create():
             name = entry.get().strip()
             if name and name not in self.profiles:
-                self.profiles[name] = sorted(self.selected_allowed())
+                self.profiles[name] = self._profile_to_save()
                 self.save_profiles()
-                self.profile_box.configure(values=list(self.profiles))
-                self.profile_var.set(name)
-                self.write_log(f"Perfil '{name}' criado.")
+                self._definir_opcoes_perfil(name)
+                self.write_log(
+                    f"Perfil '{nome_exibicao(name, NOME_PERFIL_LIMITE_MENSAGEM)}'"
+                    " criado.")
             dialog.destroy()
 
         ttk.Button(dialog, text="Criar", command=create).pack(pady=10)
+        entry.bind("<Return>", lambda _e: create())
+        dialog.bind("<Escape>", lambda _e: dialog.destroy())
 
     def _update_toggle_btn(self):
         if hasattr(self, "tray_state"):
@@ -1938,9 +3390,19 @@ class ModoFoco(tk.Tk):
         if to_close:
             names = "\n".join(f"- {g['name']}" for g in to_close[:25])
             extra = f"\n... e mais {len(to_close) - 25}" if len(to_close) > 25 else ""
+            aviso = ""
+            for group in to_close:
+                if group.get("is_webview") and not group.get("orphan"):
+                    dono = WEBVIEW_OWNER_NAMES.get(
+                        group.get("owner"), group.get("owner", ""))
+                    aviso += (f"\nAviso: {group['name']} fecha junto com "
+                              f"o {dono}, nunca sozinho com ele aberto.")
+                elif group.get("is_webview"):
+                    aviso += (f"\nAviso: {group['name']} está sem dono "
+                              "vivo e fecha sozinho.")
             if not messagebox.askyesno(
                     "Ativar foco",
-                    f"Fechar estes aplicativos?\n\n{names}{extra}\n\n"
+                    f"Fechar estes aplicativos?\n\n{names}{extra}{aviso}\n\n"
                     "Quem tiver trabalho nao salvo vai pedir para salvar antes."):
                 return
         self.toggle_btn.configure(state="disabled")
@@ -1951,6 +3413,7 @@ class ModoFoco(tk.Tk):
         processes = list_processes()
         windows = visible_windows()
         groups = group_apps(processes, windows)
+        allowed = expand_webview_allowed(allowed, groups)
         closed_paths = []
         closed_names = []
 
@@ -1963,11 +3426,24 @@ class ModoFoco(tk.Tk):
                     user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
         time.sleep(3)
 
-        # 2) O que sobrou fora da lista, encerra.
+        # 2) O que sobrou fora da lista, encerra. Dono primeiro,
+        # WebView2 por ultimo: se o dono sobreviveu, o grupo dele
+        # nao e tocado (painel em branco, nunca).
         remaining = {p["pid"]: p for p in list_processes()}
-        for group in groups:
+        ordenados = sorted(groups, key=lambda g: bool(g.get("is_webview")))
+        for group in ordenados:
             if group["lower"] in allowed:
                 continue
+            if group.get("is_webview"):
+                if not group.get("orphan") \
+                        and group.get("owner") in allowed:
+                    continue
+                remaining = {p["pid"]: p for p in list_processes()}
+                if group.get("owner") and any(
+                        p["lower"] == group.get("owner")
+                        for p in remaining.values()):
+                    # Dono vivo: nunca fecha o motor dele sozinho.
+                    continue
             killed_any = False
             for pid in group["pids"]:
                 if pid in remaining and terminate(pid):
@@ -2017,17 +3493,26 @@ class ModoFoco(tk.Tk):
                 f"({gained:+.1f} GB).")
         self.guard_allowed = allowed
         self.guard_on = True
-        threading.Thread(target=self._guard_worker, daemon=True).start()
+        self._guard_generation = getattr(self, "_guard_generation", 0) + 1
+        generation = self._guard_generation
+        threading.Thread(target=self._guard_worker, args=(generation,),
+                         daemon=True).start()
+        # Limitador de CPU vigia junto; desligado nas configuracoes,
+        # ele fica quieto e sem tocar em nada.
+        threading.Thread(target=self._cpu_limiter_worker,
+                         args=(generation,), daemon=True).start()
         self.refresh()
 
-    def _guard_worker(self):
+    def _guard_worker(self, generation=None):
         # Guarda: fecha quem voltar fora do perfil, respeitando o
         # limitador de RAM e o numero de tentativas das Configuracoes.
         # Desconhecido, servico e driver nunca entram: so lista fechada.
         attempts = {}
-        while getattr(self, "guard_on", False):
+        while getattr(self, "guard_on", False) and \
+                generation == getattr(self, "_guard_generation", None):
             time.sleep(15)
-            if not getattr(self, "guard_on", False):
+            if not getattr(self, "guard_on", False) or \
+                    generation != getattr(self, "_guard_generation", None):
                 break
             try:
                 config = getattr(self, "config", None) or {}
@@ -2035,7 +3520,8 @@ class ModoFoco(tk.Tk):
                 max_attempts = config.get("limite_fechamentos", 0)
                 memory = {}
                 procs = {}
-                for proc in list_processes():
+                processes = list_processes()
+                for proc in processes:
                     lower = proc["lower"]
                     if lower in CLOSEABLE and lower not in self.guard_allowed:
                         memory[lower] = memory.get(lower, 0) + proc["memory"]
@@ -2050,11 +3536,190 @@ class ModoFoco(tk.Tk):
                     for pid in pids:
                         terminate(pid)
                     attempts[lower] = attempts.get(lower, 0) + 1
+                # WebView2 no guarda: so orfao fecha. Com dono vivo,
+                # quem fecha e o dono (acima); o grupo some junto ou
+                # vira orfao no proximo ciclo. Dono no perfil: intocado.
+                vivos = {p["lower"] for p in processes}
+                for group in webview_groups(processes):
+                    if not group.get("orphan"):
+                        continue
+                    if group.get("owner") in vivos:
+                        continue
+                    key = group["lower"]
+                    if attempts_exhausted(attempts.get(key, 0),
+                                          max_attempts):
+                        continue
+                    if not over_ram_limit(
+                            group["memory"] / (1024 * 1024), limit_mb):
+                        continue
+                    for pid in group["pids"]:
+                        terminate(pid)
+                    attempts[key] = attempts.get(key, 0) + 1
             except Exception:
                 pass
 
+    def _cpu_limiter_worker(self, generation=None):
+        # Limitador de CPU integrado ao guarda: vigia o foco inteiro,
+        # de 1 em 1 segundo (o gatilho e de segundos, o guarda de
+        # fechamento continua no ciclo dele). Silencio total: nada
+        # aparece na tela, o estado fica na aba Limitador de CPU.
+        # Teto na base dos nucleos fisicos (1 nucleo fisico em 8 =
+        # 12,5%); uso medido em % do total da maquina (threads),
+        # que e a mesma unidade do CpuRate do Job Object.
+        cores, _fisicos, logicos = base_teto_cpu()
+        jobs = {}          # chave da familia -> handle do job
+        job_pids = {}      # chave -> pids ja dentro do job
+        falhou = set()     # pid que o Windows recusou no job
+        tempos = {}        # pid -> (segundos de CPU, instante)
+        sistema = {}       # pid -> True/False/None (conta SYSTEM)
+        renasce = RastreadorRenasce()
+        limitados_antes = {}  # nome -> pids limitados no ciclo anterior
+        gatilho = None
+        teto_atual = None
+        proc_cache = {}
+        try:
+            while getattr(self, "guard_on", False) and \
+                    generation == getattr(self, "_guard_generation", None):
+                time.sleep(1)
+                if not getattr(self, "guard_on", False) or \
+                        generation != getattr(
+                            self, "_guard_generation", None):
+                    break
+                try:
+                    config = getattr(self, "config", None) or {}
+                    if not config.get("limitador_cpu_ligado", False):
+                        if jobs:
+                            for job in jobs.values():
+                                job_definir_teto(job, None)
+                            self.cpu_status = {}
+                        gatilho = None
+                        continue
+                    # Mesmo valor da aba (preset ou personalizado),
+                    # corrigido para os nucleos desta maquina.
+                    nucleos = clamp_nucleos(
+                        config.get("limitador_cpu_nucleos", 1.0), cores)
+                    teto = cpu_cap_percent(cores, nucleos)
+                    segundos = int(config.get(
+                        "limitador_cpu_gatilho_seg", 3))
+                    if gatilho is None or teto != teto_atual \
+                            or gatilho.segundos != max(1, segundos):
+                        # Configuracao mudou: gatilho novo, teto novo
+                        # aplicado nos jobs que ja existem.
+                        gatilho = GatilhoCpu(teto, segundos)
+                        teto_atual = teto
+                        for key in list(jobs):
+                            job_definir_teto(jobs[key], None)
+                    allowed = expand_webview_allowed(
+                        set(getattr(self, "guard_allowed", set())),
+                        self.groups)
+                    processes = list_processes(cache=proc_cache)
+                    by_pid = {p["pid"]: p for p in processes}
+                    proc_cache = {pid: v for pid, v in proc_cache.items()
+                                  if pid in by_pid}
+                    for proc in processes:
+                        proc["parent_lower"] = by_pid.get(
+                            proc.get("parent", 0), {}).get("lower", "")
+                        if proc["pid"] not in sistema:
+                            sistema[proc["pid"]] = process_is_system(
+                                proc["pid"])
+                        proc["is_system"] = sistema[proc["pid"]]
+                    agora = time.time()
+                    # Uso por processo: delta do tempo de CPU acumulado.
+                    uso_pid = {}
+                    novos_tempos = {}
+                    for proc in processes:
+                        total = process_cpu_seconds(proc["pid"])
+                        if total is None:
+                            continue
+                        novos_tempos[proc["pid"]] = (total, agora)
+                        antes = tempos.get(proc["pid"])
+                        if antes and agora > antes[1]:
+                            uso_pid[proc["pid"]] = max(
+                                0.0, (total - antes[0])
+                                / (agora - antes[1]) / logicos * 100.0)
+                    tempos = novos_tempos
+                    sistema = {pid: v for pid, v in sistema.items()
+                               if pid in by_pid}
+                    falhou &= set(by_pid)
+                    # Familias candidatas, sem repetir processo.
+                    familias = {}
+                    ja_vistos = set()
+                    for proc in processes:
+                        if proc["pid"] in ja_vistos:
+                            continue
+                        familia = cpu_family(proc, processes, allowed)
+                        if familia is None:
+                            continue
+                        key, name, pids = familia
+                        ja_vistos.update(pids)
+                        if key not in familias:
+                            familias[key] = (name, pids)
+                    # Quem estava limitado e sumiu: se voltar com nome
+                    # novo (pid novo) varias vezes, desiste dele.
+                    status = {}
+                    limitados_agora = {}
+                    for key, (name, pids) in familias.items():
+                        uso = sum(uso_pid.get(pid, 0.0) for pid in pids)
+                        nome_chave = name.lower()
+                        if nome_chave in renasce.desistidos:
+                            if key in jobs:
+                                job_definir_teto(jobs[key], None)
+                            gatilho.forget(key)
+                            continue
+                        if not gatilho.update(key, uso, agora):
+                            if key in jobs:
+                                job_definir_teto(jobs[key], None)
+                            continue
+                        # Passou do gatilho: aplica o teto na familia.
+                        if key not in jobs:
+                            job = job_criar()
+                            if not job:
+                                continue
+                            jobs[key] = job
+                            job_pids[key] = set()
+                        job = jobs[key]
+                        job_definir_teto(job, teto)
+                        for pid in pids:
+                            if pid not in job_pids[key] \
+                                    and pid not in falhou:
+                                if job_adicionar(job, pid):
+                                    job_pids[key].add(pid)
+                                else:
+                                    # Ja esta em outro job (sandbox e
+                                    # afins): nao briga, tenta so com
+                                    # pid novo.
+                                    falhou.add(pid)
+                        limitados_agora[nome_chave] = set(pids)
+                        recusado = not (job_pids[key] & set(pids))
+                        status[key] = {
+                            "name": name + (" (Windows recusou o teto)"
+                                            if recusado else ""),
+                            "uso": uso, "teto": teto,
+                            "processos": len(pids)}
+                    for nome, pids_antes in limitados_antes.items():
+                        pids_agora = limitados_agora.get(nome, set())
+                        if pids_antes and not (pids_antes & pids_agora) \
+                                and nome in {n.lower() for n, _p
+                                             in familias.values()}:
+                            if renasce.registrar_volta(nome, agora):
+                                self.cpu_desistidos = sorted(
+                                    renasce.desistidos)
+                    limitados_antes = limitados_agora
+                    self.cpu_status = status
+                except Exception:
+                    pass
+        finally:
+            # Foco acabou: remove todos os tetos e fecha os jobs.
+            # Sem KILL_ON_JOB_CLOSE, fechar o handle nao mata ninguem.
+            for job in jobs.values():
+                job_definir_teto(job, None)
+                if kernel32 is not None:
+                    kernel32.CloseHandle(job)
+            self.cpu_status = {}
+
     def restore(self):
         self.guard_on = False
+        self._guard_generation = getattr(self, "_guard_generation", 0) + 1
         self.focus_active = False
         self._update_toggle_btn()
         try:

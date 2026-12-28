@@ -34,9 +34,12 @@ mf = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mf)
 
 
-def proc(name, pid=999999, memory=100, path="C:/apps/" + "x.exe"):
+def proc(name, pid=999999, memory=100, path="C:/apps/" + "x.exe",
+         parent=0, session=1, is_system=False, command_line=""):
     return {"pid": pid, "name": name, "lower": name.lower(),
-            "path": path, "memory": memory}
+            "path": path, "memory": memory, "parent": parent,
+            "session": session, "is_system": is_system,
+            "command_line": command_line}
 
 
 class TestListaFechada(unittest.TestCase):
@@ -196,6 +199,186 @@ class TestPrioridade(unittest.TestCase):
         })
 
 
+class TestWebView2PorDono(unittest.TestCase):
+    def cenario(self):
+        return [
+            proc("muse.exe", pid=10, memory=200),
+            proc("msedgewebview2.exe", pid=11, memory=300, parent=10),
+            proc("msedgewebview2.exe", pid=12, memory=100, parent=11),
+            proc("ms-teams.exe", pid=20, memory=200),
+            proc("msedgewebview2.exe", pid=21, memory=50, parent=20),
+        ]
+
+    def test_agrupa_pelo_dono_e_soma_memoria(self):
+        groups = {g["lower"]: g for g in mf.webview_groups(self.cenario())}
+        muse = groups["webview2:muse.exe"]
+        self.assertEqual(muse["name"], "WebView2 do Muse")
+        self.assertEqual(muse["memory"], 400)
+        self.assertEqual(sorted(muse["pids"]), [11, 12])
+        self.assertFalse(muse["orphan"])
+        self.assertEqual(groups["webview2:ms-teams.exe"]["name"],
+                         "WebView2 do Teams")
+
+    def test_orfao_sem_pai_vivo(self):
+        groups = mf.webview_groups([
+            proc("msedgewebview2.exe", pid=11, parent=999)])
+        self.assertEqual(len(groups), 1)
+        self.assertTrue(groups[0]["orphan"])
+
+    def test_dono_protegido_ou_desconhecido_nao_aparece(self):
+        for pai in ("explorer.exe", "widgetboard.exe", "misterio.exe"):
+            groups = mf.webview_groups([
+                proc(pai, pid=10),
+                proc("msedgewebview2.exe", pid=11, parent=10)])
+            self.assertEqual(groups, [], pai)
+
+    def test_chrome_nao_tem_webview2(self):
+        groups = mf.webview_groups([
+            proc("chrome.exe", pid=10),
+            proc("msedgewebview2.exe", pid=11, parent=10)])
+        self.assertEqual(groups, [])
+
+    def test_dono_declarado_na_linha_de_comando(self):
+        groups = mf.webview_groups([
+            proc("muse.exe", pid=10),
+            proc("ajudante.exe", pid=15, parent=10),
+            proc("msedgewebview2.exe", pid=11, parent=15,
+                 command_line="msedgewebview2.exe "
+                              "--webview-exe-name=muse.exe "
+                              "--user-data-dir=C:\\Dados\\Muse")])
+        self.assertEqual([g["owner"] for g in groups], ["muse.exe"])
+
+    def test_conflito_entre_pai_e_declarado_nao_aparece(self):
+        groups = mf.webview_groups([
+            proc("muse.exe", pid=10),
+            proc("ms-teams.exe", pid=20),
+            proc("msedgewebview2.exe", pid=11, parent=10,
+                 command_line="--webview-exe-name=ms-teams.exe")])
+        self.assertEqual(groups, [])
+
+    def test_pasta_de_dados_confirma_dono_rodando(self):
+        groups = mf.webview_groups([
+            proc("notion.exe", pid=10),
+            proc("ajudante.exe", pid=15),
+            proc("msedgewebview2.exe", pid=11, parent=15,
+                 command_line='--user-data-dir="C:\\Users\\x\\AppData\\'
+                              'Roaming\\Notion\\EBWebView"')])
+        self.assertEqual([g["owner"] for g in groups], ["notion.exe"])
+
+    def test_sem_cadeia_transitiva_entre_donos(self):
+        groups = mf.webview_groups(self.cenario())
+        allowed = mf.expand_webview_allowed({"muse.exe"}, groups)
+        self.assertIn("webview2:muse.exe", allowed)
+        self.assertNotIn("ms-teams.exe", allowed)
+        self.assertNotIn("webview2:ms-teams.exe", allowed)
+        # Filho puxa so o proprio pai.
+        allowed = mf.expand_webview_allowed(
+            {"webview2:ms-teams.exe"}, groups)
+        self.assertIn("ms-teams.exe", allowed)
+        self.assertNotIn("muse.exe", allowed)
+
+    def test_entra_na_lista_geral_pelo_dono(self):
+        groups = mf.group_apps(self.cenario(), windows={})
+        lowers = {g["lower"] for g in groups}
+        self.assertIn("webview2:muse.exe", lowers)
+        self.assertNotIn("msedgewebview2.exe", lowers)
+
+
+class TestLimitadorCpu(unittest.TestCase):
+    def test_teto_por_nucleo(self):
+        self.assertEqual(mf.cpu_cap_percent(8, 1.0), 12.5)
+        self.assertEqual(mf.cpu_cap_percent(8, 0.5), 6.25)
+        self.assertEqual(mf.cpu_cap_percent(8, 2.0), 25.0)
+        self.assertEqual(mf.cpu_rate_value(12.5), 1250)
+        self.assertEqual(mf.cpu_rate_value(100), 10000)
+
+    def test_quem_pode_e_quem_nunca(self):
+        allowed = {"bf4.exe"}
+        base = dict(path=r"C:\Apps\coisa.exe")
+        self.assertTrue(mf.pode_limitar(
+            proc("coisa.exe", pid=50, **base), allowed))
+        self.assertTrue(mf.pode_limitar(
+            proc("discord.exe", pid=51, **base), allowed))
+        casos = [
+            proc("svchost.exe", pid=52, **base),               # protegido
+            proc("coisa.exe", pid=53, session=0, **base),      # sessao 0
+            proc("coisa.exe", pid=54, session=None, **base),   # duvida
+            proc("coisa.exe", pid=55, is_system=True, **base),  # SYSTEM
+            proc("coisa.exe", pid=56, is_system=None, **base),  # duvida
+            proc("coisa.exe", pid=57,
+                 path=r"C:\Windows\System32\coisa.exe"),       # Windows
+            proc("coisa.exe", pid=58, path=""),                # sem caminho
+            proc("bf4.exe", pid=59, **base),                   # no perfil
+            proc("msedgewebview2.exe", pid=60, **base),        # nunca solto
+        ]
+        for caso in casos:
+            self.assertFalse(mf.pode_limitar(caso, allowed), caso["name"])
+        filho_servico = proc("coisa.exe", pid=61, parent=2, **base)
+        by_pid = {2: proc("services.exe", pid=2)}
+        self.assertFalse(mf.pode_limitar(filho_servico, allowed, by_pid))
+        filho_perfil = proc("ajudante.exe", pid=62, parent=59, **base)
+        by_pid = {59: proc("bf4.exe", pid=59)}
+        self.assertFalse(mf.pode_limitar(filho_perfil, allowed, by_pid))
+
+    def test_familia_conhecida_soma_filhos_e_webview(self):
+        processes = [
+            proc("discord.exe", pid=10, path=r"C:\Apps\discord.exe"),
+            proc("discord.exe", pid=11, parent=10,
+                 path=r"C:\Apps\discord.exe"),
+            proc("ajudante.exe", pid=12, parent=10,
+                 path=r"C:\Apps\ajudante.exe"),
+            proc("msedgewebview2.exe", pid=13, parent=10,
+                 path=r"C:\Apps\msedgewebview2.exe"),
+        ]
+        key, _name, pids = mf.cpu_family(processes[0], processes, set())
+        self.assertEqual(key, "discord.exe")
+        self.assertEqual(pids, [10, 11, 12, 13])
+        # Filho desconhecido soma na familia do pai conhecido.
+        key, _name, pids = mf.cpu_family(processes[2], processes, set())
+        self.assertEqual(key, "discord.exe")
+        self.assertEqual(pids, [10, 11, 12, 13])
+
+    def test_familia_desconhecida_pela_raiz(self):
+        processes = [
+            proc("explorer.exe", pid=1, path=r"C:\Windows\explorer.exe"),
+            proc("coisa.exe", pid=10, parent=1,
+                 path=r"C:\Apps\coisa.exe"),
+            proc("ajudante.exe", pid=11, parent=10,
+                 path=r"C:\Apps\ajudante.exe"),
+        ]
+        key, name, pids = mf.cpu_family(processes[2], processes, set())
+        self.assertEqual((key, name, pids), ("pid:10", "coisa.exe",
+                                            [10, 11]))
+
+    def test_gatilho_de_tres_segundos(self):
+        gatilho = mf.GatilhoCpu(12.5, segundos=3)
+        self.assertFalse(gatilho.update("a", 30, 0))
+        self.assertFalse(gatilho.update("a", 30, 2))
+        self.assertTrue(gatilho.update("a", 30, 3))
+        # Colado no teto e o limite segurando: continua limitado.
+        self.assertTrue(gatilho.update("a", 12.5, 10))
+        # Acalmou de verdade: sai depois do tempo do gatilho.
+        self.assertTrue(gatilho.update("a", 2, 11))
+        self.assertFalse(gatilho.update("a", 2, 14))
+        # Acalmar antes do gatilho zera a contagem.
+        self.assertFalse(gatilho.update("b", 30, 0))
+        self.assertFalse(gatilho.update("b", 1, 1))
+        self.assertFalse(gatilho.update("b", 30, 2))
+        self.assertFalse(gatilho.update("b", 30, 4))
+        self.assertTrue(gatilho.update("b", 30, 5))
+
+    def test_renasce_desiste_na_sessao(self):
+        rastreador = mf.RastreadorRenasce(limite=3, janela_segundos=60)
+        self.assertFalse(rastreador.registrar_volta("coisa.exe", 0))
+        self.assertFalse(rastreador.registrar_volta("coisa.exe", 10))
+        self.assertTrue(rastreador.registrar_volta("coisa.exe", 20))
+        self.assertTrue(rastreador.registrar_volta("coisa.exe", 500))
+        outro = mf.RastreadorRenasce(limite=3, janela_segundos=60)
+        outro.registrar_volta("x.exe", 0)
+        outro.registrar_volta("x.exe", 100)
+        self.assertFalse(outro.registrar_volta("x.exe", 200))
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -248,3 +431,453 @@ class TestPerfisPrioridade(unittest.TestCase):
                          {"bf4.exe", "discord.exe"})
         self.assertEqual(set(mf.linked_levels(data, "Estudo")),
                          {"discord.exe"})
+
+
+class TestWebView2AtribuicaoReal(unittest.TestCase):
+    """Casos da maquina real: ajudante no meio, nome declarado
+    diferente do processo e pasta de dados da loja do Windows."""
+
+    def test_dono_acima_do_ajudante(self):
+        groups = mf.webview_groups([
+            proc("ms-teams.exe", pid=10),
+            proc("ajudante.exe", pid=15, parent=10),
+            proc("msedgewebview2.exe", pid=11, parent=15)])
+        self.assertEqual([g["owner"] for g in groups], ["ms-teams.exe"])
+
+    def test_ajudante_abaixo_do_explorer_nao_aparece(self):
+        groups = mf.webview_groups([
+            proc("explorer.exe", pid=1),
+            proc("ajudante.exe", pid=15, parent=1),
+            proc("msedgewebview2.exe", pid=11, parent=15)])
+        self.assertEqual(groups, [])
+
+    def test_declarado_msteams_vira_ms_teams(self):
+        groups = mf.webview_groups([
+            proc("ms-teams.exe", pid=10),
+            proc("ajudante.exe", pid=15),
+            proc("msedgewebview2.exe", pid=11, parent=15,
+                 command_line="--webview-exe-name=MSTeams.exe")])
+        self.assertEqual([g["owner"] for g in groups], ["ms-teams.exe"])
+        self.assertEqual(groups[0]["name"], "WebView2 do Teams")
+
+    def test_pasta_da_loja_confirma_teams_e_whatsapp(self):
+        groups = mf.webview_groups([
+            proc("ms-teams.exe", pid=10),
+            proc("ajudante.exe", pid=15),
+            proc("msedgewebview2.exe", pid=11, parent=15,
+                 command_line="--user-data-dir=C:\\Users\\x\\AppData\\"
+                              "Local\\Packages\\MSTeams_8wekyb3d8bbwe\\"
+                              "LocalCache\\Microsoft\\MSTeams\\EBWebView")])
+        self.assertEqual([g["owner"] for g in groups], ["ms-teams.exe"])
+        groups = mf.webview_groups([
+            proc("whatsapp.root.exe", pid=10),
+            proc("ajudante.exe", pid=15),
+            proc("msedgewebview2.exe", pid=11, parent=15,
+                 command_line="--user-data-dir=C:\\Users\\x\\AppData\\"
+                              "Local\\Packages\\"
+                              "5319275A.WhatsAppDesktop_cv1g1gvanyjgm\\"
+                              "LocalCache\\EBWebView")])
+        self.assertEqual([g["owner"] for g in groups],
+                         ["whatsapp.root.exe"])
+
+    def test_pasta_com_espaco_sem_aspas(self):
+        groups = mf.webview_groups([
+            proc("notion.exe", pid=10),
+            proc("ajudante.exe", pid=15),
+            proc("msedgewebview2.exe", pid=11, parent=15,
+                 command_line="--user-data-dir=C:\\Users\\Meu Nome\\"
+                              "AppData\\Roaming\\Notion\\EBWebView "
+                              "--embedded-browser-webview=1")])
+        self.assertEqual([g["owner"] for g in groups], ["notion.exe"])
+
+    def test_outlook_novo_e_claude_sao_donos_conhecidos(self):
+        for dono, rotulo in (("olk.exe", "WebView2 do Outlook"),
+                             ("claude.exe", "WebView2 do Muse")):
+            groups = mf.webview_groups([
+                proc(dono, pid=10),
+                proc("msedgewebview2.exe", pid=11, parent=10)])
+            self.assertEqual([g["name"] for g in groups], [rotulo], dono)
+
+    def test_conflito_pasta_contra_pai_nao_aparece(self):
+        groups = mf.webview_groups([
+            proc("muse.exe", pid=10),
+            proc("notion.exe", pid=20),
+            proc("msedgewebview2.exe", pid=11, parent=10,
+                 command_line="--user-data-dir=C:\\Dados\\Notion\\EBWebView")])
+        self.assertEqual(groups, [])
+
+    def test_diagnostico_explica_o_escondido(self):
+        diag = mf.webview_diagnostico([
+            proc("widgetboard.exe", pid=10),
+            proc("msedgewebview2.exe", pid=11, parent=10, memory=500),
+            proc("ms-teams.exe", pid=20),
+            proc("msedgewebview2.exe", pid=21, parent=20, memory=100)])
+        por_pai = {d["parent_name"]: d for d in diag}
+        self.assertFalse(por_pai["widgetboard.exe"]["visible"])
+        self.assertIn("desconhecido", por_pai["widgetboard.exe"]["motivo"])
+        self.assertTrue(por_pai["ms-teams.exe"]["visible"])
+        self.assertEqual(por_pai["ms-teams.exe"]["owner"], "ms-teams.exe")
+
+
+class TestNucleosFisicos(unittest.TestCase):
+    def test_conta_relation_processor_core(self):
+        import struct
+        buffer = b""
+        for rel, size in ((0, 48), (0, 48), (1, 32), (0, 48), (2, 24)):
+            buffer += struct.pack("<II", rel, size) + b"\x00" * (size - 8)
+        self.assertEqual(mf.contar_nucleos_fisicos_ex(buffer), 3)
+        self.assertEqual(mf.contar_nucleos_fisicos_ex(b""), 0)
+        self.assertEqual(mf.contar_nucleos_fisicos_ex(b"\x00\x00"), 0)
+
+    def test_texto_um_nucleo_fisico_em_oito(self):
+        texto = mf.texto_teto_cpu(1.0, fisicos=8, logicos=16)
+        self.assertIn("12,5%", texto)
+        self.assertIn("8 núcleos físicos, 16 threads", texto)
+        self.assertIn("6,2%", mf.texto_teto_cpu(0.5, 8, 16))
+        self.assertIn("25,0%", mf.texto_teto_cpu(2.0, 8, 16))
+
+    def test_texto_fallback_sem_deteccao(self):
+        texto = mf.texto_teto_cpu(1.0, fisicos=None, logicos=16)
+        self.assertIn("6,2%", texto)
+        self.assertIn("não detectados", texto)
+
+
+class TestTetoPersonalizado(unittest.TestCase):
+    def test_parse_virgula_ponto_e_fracao(self):
+        self.assertEqual(mf.parse_nucleos("0,5", 8), 0.5)
+        self.assertEqual(mf.parse_nucleos("1,5", 8), 1.5)
+        self.assertEqual(mf.parse_nucleos("1.5", 8), 1.5)
+        self.assertEqual(mf.parse_nucleos(" 3 ", 8), 3.0)
+        self.assertEqual(mf.parse_nucleos(2.5, 8), 2.5)
+
+    def test_fora_da_faixa_corrige(self):
+        # Minimo meio nucleo, maximo os nucleos fisicos da maquina.
+        self.assertEqual(mf.parse_nucleos("0", 8), 0.5)
+        self.assertEqual(mf.parse_nucleos("0,1", 8), 0.5)
+        self.assertEqual(mf.parse_nucleos("-2", 8), 0.5)
+        self.assertEqual(mf.parse_nucleos("20", 8), 8.0)
+        self.assertEqual(mf.parse_nucleos("8", 8), 8.0)
+        self.assertEqual(mf.clamp_nucleos(6, 4), 4.0)
+
+    def test_texto_invalido_volta_ao_ultimo_valido(self):
+        self.assertEqual(mf.parse_nucleos("abc", 8, 1.5), 1.5)
+        self.assertEqual(mf.parse_nucleos("", 8, 3), 3.0)
+        self.assertEqual(mf.parse_nucleos("1,2,3", 8, 2), 2.0)
+        self.assertEqual(mf.parse_nucleos("nan", 8, 2), 2.0)
+        self.assertEqual(mf.parse_nucleos("inf", 8, 2), 2.0)
+        # Ultimo valido tambem respeita a faixa desta maquina.
+        self.assertEqual(mf.parse_nucleos("abc", 4, 8), 4.0)
+
+    def test_percentual_personalizado(self):
+        self.assertEqual(mf.cpu_cap_percent(8, 3.0), 37.5)
+        self.assertEqual(mf.cpu_cap_percent(8, 1.5), 18.75)
+        self.assertIn("37,5%", mf.texto_teto_cpu(3.0, 8, 16))
+        self.assertIn("100,0%", mf.texto_teto_cpu(8.0, 8, 16))
+        self.assertEqual(mf.cpu_rate_value(
+            mf.cpu_cap_percent(8, 3.0)), 3750)
+
+    def test_formatar_nucleos(self):
+        self.assertEqual(mf.formatar_nucleos(1.5), "1,5")
+        self.assertEqual(mf.formatar_nucleos(3.0), "3")
+        self.assertEqual(mf.formatar_nucleos(0.5), "0,5")
+        self.assertEqual(mf.formatar_nucleos(8), "8")
+
+    def test_persistencia_personalizado(self):
+        config = {"limitador_cpu_opcao": "Personalizado",
+                  "limitador_cpu_nucleos": 3.0,
+                  "limitador_cpu_personalizado": 3.0}
+        self.assertEqual(mf.nucleos_do_config(config, 8),
+                         ("Personalizado", 3.0, 3.0))
+        # Maquina com menos nucleos: corrige para o maximo dela.
+        self.assertEqual(mf.nucleos_do_config(config, 4),
+                         ("Personalizado", 3.0, 3.0))
+        config["limitador_cpu_personalizado"] = 8.0
+        config["limitador_cpu_nucleos"] = 8.0
+        self.assertEqual(mf.nucleos_do_config(config, 4),
+                         ("Personalizado", 4.0, 4.0))
+
+    def test_persistencia_preset_e_config_antiga(self):
+        config = {"limitador_cpu_opcao": "Dois núcleos",
+                  "limitador_cpu_nucleos": 2.0,
+                  "limitador_cpu_personalizado": 5.0}
+        self.assertEqual(mf.nucleos_do_config(config, 8),
+                         ("Dois núcleos", 2.0, 5.0))
+        # Config antiga, sem opcao: preset casa, resto e personalizado.
+        self.assertEqual(
+            mf.nucleos_do_config({"limitador_cpu_nucleos": 0.5}, 8),
+            ("Meio núcleo", 0.5, 0.5))
+        self.assertEqual(
+            mf.nucleos_do_config({"limitador_cpu_nucleos": 3.0}, 8),
+            ("Personalizado", 3.0, 3.0))
+        self.assertEqual(mf.nucleos_do_config({}, 8),
+                         ("Um núcleo", 1.0, 1.0))
+        self.assertEqual(mf.nucleos_do_config(None, 8),
+                         ("Um núcleo", 1.0, 1.0))
+
+
+class TestFilhosVisiveis(unittest.TestCase):
+    def test_filho_direto_desconhecido_e_informacao(self):
+        groups = mf.group_apps([
+            proc("Muse.ChromeHost.exe", pid=10, memory=200),
+            proc("ajudante-misterio.exe", pid=11, parent=10, memory=50),
+            proc("conhost.exe", pid=12, parent=10, memory=10),
+        ], windows={})
+        self.assertEqual([g["lower"] for g in groups],
+                         ["muse.chromehost.exe"])
+        filhos = groups[0]["filhos"]
+        self.assertEqual([f["lower"] for f in filhos],
+                         ["ajudante-misterio.exe"])
+        self.assertEqual(filhos[0]["memory"], 50)
+
+    def test_steam_mostra_webhelper_e_webview_junto(self):
+        processes = [
+            proc("steam.exe", pid=10, memory=100, path=r"C:\Steam\steam.exe"),
+            proc("steamwebhelper.exe", pid=11, parent=10, memory=400, path=r"C:\Steam\steamwebhelper.exe"),
+            proc("msedgewebview2.exe", pid=12, parent=10, memory=80),
+            proc("chrome.exe", pid=20, memory=900, path=r"C:\Chrome\chrome.exe"),
+        ]
+        groups = mf.group_apps(processes, windows={})
+        junto = {g["lower"] for g in
+                 mf.grupos_que_vao_junto("steam.exe", groups)}
+        self.assertIn("steamwebhelper.exe", junto)
+        self.assertIn("webview2:steam.exe", junto)
+        self.assertNotIn("chrome.exe", junto)
+
+    def test_webview_mostra_o_dono_junto(self):
+        processes = [
+            proc("ms-teams.exe", pid=10, memory=100),
+            proc("msedgewebview2.exe", pid=11, parent=10, memory=80),
+        ]
+        groups = mf.group_apps(processes, windows={})
+        junto = {g["lower"] for g in
+                 mf.grupos_que_vao_junto("webview2:ms-teams.exe", groups)}
+        self.assertEqual(junto, {"ms-teams.exe"})
+
+
+class TestSetinhaFilhos(unittest.TestCase):
+    def test_pai_com_filhos_tem_linhas_e_sem_filhos_nao(self):
+        processes = [
+            proc("steam.exe", pid=10, memory=100,
+                 path=r"C:\Steam\steam.exe"),
+            proc("steamwebhelper.exe", pid=11, parent=10, memory=400,
+                 path=r"C:\Steam\steamwebhelper.exe"),
+            proc("chrome.exe", pid=20, memory=900,
+                 path=r"C:\Chrome\chrome.exe"),
+        ]
+        groups = {g["lower"]: g for g in mf.group_apps(processes, {})}
+        linhas = mf.linhas_filhos(groups["steam.exe"],
+                                  list(groups.values()))
+        self.assertTrue(any("steamwebhelper" in linha
+                            and "vai junto" in linha for linha in linhas))
+        # Pai sem filhos: nenhuma linha, logo nenhuma setinha.
+        self.assertEqual(mf.linhas_filhos(groups["chrome.exe"],
+                                          list(groups.values())), [])
+
+
+class TestValidacaoEntradas(unittest.TestCase):
+    """Caixa so aceita o que faz sentido nela, nem colando."""
+
+    def test_inteiro_so_digitos(self):
+        for ok in ("", "0", "7", "30", "1440", "007"):
+            self.assertTrue(mf.entrada_inteira_valida(ok), ok)
+        # O exemplo do Josue: "yes" em caixa de numero nao entra.
+        for ruim in ("yes", "12a", "a12", "1.5", "1,5", "-3", "+3",
+                     " 3", "3 ", "3\n", "²", "٣"):
+            self.assertFalse(mf.entrada_inteira_valida(ruim), ruim)
+
+    def test_inteiro_respeita_maximo_na_digitacao(self):
+        self.assertTrue(mf.entrada_inteira_valida("1440", 1440))
+        self.assertFalse(mf.entrada_inteira_valida("1441", 1440))
+        self.assertFalse(mf.entrada_inteira_valida("99999", 1440))
+        self.assertTrue(mf.entrada_inteira_valida("30", 30))
+        self.assertFalse(mf.entrada_inteira_valida("31", 30))
+        self.assertTrue(mf.entrada_inteira_valida("", 30))
+
+    def test_decimal_um_separador_so(self):
+        for ok in ("", "3", "0,5", "1.5", "1,", ",5", ".5", "12,25"):
+            self.assertTrue(mf.entrada_decimal_valida(ok), ok)
+        for ruim in ("yes", "1,2,3", "1.2.3", "1,2.3", "-1,5", "1 5",
+                     "1a", ",", ".", "1e3", "inf", "nan"):
+            # "," e "." sozinhos valem enquanto digita (vira ",5").
+            if ruim in (",", "."):
+                self.assertTrue(mf.entrada_decimal_valida(ruim), ruim)
+            else:
+                self.assertFalse(mf.entrada_decimal_valida(ruim), ruim)
+
+    def test_texto_livre_sem_controle(self):
+        for ok in ("", "Battlefield + Discord", "Estudo 2",
+                   "perfil do Josué", "a b"):
+            self.assertTrue(mf.entrada_texto_valida(ok), ok)
+        for ruim in ("a\tb", "a\nb", "a\rb", "a\x00b", "a\x7fb"):
+            self.assertFalse(mf.entrada_texto_valida(ruim), repr(ruim))
+
+    def test_colar_invalido_e_barrado_inteiro(self):
+        # Colar chega como texto proposto inteiro no %P: ou entra
+        # tudo valido, ou nao entra nada.
+        self.assertFalse(mf.validar_entrada("inteiro", "12yes", 1440))
+        self.assertFalse(mf.validar_entrada("decimal", "1,5,2"))
+        self.assertFalse(mf.validar_entrada("texto", "nome\nquebrado"))
+        self.assertTrue(mf.validar_entrada("inteiro", "120", 1440))
+        self.assertTrue(mf.validar_entrada("decimal", "2,5"))
+        self.assertTrue(mf.validar_entrada("texto", "Meu perfil"))
+
+    def test_vazio_vale_durante_edicao(self):
+        # Apagar tudo para digitar de novo nunca trava o campo;
+        # o valor final e corrigido ao sair/Enter.
+        for tipo in ("inteiro", "decimal", "texto"):
+            self.assertTrue(mf.validar_entrada(tipo, "", 30), tipo)
+
+    def test_tipo_desconhecido_e_erro(self):
+        with self.assertRaises(ValueError):
+            mf.validar_entrada("data", "01/01")
+
+    def test_aplicar_liga_validatecommand(self):
+        class FakeWidget:
+            def __init__(self):
+                self.funcao = None
+                self.opcoes = {}
+
+            def register(self, funcao):
+                self.funcao = funcao
+                return "comando"
+
+            def configure(self, **opcoes):
+                self.opcoes = opcoes
+
+        widget = FakeWidget()
+        self.assertIs(
+            mf.aplicar_validacao_entrada(widget, "inteiro", 30), widget)
+        self.assertEqual(widget.opcoes["validate"], "key")
+        self.assertEqual(widget.opcoes["validatecommand"],
+                         ("comando", "%P"))
+        self.assertTrue(widget.funcao("30"))
+        self.assertFalse(widget.funcao("31"))
+        self.assertFalse(widget.funcao("yes"))
+
+
+class TestNomeExibicao(unittest.TestCase):
+    """Nome de perfil sem limite na digitacao; corte so na exibicao,
+    no formato inicio + " +N", com N contando so as PALAVRAS de
+    verdade fora de vista."""
+
+    def test_curto_mostra_inteiro_sem_sufixo(self):
+        for nome in ("Estudo", "Battlefield solo",
+                     "Discord + Battlefield", ""):
+            self.assertEqual(mf.nome_exibicao(nome, 36), nome)
+
+    def test_exatamente_no_limite_nao_ganha_sufixo(self):
+        nome = "a" * 36
+        self.assertEqual(mf.nome_exibicao(nome, 36), nome)
+        nome = "Discord + Battlefield + Valorant + M"
+        self.assertEqual(len(nome), 36)
+        self.assertEqual(mf.nome_exibicao(nome, 36), nome)
+
+    def test_longo_mais_na_frente_conta_so_palavras(self):
+        # Sinal de mais fica na frente do numero, e os "+" soltos
+        # entre os nomes nao entram na contagem: cabem Discord,
+        # Battlefield e App0, sobram 49 palavras de verdade.
+        nome = "Discord + Battlefield + " + " + ".join(
+            f"App{i}" for i in range(50))
+        exibido = mf.nome_exibicao(nome, mf.NOME_PERFIL_LIMITE_FOCO)
+        self.assertEqual(
+            exibido, "Discord + Battlefield + App0 +49")
+        self.assertLessEqual(len(exibido), mf.NOME_PERFIL_LIMITE_FOCO)
+        self.assertNotIn("+100", exibido)
+
+    def test_exemplo_do_josue_mais_cinquenta(self):
+        # Com nomes longos depois, so Discord e Battlefield cabem
+        # e as 50 palavras seguintes viram "+50".
+        nome = "Discord + Battlefield + " + " + ".join(
+            f"Aplicativo{i}" for i in range(50))
+        self.assertEqual(
+            mf.nome_exibicao(nome, mf.NOME_PERFIL_LIMITE_FOCO),
+            "Discord + Battlefield +50")
+
+    def test_simbolo_solto_nao_conta_como_palavra(self):
+        nome = "Um + Dois + Tres + Quatro + Cinco + Seis"
+        self.assertEqual(mf.nome_exibicao(nome, 27),
+                         "Um + Dois + Tres +3")
+
+    def test_regra_do_que_e_palavra(self):
+        # Sinal solto, aspas, menos, letra sozinha e digito
+        # sozinho nao contam.
+        for trecho in ("+", "-", '"', "'", "*", "***", "a", "é",
+                       "7", "*a*", "-7-", '""'):
+            self.assertFalse(mf._trecho_e_palavra(trecho), trecho)
+        # Tirando qualquer caractere especial, se forma palavra
+        # de 2+ letras, conta. Numero de 2+ digitos conta como
+        # termo; acento e letra.
+        for trecho in ("Disc*rd", '"Discord"', "-Discord-", "ação",
+                       "BF4", "2026", "R$50", "meu_app",
+                       "bem-vindo", "d'água"):
+            self.assertTrue(mf._trecho_e_palavra(trecho), trecho)
+
+    def test_especial_no_meio_da_palavra_conta(self):
+        # "Disc*rd" aparece inteiro e nao entra no +N; so a
+        # palavra gigante seguinte esta oculta.
+        nome = "Curto Disc*rd " + "z" * 100
+        self.assertEqual(mf.nome_exibicao(nome, 36),
+                         "Curto Disc*rd +1")
+
+    def test_trecho_so_de_especiais_nao_conta(self):
+        nome = 'Curto *** --- """ ' + "z" * 100
+        self.assertEqual(mf.nome_exibicao(nome, 36), "Curto +1")
+
+    def test_sem_palavra_oculta_nao_mostra_mais_zero(self):
+        # So sinais e letras/digitos soltos fora de vista: o
+        # sufixo e so reticencias, sem "+0" enganoso.
+        nome = "Curto " + "+ - \" a b 7 " * 10
+        exibido = mf.nome_exibicao(nome, 36)
+        self.assertEqual(exibido, "Curto …")
+        self.assertNotIn("+0", exibido)
+        exibido = mf.nome_exibicao("+" * 100, 36)
+        self.assertEqual(exibido, "+" * 34 + " …")
+        self.assertEqual(len(exibido), 36)
+
+    def test_uma_palavra_oculta(self):
+        nome = "Curto " + "z" * 100
+        self.assertEqual(mf.nome_exibicao(nome, 36), "Curto +1")
+
+    def test_palavra_gigante_sem_espaco_corta_no_meio(self):
+        exibido = mf.nome_exibicao("x" * 1500, 36)
+        self.assertEqual(exibido, "x" * 33 + " +1")
+        self.assertEqual(len(exibido), 36)
+
+    def test_acento_e_unicode_contam_certo(self):
+        nome = "Josué + " + " ".join(["ação"] * 30)
+        exibido = mf.nome_exibicao(nome, 36)
+        self.assertEqual(
+            exibido, "Josué + ação ação ação ação ação +25")
+        self.assertLessEqual(len(exibido), 36)
+
+    def test_nunca_passa_do_limite(self):
+        nomes = [" ".join(["palavra"] * 200), "x" * 1500,
+                 "Discord + " + " + ".join(["App"] * 80),
+                 "a b " * 100, "+" * 500,
+                 "Curto " + "+ - \" a 7 " * 50,
+                 "Disc*rd " + " ".join(["***"] * 80)]
+        for limite in (mf.NOME_PERFIL_LIMITE_FOCO,
+                       mf.NOME_PERFIL_LIMITE_PRIORIDADE,
+                       mf.NOME_PERFIL_LIMITE_VINCULO,
+                       mf.NOME_PERFIL_LIMITE_MENSAGEM):
+            for nome in nomes:
+                self.assertLessEqual(
+                    len(mf.nome_exibicao(nome, limite)), limite)
+
+    def test_mapa_traduz_exibido_para_nome_completo(self):
+        longo = "Discord + " + " + ".join(f"App{i}" for i in range(50))
+        mapa = mf.mapa_exibicao(["Estudo", longo], 36)
+        self.assertEqual(mapa["Estudo"], "Estudo")
+        exibido = mf.nome_exibicao(longo, 36)
+        self.assertEqual(mapa[exibido], longo)
+
+    def test_mapa_desambigua_cortes_iguais(self):
+        a = "Discord + Battlefield + Valorant + Minecraft"
+        b = "Discord + Battlefield + Valorant + Fortnite"
+        mapa = mf.mapa_exibicao([a, b], 36)
+        self.assertEqual(len(mapa), 2)
+        self.assertEqual(set(mapa.values()), {a, b})
+        for exibido in mapa:
+            self.assertLessEqual(len(exibido), 36)
+        # O segundo encolhe o inicio, mas mantem o sufixo "+1".
+        self.assertTrue(any(e.endswith("+1 (2)") for e in mapa))

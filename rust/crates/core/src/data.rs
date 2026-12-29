@@ -1,6 +1,13 @@
 //! Dados extraidos do Python publicado v1.14.0.43 (fonte da verdade).
 
-pub const VERSION: &str = "2.0.0.0";
+/// Versao embutida: o robo de release injeta a de quatro numeros
+/// (2.0.0.BUILD) em MODO_FOCO_VERSAO ao compilar. Sem isso o
+/// executavel da release se diz 2.0.0.0 e a atualizacao oferece
+/// a si mesma para sempre (visto na v2.0.0.1, 29/12).
+pub const VERSION: &str = match option_env!("MODO_FOCO_VERSAO") {
+    Some(versao) => versao,
+    None => "2.0.0.0",
+};
 
 pub const SITE_MODO_FOCO: &str = "https://developer-freitas.github.io/Modo-Foco/";
 

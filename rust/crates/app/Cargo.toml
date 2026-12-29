@@ -1,0 +1,33 @@
+[package]
+name = "modo-foco-app"
+version.workspace = true
+edition.workspace = true
+description = "Modo Foco: interface Win32 nativa (migração do Python para Rust)"
+license = "PolyForm-Noncommercial-1.0.0"
+
+[[bin]]
+name = "modo-foco-app"
+path = "src/main.rs"
+
+[dependencies]
+modo-foco-core = { path = "../core" }
+modo-foco-win = { path = "../win" }
+serde_json = "1.0"
+
+# A crate oficial `windows` só entra no alvo Windows: no Linux o binário
+# é um stub que imprime aviso (textos/validação/ponte compilam e testam).
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_Time",
+    "Win32_UI_Controls",
+    "Win32_UI_Controls_Dialogs",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

@@ -141,6 +141,7 @@ pub fn executar() -> Result<(), String> {
         fonte_titulo: fonte(21, true),
         fonte_botao_grande: fonte(20, true),
         pincel_fundo,
+        pincel_superficie: unsafe { CreateSolidBrush(COLORREF(COR_SUPERFICIE)) },
         controles_abas: HWND::default(),
         paginas: Default::default(),
         rolagem: [0; 7],
@@ -307,15 +308,28 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             LRESULT(1)
         }
         WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX | WM_CTLCOLORBTN => {
+            // Subtítulo apagado (-2); cartão em superfície (-3..-5).
+            // SAFETY: lparam é o controle sendo pintado.
+            let id = unsafe { GetDlgCtrlID(HWND(lparam.0 as *mut std::ffi::c_void)) };
+            let (texto, fundo) = match id {
+                -2 => (COR_TEXTO_APAGADO, COR_FUNDO),
+                -5..=-3 => (COR_TEXTO, COR_SUPERFICIE),
+                _ => (COR_TEXTO, COR_FUNDO),
+            };
             // SAFETY: wparam é o HDC do controle sendo pintado.
             unsafe {
                 let hdc = windows::Win32::Graphics::Gdi::HDC(wparam.0 as *mut std::ffi::c_void);
-                SetTextColor(hdc, COLORREF(COR_TEXTO));
-                SetBkColor(hdc, COLORREF(COR_FUNDO));
+                SetTextColor(hdc, COLORREF(texto));
+                SetBkColor(hdc, COLORREF(fundo));
                 SetBkMode(hdc, TRANSPARENT);
             }
             if let Some(j) = janela() {
-                return LRESULT(j.pincel_fundo.0 as isize);
+                let pincel = if (-5..=-3).contains(&id) {
+                    j.pincel_superficie
+                } else {
+                    j.pincel_fundo
+                };
+                return LRESULT(pincel.0 as isize);
             }
             LRESULT(0)
         }
@@ -410,7 +424,7 @@ impl Janela {
             self.px(36),
             self.px(560),
             self.px(20),
-            -1,
+            -2,
             self.fonte_normal,
         );
     }

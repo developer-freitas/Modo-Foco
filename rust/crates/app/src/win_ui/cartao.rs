@@ -117,7 +117,7 @@ impl Janela {
             y,
             largura,
             altura,
-            -1,
+            -3,
             self.fonte_normal,
         );
         self.cartao_controles.push(painel);
@@ -129,7 +129,7 @@ impl Janela {
             y + self.px(14),
             largura - self.px(36),
             self.px(30),
-            -1,
+            -4,
             self.fonte_titulo,
         );
         self.cartao_controles.push(titulo_hwnd);
@@ -141,7 +141,7 @@ impl Janela {
             y + self.px(50),
             largura - self.px(36),
             altura_texto,
-            -1,
+            -5,
             self.fonte_normal,
         );
         self.cartao_controles.push(texto_hwnd);
@@ -152,7 +152,7 @@ impl Janela {
             let botao = self.criar_solto(
                 "BUTTON",
                 rotulo,
-                BS_PUSHBUTTON as u32 | WS_TABSTOP.0,
+                BS_OWNERDRAW as u32 | WS_TABSTOP.0,
                 bx,
                 y + altura - self.px(46),
                 largura_botao,

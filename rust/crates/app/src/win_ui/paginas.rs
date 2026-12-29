@@ -112,7 +112,7 @@ impl<'a> Construtor<'a> {
                 self.criar(
                     "BUTTON",
                     setinha_explicacao(aberta),
-                    BS_PUSHBUTTON as u32 | WS_TABSTOP.0,
+                    BS_OWNERDRAW as u32 | WS_TABSTOP.0,
                     self.x,
                     self.y,
                     self.px(24),
@@ -485,7 +485,7 @@ impl<'a> Construtor<'a> {
             self.criar(
                 "BUTTON",
                 &format!("{} {versao}", setinha_explicacao(aberta)),
-                BS_PUSHBUTTON as u32 | WS_TABSTOP.0,
+                BS_OWNERDRAW as u32 | WS_TABSTOP.0,
                 self.x,
                 self.y,
                 self.largura.min(self.px(420)),
@@ -504,7 +504,7 @@ impl<'a> Construtor<'a> {
                     self.criar(
                         "BUTTON",
                         &format!("{} {titulo}", setinha_explicacao(aberta_assunto)),
-                        BS_PUSHBUTTON as u32 | WS_TABSTOP.0,
+                        BS_OWNERDRAW as u32 | WS_TABSTOP.0,
                         self.x + self.px(18),
                         self.y,
                         (self.largura - self.px(18)).min(self.px(460)),

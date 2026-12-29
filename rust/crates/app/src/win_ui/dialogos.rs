@@ -54,6 +54,12 @@ extern "system" fn dialogo_wndproc(
             }
             LRESULT(0)
         }
+        WM_DRAWITEM => {
+            // SAFETY: lparam aponta para DRAWITEMSTRUCT vivo.
+            let desenho = unsafe { &*(lparam.0 as *const DRAWITEMSTRUCT) };
+            desenhar_botao(desenho);
+            LRESULT(1)
+        }
         WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX | WM_CTLCOLORBTN => {
             // SAFETY: wparam é o HDC do controle.
             unsafe {
@@ -227,7 +233,7 @@ pub(crate) fn dialogo_botoes(dono: HWND, titulo: &str, texto: &str, botoes: &[&s
             hwnd,
             "BUTTON",
             rotulo,
-            BS_PUSHBUTTON as u32 | WS_TABSTOP.0,
+            BS_OWNERDRAW as u32 | WS_TABSTOP.0,
             x,
             altura - 56,
             largura_botao,
@@ -272,7 +278,7 @@ pub(crate) fn dialogo_texto(dono: HWND, titulo: &str, rotulo: &str) -> Option<St
         hwnd,
         "BUTTON",
         "Criar",
-        BS_PUSHBUTTON as u32 | WS_TABSTOP.0,
+        BS_OWNERDRAW as u32 | WS_TABSTOP.0,
         18,
         96,
         130,
@@ -283,7 +289,7 @@ pub(crate) fn dialogo_texto(dono: HWND, titulo: &str, rotulo: &str) -> Option<St
         hwnd,
         "BUTTON",
         "Cancelar",
-        BS_PUSHBUTTON as u32 | WS_TABSTOP.0,
+        BS_OWNERDRAW as u32 | WS_TABSTOP.0,
         156,
         96,
         130,

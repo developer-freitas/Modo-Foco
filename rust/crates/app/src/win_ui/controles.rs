@@ -85,7 +85,7 @@ pub(crate) fn icone_aplicativo() -> Option<HICON> {
 }
 
 pub(crate) fn fonte(tamanho: i32, negrito: bool) -> HFONT {
-    let nome = largo("Segoe UI");
+    let nome = largo("Segoe UI Variable Text");
     // SAFETY: nome UTF-16 vivo durante a chamada; fonte nova do chamador.
     unsafe {
         CreateFontW(
@@ -331,11 +331,11 @@ impl<'a> Construtor<'a> {
     }
 
     pub(crate) fn botao(&mut self, texto: &str, id: i32, largura: i32) -> HWND {
-        let altura = self.px(30);
+        let altura = self.px(32);
         let hwnd = self.criar(
             "BUTTON",
             texto,
-            BS_PUSHBUTTON as u32 | WS_TABSTOP.0,
+            BS_OWNERDRAW as u32 | WS_TABSTOP.0,
             self.x,
             self.y,
             self.px(largura),
@@ -348,11 +348,11 @@ impl<'a> Construtor<'a> {
     }
 
     pub(crate) fn botao_em(&mut self, texto: &str, id: i32, x: i32, largura: i32) -> HWND {
-        let altura = self.px(30);
+        let altura = self.px(32);
         self.criar(
             "BUTTON",
             texto,
-            BS_PUSHBUTTON as u32 | WS_TABSTOP.0,
+            BS_OWNERDRAW as u32 | WS_TABSTOP.0,
             x,
             self.y,
             self.px(largura),
@@ -479,7 +479,7 @@ impl<'a> Construtor<'a> {
         self.criar(
             "BUTTON",
             &format!("{} {titulo}", setinha_explicacao(aberta)),
-            BS_PUSHBUTTON as u32 | WS_TABSTOP.0,
+            BS_OWNERDRAW as u32 | WS_TABSTOP.0,
             self.x,
             self.y,
             self.largura.min(self.px(420)),
@@ -527,38 +527,124 @@ pub(crate) fn altura_texto(texto: &str, largura_px: i32, escala: f32) -> i32 {
     ((linhas.max(1) as f32 * 19.0 + 4.0) * escala) as i32
 }
 
-/// Botão grande azul/vermelho e botões de perigo desenhados à mão.
+/// Botões desenhados à mão com a roupa do protótipo: superfície em
+/// camada, canto arredondado discreto, estados de passar o mouse,
+/// pressionado, desativado e anel de foco de teclado visível.
+/// Azul só na ação principal, vermelho só em DESATIVAR e perigo.
 pub(crate) fn desenhar_botao(desenho: &DRAWITEMSTRUCT) {
     use windows::Win32::Graphics::Gdi::{
-        DrawTextW, FillRect, SetBkMode, DT_CENTER, DT_SINGLELINE, DT_VCENTER,
+        CreatePen, DrawTextW, FillRect, RoundRect, SelectObject, SetBkMode,
+        DT_CENTER, DT_LEFT, DT_SINGLELINE, DT_VCENTER, PS_SOLID,
     };
+    // ODS_SELECTED, ODS_DISABLED, ODS_FOCUS, ODS_HOTLIGHT.
+    let estado = desenho.itemState.0;
+    let pressionado = estado & 0x0001 != 0;
+    let desativado = estado & 0x0004 != 0;
+    let com_foco = estado & 0x0010 != 0;
+    let sob_mouse = estado & 0x0040 != 0;
     let id = desenho.CtlID as i32;
-    let cor = if id == ID_TOGGLE {
+    let texto = texto_controle(desenho.hwndItem);
+    let (fundo, borda, cor_texto, esquerda) = if id == ID_TOGGLE {
         // Azul desativado, vermelho ativo: lido do texto do botão.
-        let texto = texto_controle(desenho.hwndItem);
-        if texto.starts_with("DESATIVAR") {
-            COR_VERMELHO
+        let (normal, hover, apertado) = if texto.starts_with("DESATIVAR") {
+            (COR_VERMELHO, COR_VERMELHO_HOVER, COR_VERMELHO_PRESSIONADO)
+        } else {
+            (COR_AZUL, COR_AZUL_HOVER, COR_AZUL_PRESSIONADO)
+        };
+        let cor = if pressionado {
+            apertado
+        } else if sob_mouse {
+            hover
+        } else {
+            normal
+        };
+        (cor, cor, 0x00ff_ffff, false)
+    } else if id == ID_CFG_LIMPAR || id == ID_CFG_DESINSTALAR {
+        let cor = if pressionado || sob_mouse {
+            COR_VERMELHO_PRESSIONADO
+        } else {
+            COR_PERIGO_FUNDO
+        };
+        (cor, COR_VERMELHO, COR_PERIGO_TEXTO, false)
+    } else if id == ID_CARTAO_1 {
+        let cor = if pressionado {
+            COR_AZUL_PRESSIONADO
+        } else if sob_mouse {
+            COR_AZUL_HOVER
         } else {
             COR_AZUL
-        }
+        };
+        (cor, cor, 0x00ff_ffff, false)
     } else {
-        COR_PAINEL
+        // Botão comum, explicação e setinha: superfície neutra.
+        let cor = if pressionado || sob_mouse {
+            COR_SUPERFICIE_HOVER
+        } else {
+            COR_SUPERFICIE_ALT
+        };
+        let esquerda = id >= ID_EXPLICACAO_BASE;
+        (cor, COR_BORDA, COR_TEXTO, esquerda)
+    };
+    let (fundo, cor_texto) = if desativado {
+        (COR_SUPERFICIE, COR_TEXTO_APAGADO)
+    } else {
+        (fundo, cor_texto)
     };
     // SAFETY: HDC e retângulo vivos da mensagem WM_DRAWITEM.
     unsafe {
-        let pincel = CreateSolidBrush(COLORREF(cor));
-        FillRect(desenho.hDC, &desenho.rcItem, pincel);
+        // Cantos fora do arredondado voltam ao fundo da janela.
+        let pincel_fundo = CreateSolidBrush(COLORREF(COR_FUNDO));
+        FillRect(desenho.hDC, &desenho.rcItem, pincel_fundo);
+        let _ = DeleteObject(pincel_fundo.into());
+        let pincel = CreateSolidBrush(COLORREF(fundo));
+        let caneta = CreatePen(PS_SOLID, 1, COLORREF(borda));
+        let pincel_antigo = SelectObject(desenho.hDC, pincel.into());
+        let caneta_antiga = SelectObject(desenho.hDC, caneta.into());
+        let raio = ((desenho.rcItem.bottom - desenho.rcItem.top) / 4).clamp(6, 16);
+        let _ = RoundRect(
+            desenho.hDC,
+            desenho.rcItem.left,
+            desenho.rcItem.top,
+            desenho.rcItem.right,
+            desenho.rcItem.bottom,
+            raio,
+            raio,
+        );
+        if com_foco {
+            // Anel de foco por dentro, sem depender só de cor do fundo.
+            let caneta_foco = CreatePen(PS_SOLID, 2, COLORREF(COR_FOCO));
+            let _ = SelectObject(desenho.hDC, caneta_foco.into());
+            let pincel_nulo = windows::Win32::Graphics::Gdi::GetStockObject(
+                windows::Win32::Graphics::Gdi::NULL_BRUSH,
+            );
+            let _ = SelectObject(desenho.hDC, pincel_nulo);
+            let _ = RoundRect(
+                desenho.hDC,
+                desenho.rcItem.left + 2,
+                desenho.rcItem.top + 2,
+                desenho.rcItem.right - 2,
+                desenho.rcItem.bottom - 2,
+                raio,
+                raio,
+            );
+            let _ = DeleteObject(caneta_foco.into());
+        }
+        let _ = SelectObject(desenho.hDC, pincel_antigo);
+        let _ = SelectObject(desenho.hDC, caneta_antiga);
         let _ = DeleteObject(pincel.into());
-        SetTextColor(desenho.hDC, COLORREF(0x00ff_ffff));
+        let _ = DeleteObject(caneta.into());
+        SetTextColor(desenho.hDC, COLORREF(cor_texto));
         SetBkMode(desenho.hDC, TRANSPARENT);
-        let texto = texto_controle(desenho.hwndItem);
         let mut texto_largo = largo(&texto);
         let mut rect = desenho.rcItem;
+        if esquerda {
+            rect.left += 10;
+        }
         DrawTextW(
             desenho.hDC,
             &mut texto_largo,
             &mut rect,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            if esquerda { DT_LEFT } else { DT_CENTER } | DT_VCENTER | DT_SINGLELINE,
         );
     }
 }

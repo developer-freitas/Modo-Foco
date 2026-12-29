@@ -45,7 +45,7 @@ pub(crate) use windows::Win32::UI::WindowsAndMessaging::{
     RegisterClassW, SendMessageW, SetTimer, SetWindowPos,
     SetForegroundWindow, SetWindowTextW, ShowWindow, TranslateMessage, WindowFromPoint,
     BS_AUTOCHECKBOX,
-    BS_AUTORADIOBUTTON, BS_OWNERDRAW, BS_PUSHBUTTON, CBN_SELCHANGE, CBS_DROPDOWNLIST, EN_CHANGE,
+    BS_AUTORADIOBUTTON, BS_OWNERDRAW, CBN_SELCHANGE, CBS_DROPDOWNLIST, EN_CHANGE,
     ES_AUTOHSCROLL, ES_LEFT, ES_MULTILINE, ES_READONLY, ES_WANTRETURN, HMENU,
     HICON, IDC_ARROW, LBS_EXTENDEDSEL, LBS_NOTIFY, MB_ICONERROR,
     MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK, MB_YESNO, MINMAXINFO, MSG, SC_MINIMIZE,
@@ -64,11 +64,24 @@ pub(crate) use crate::ponte::{linhas_status_cpu, EstadoPonte, Oferta};
 pub(crate) use crate::textos::{ABAS, AJUDA, NOVIDADES, SITE, VERSAO};
 pub(crate) use crate::validacao::{aceita_digitando, TipoCaixa};
 
-const COR_FUNDO: u32 = 0x0011_0d0d; // #0d1117 em COLORREF (BGR)
-const COR_TEXTO: u32 = 0x00f3_ede6;
-const COR_AZUL: u32 = 0x00eb_6f1f;
-const COR_VERMELHO: u32 = 0x0049_383d;
-const COR_PAINEL: u32 = 0x0022_1b16;
+// Paleta do protótipo visual aprovado (escuro, evolução do #0d1117
+// do Python), em COLORREF (BGR). Só roupa: nenhuma regra muda.
+const COR_FUNDO: u32 = 0x0017_110d; // #0d1117
+const COR_SUPERFICIE: u32 = 0x0022_1b16; // #161b22
+const COR_SUPERFICIE_ALT: u32 = 0x002c_221b; // #1b222c
+const COR_SUPERFICIE_HOVER: u32 = 0x0036_2a22; // #222a36
+const COR_BORDA: u32 = 0x0040_332a; // #2a3340
+const COR_TEXTO: u32 = 0x00f3_ede6; // #e6edf3
+const COR_TEXTO_APAGADO: u32 = 0x009e_948b; // #8b949e
+const COR_AZUL: u32 = 0x00eb_6f1f; // #1f6feb
+const COR_AZUL_HOVER: u32 = 0x00fd_8b38; // #388bfd
+const COR_AZUL_PRESSIONADO: u32 = 0x00c8_5c1a; // #1a5cc8
+const COR_VERMELHO: u32 = 0x0033_36da; // #da3633
+const COR_VERMELHO_HOVER: u32 = 0x0049_51f8; // #f85149
+const COR_VERMELHO_PRESSIONADO: u32 = 0x0024_23b6; // #b62324
+const COR_PERIGO_FUNDO: u32 = 0x0019_1931; // #311919
+const COR_PERIGO_TEXTO: u32 = 0x0092_94ff; // #ff9492
+const COR_FOCO: u32 = 0x00ff_a658; // #58a6ff
 
 const ID_ABAS: i32 = 100;
 const ID_TOGGLE: i32 = 101;
@@ -169,6 +182,7 @@ pub(crate) struct Janela {
     fonte_titulo: HFONT,
     fonte_botao_grande: HFONT,
     pincel_fundo: HBRUSH,
+    pincel_superficie: HBRUSH,
     controles_abas: HWND,
     /// Controles de cada aba com a posição base (sem rolagem).
     paginas: [Vec<(HWND, RECT)>; 7],

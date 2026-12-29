@@ -45,7 +45,7 @@ fn dado_novo_conferido(nome: &str, caminho_novo: &Path, foco_ativo: bool) -> boo
     if nome == "estado.json" && !foco_ativo && !caminho_novo.exists() { return true; }
     if !caminho_novo.is_file() { return false; }
     match std::fs::read_to_string(caminho_novo) {
-        Ok(texto) if nome.ends_with(".json") => serde_json::from_str::<serde_json::Value>(&texto).map(|v| v.is_object()).unwrap_or(false),
+        Ok(texto) if nome.ends_with(".json") => crate::config::json_objeto_de_texto(&texto).is_some(),
         Ok(_) => true,
         Err(_) => false,
     }

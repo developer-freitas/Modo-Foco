@@ -19,7 +19,9 @@ use modo_foco_core::catalog::{
     aplicativos_conhecidos_perfil, default_profiles, dependencies_of,
     priority_level, with_dependencies,
 };
-use modo_foco_core::config::{comportamento_janela, estado_para_retomar, migrar_config};
+use modo_foco_core::config::{
+    comportamento_janela, estado_para_retomar, json_de_texto, json_objeto_de_texto, migrar_config,
+};
 use modo_foco_core::profiles::{linked_levels, migrate_priority_data};
 use modo_foco_core::data::{GAME_EXES, VERSION};
 use modo_foco_core::export_import::{
@@ -127,8 +129,9 @@ pub(crate) fn data_hora_local(epoch: f64) -> String {
 /// (quem chama usa o padrão, igual ao Python).
 pub(crate) fn ler_json_objeto(caminho: &Path) -> Option<Value> {
     let texto = std::fs::read_to_string(caminho).ok()?;
-    let valor: Value = serde_json::from_str(&texto).ok()?;
-    valor.is_object().then_some(valor)
+    // BOM tolerado: arquivo gravado por PowerShell/Bloco de Notas
+    // nao pode fazer perfil e configuracao cairem no padrao.
+    json_objeto_de_texto(&texto)
 }
 
 /// Grava JSON legível de forma atômica (temporário + troca), para uma
@@ -1733,8 +1736,8 @@ impl EstadoPonte {
         }
         let texto = std::fs::read_to_string(caminho)
             .map_err(|_| "Não consegui ler esse arquivo.".to_string())?;
-        let dados: Value = serde_json::from_str(&texto)
-            .map_err(|_| "Esse arquivo não é um perfil do Modo Foco.".to_string())?;
+        let dados: Value = json_de_texto(&texto)
+            .ok_or_else(|| "Esse arquivo não é um perfil do Modo Foco.".to_string())?;
         let foco_existentes: BTreeSet<String> =
             self.perfis.iter().map(|(n, _)| n.clone()).collect();
         let prio_existentes: BTreeSet<String> =

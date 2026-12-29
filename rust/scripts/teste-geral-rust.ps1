@@ -144,11 +144,64 @@ function LerJson($nome) {
   }
   return $null
 }
+
+# Grava JSON SEM BOM, igual ao Python (utf-8 puro). Set-Content
+# -Encoding UTF8 no PowerShell 5.1 grava BOM, e BOM derrubava a
+# leitura inteira no Rust: perfil/configuracao caiam no padrao em
+# silencio e limitador/afinidade/disco nunca ligavam (2026-12-29).
+function GravarJsonSemBom($nome, $objeto) {
+  $texto = $objeto | ConvertTo-Json -Depth 20
+  [IO.File]::WriteAllText((Join-Path $dados $nome), $texto, (New-Object Text.UTF8Encoding($false)))
+}
 $perfisAntes = LerJson "perfis.json"
 $configAntes = LerJson "configuracoes.json"
 $nomesAntes = if ($perfisAntes) { @($perfisAntes.PSObject.Properties.Name) } else { @("(padroes do aplicativo)") }
 $selecionadoAntes = if ($configAntes -and $configAntes.perfil_foco_selecionado) { $configAntes.perfil_foco_selecionado } else { "(nenhum salvo)" }
 Log "Antes: perfis [$($nomesAntes -join ', ')] selecionado: $selecionadoAntes"
+
+# Residuo de rodada anterior interrompida (perfil temporario salvo e
+# selecionado, combinacao de teste forcada): limpa ANTES do backup,
+# para a restauracao byte a byte voltar ao estado limpo, nao ao
+# residuo. Sem isso o teste "restaurava" o proprio lixo e o veredito
+# de restauracao falhava sem explicar. Limpar aqui nao e abortar:
+# loga o motivo, limpa e segue na mesma rodada.
+$perfilResiduo = "Teste geral Rust (temporario)"
+$temResiduo = ($perfisAntes -and $perfisAntes.PSObject.Properties[$perfilResiduo]) -or
+  ($configAntes -and $configAntes.perfil_foco_selecionado -eq $perfilResiduo)
+if ($temResiduo) {
+  Log "Residuo de rodada anterior detectado (perfil temporario presente ou selecionado): limpando antes de comecar."
+  if ($perfisAntes -and $perfisAntes.PSObject.Properties[$perfilResiduo]) {
+    $perfisAntes.PSObject.Properties.Remove($perfilResiduo)
+    GravarJsonSemBom "perfis.json" $perfisAntes
+  }
+  if ($configAntes) {
+    $voltaPara = if ($perfisAntes -and $perfisAntes.PSObject.Properties["Estudo"]) { "Estudo" }
+      elseif ($perfisAntes) { @($perfisAntes.PSObject.Properties.Name)[0] } else { $null }
+    if ($voltaPara) { $configAntes.perfil_foco_selecionado = $voltaPara }
+    $configAntes.limitador_cpu_ligado = $false
+    $configAntes.afinidade_ligada = $false
+    $configAntes.prioridade_disco_ligada = $false
+    $configAntes.limitador_cpu_gatilho_seg = 3
+    GravarJsonSemBom "configuracoes.json" $configAntes
+  }
+  # Backup refeito sobre o estado limpo.
+  foreach ($nome in $arquivos) {
+    $caminho = Join-Path $dados $nome
+    $backup[$nome] = if (Test-Path -LiteralPath $caminho) { [IO.File]::ReadAllBytes($caminho) } else { $null }
+    Log "Depois da limpeza: $nome hash $(HashBytes $backup[$nome])"
+  }
+  $perfisAntes = LerJson "perfis.json"
+  $configAntes = LerJson "configuracoes.json"
+  $nomesAntes = if ($perfisAntes) { @($perfisAntes.PSObject.Properties.Name) } else { @("(padroes do aplicativo)") }
+  $selecionadoAntes = if ($configAntes -and $configAntes.perfil_foco_selecionado) { $configAntes.perfil_foco_selecionado } else { "(nenhum salvo)" }
+  Log "Estado limpo: perfis [$($nomesAntes -join ', ')] selecionado: $selecionadoAntes"
+  if (($perfisAntes -and $perfisAntes.PSObject.Properties[$perfilResiduo]) -or
+      ($configAntes -and $configAntes.perfil_foco_selecionado -eq $perfilResiduo)) {
+    Veredito "precondicao" $false "nao consegui limpar o residuo da rodada anterior; abortando limpo, sem ativar nada. Feche o Modo Foco e rode de novo."
+    if (-not $SemAbrirLog) { Start-Process notepad.exe $log }
+    exit 1
+  }
+}
 
 $conhecidos = @(
   "adobe desktop service.exe",
@@ -281,7 +334,7 @@ try {
   $perfis = if ($perfisAntes) { $perfisAntes } else { [PSCustomObject]@{} }
   if ($perfis.PSObject.Properties[$perfilTeste]) { $perfis.PSObject.Properties.Remove($perfilTeste) }
   $perfis | Add-Member -NotePropertyName $perfilTeste -NotePropertyValue $permitidos
-  $perfis | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $dados "perfis.json") -Encoding UTF8
+  GravarJsonSemBom "perfis.json" $perfis
   $config = if ($configAntes) { $configAntes } else { [PSCustomObject]@{} }
   $ajustes = [ordered]@{
     perfil_foco_selecionado = $perfilTeste
@@ -312,10 +365,11 @@ try {
       if ($config.vinculos_processo.PSObject.Properties[$exe]) { $config.vinculos_processo.PSObject.Properties.Remove($exe) }
     }
   }
-  $config | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $dados "configuracoes.json") -Encoding UTF8
+  GravarJsonSemBom "configuracoes.json" $config
   Log "Combinacao de teste: perfil temporario permite todo conhecido menos spotify.exe descartavel; limitador 6,25% espera 0; afinidade 2 nucleos; disco ligado; valvula ligada limite 10%."
 
   # Processos descartaveis.
+  Log "Criando processos descartaveis (conhecido falso, sentinela e queimadores)..."
   Copy-Item "$env:SystemRoot\System32\PING.EXE" (Join-Path $temp "spotify.exe")
   Copy-Item "$env:SystemRoot\System32\PING.EXE" (Join-Path $temp "desconhecido-sentinela.exe")
   $conhecido = Start-Process (Join-Path $temp "spotify.exe") -ArgumentList "-t","127.0.0.1" -WindowStyle Hidden -PassThru
@@ -328,39 +382,103 @@ try {
   $queimadores = @()
   if ($node) {
     Copy-Item $node (Join-Path $temp "teste-desconhecido.exe")
+    Copy-Item $node (Join-Path $temp "teste-lancador.exe")
     # Queimador PESADO: 4 threads por copia (~25% da maquina cada uma
     # antes do foco, teto de 6,25%), para a queda ser provavel. Um
     # thread so ja nasce em 6,3% (1 de 16 logicos), colado no teto, e
-    # nao prova nada. Lancado via WMI para NAO ser filho do terminal:
-    # filho de aplicativo permitido (ex.: VS Code do terminal
-    # integrado) e ajudante do perfil e, corretamente, nao e
-    # limitado nem ajustado - foi o que escondeu disco/afinidade na
-    # rodada de 2026-12-29.
-    $scriptQueimador = "const {Worker}=require('worker_threads'); for(let i=0;i<4;i++) new Worker('while(true){}',{eval:true}); setInterval(()=>{},1000);"
+    # nao prova nada.
+    # Lancamento ORFAO, como o Python provava (subprocess direto, pai
+    # de usuario): um lancador descartavel abre o queimador destacado
+    # e sai na hora. O queimador fica sem pai vivo, na sessao e na
+    # conta do usuario, fora do perfil e fora do sistema - exatamente
+    # o desconhecido que limitador/disco/afinidade devem pegar.
+    # NAO lancar via WMI: WmiPrvSE cria como SYSTEM na sessao 0, filho
+    # de svchost/services.exe, e as camadas de protecao mandam nao
+    # tocar - foi o que ignorou o queimador inteiro na rodada de
+    # 2026-12-29 00:16 (25% antes e durante, disco 2, mascara cheia).
+    # NAO lancar direto do terminal: filho de aplicativo permitido
+    # (ex.: VS Code do terminal integrado) e ajudante do perfil e,
+    # corretamente, nao e limitado nem ajustado.
+    Set-Content -LiteralPath (Join-Path $temp "queimador.js") -Encoding ASCII -Value @"
+const { Worker } = require('worker_threads');
+for (let i = 0; i < 4; i++) new Worker('while(true){}', { eval: true });
+setInterval(() => {}, 1000);
+"@
+    # O lancador grava o pid em arquivo e sai. NAO usar
+    # Start-Process -Wait com -RedirectStandardOutput aqui: o
+    # queimador destacado herda o pipe da saida e o -Wait fica
+    # esperando o pipe fechar para sempre (travamento de
+    # 2026-12-29 00:23, log parado apos a combinacao de teste).
+    Set-Content -LiteralPath (Join-Path $temp "lancador.js") -Encoding ASCII -Value @"
+const { spawn } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+const filho = spawn(path.join(__dirname, 'teste-desconhecido.exe'),
+  [path.join(__dirname, 'queimador.js')],
+  { detached: true, stdio: 'ignore', windowsHide: true });
+fs.writeFileSync(process.argv[2], String(filho.pid));
+filho.unref();
+process.exit(0);
+"@
     foreach ($i in 1..3) {
+      $saidaLancador = Join-Path $temp "lancador-$i.txt"
+      Log "Criando queimador $i de 3 pelo lancador descartavel..."
+      $lancador = Start-Process (Join-Path $temp "teste-lancador.exe") `
+        -ArgumentList @((Join-Path $temp "lancador.js"), $saidaLancador) `
+        -WindowStyle Hidden -PassThru
       $pidQueimador = $null
-      try {
-        $linha = '"' + (Join-Path $temp "teste-desconhecido.exe") + '" -e "' + $scriptQueimador + '"'
-        $criado = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $linha }
-        if ($criado.ReturnValue -eq 0) { $pidQueimador = [int]$criado.ProcessId }
-      } catch { $pidQueimador = $null }
-      if (-not $pidQueimador) {
-        Log "WMI nao lancou o queimador $i; usando Start-Process (pode virar ajudante do perfil)."
-        $q = Start-Process (Join-Path $temp "teste-desconhecido.exe") -ArgumentList "-e",$scriptQueimador -WindowStyle Hidden -PassThru
-        $pidQueimador = $q.Id
+      $criou = Esperar {
+        if (-not (Test-Path -LiteralPath $saidaLancador)) { return $false }
+        $textoPid = (Get-Content -LiteralPath $saidaLancador -Raw -ErrorAction SilentlyContinue)
+        if (-not $textoPid -or $textoPid.Trim() -notmatch '^\d+$') { return $false }
+        $script:pidLido = [int]$textoPid.Trim()
+        return (Vivo $script:pidLido)
+      } 10
+      if ($criou) { $pidQueimador = $script:pidLido }
+      if (-not $criou -or -not $pidQueimador) {
+        throw "lancador nao criou o queimador $i em 10s (arquivo de pid: '$saidaLancador'); abortando antes de ativar, nada foi fechado e a configuracao sera restaurada."
       }
+      Log "Queimador $i criado: pid $pidQueimador."
       $queimadores += $pidQueimador; $descartaveis += $pidQueimador
     }
+    Start-Sleep -Seconds 1
+    # Conferencia da cadeia ANTES de ativar: pai de sistema ou de
+    # perfil invalida a prova, entao aborta com motivo claro em vez
+    # de rodar e logar NAO PASSOU enganoso. Pai que ja saiu (orfao) e
+    # o desenho certo. Pid de pai reutilizado por processo criado
+    # DEPOIS do queimador nao e pai de verdade: para a subida ai.
+    $paisSistema = @("services.exe","svchost.exe","wmiprvse.exe","wininit.exe",
+      "winlogon.exe","lsass.exe","csrss.exe","smss.exe","system","registry",
+      "spoolsv.exe","audiodg.exe","dwm.exe","fontdrvhost.exe","sihost.exe",
+      "taskhostw.exe","runtimebroker.exe","searchhost.exe",
+      "shellexperiencehost.exe","startmenuexperiencehost.exe",
+      "applicationframehost.exe","ctfmon.exe","conhost.exe")
     foreach ($id in $queimadores) {
-      $cadeia = @(); $atual = $id
-      foreach ($passo in 1..6) {
+      $cadeia = @(); $atual = $id; $nascimentoFilho = $null; $problema = $null
+      foreach ($passo in 1..8) {
         $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$atual" -ErrorAction SilentlyContinue
-        if (-not $proc) { break }
+        if (-not $proc) { $cadeia += "(pai ja saiu: orfao)"; break }
+        if ($nascimentoFilho -and $proc.CreationDate -gt $nascimentoFilho) {
+          $cadeia += "(pid do pai reutilizado depois: orfao)"; break
+        }
         $cadeia += "$($proc.Name)($atual)"
+        if ($passo -eq 1) {
+          if ($proc.SessionId -eq 0) { $problema = "queimador na sessao 0 (sistema)" }
+        } else {
+          $nomePai = $proc.Name.ToLowerInvariant()
+          if ($paisSistema -contains $nomePai) { $problema = "pai de sistema na cadeia: $($proc.Name)" }
+          elseif ($conhecidos -contains $nomePai) { $problema = "pai conhecido/perfil na cadeia: $($proc.Name) (ajudante do perfil nao e limitado, corretamente)" }
+        }
+        if ($problema) { break }
         if (-not $proc.ParentProcessId -or $proc.ParentProcessId -eq $atual) { break }
+        $nascimentoFilho = $proc.CreationDate
         $atual = [int]$proc.ParentProcessId
       }
       Log "Queimador $id, cadeia de pais: $($cadeia -join ' <- ')"
+      if ($problema) {
+        Veredito "precondicao do queimador" $false "$problema; abortando antes de ativar, nada foi fechado e a configuracao sera restaurada."
+        throw "queimador $id invalido para a prova: $problema"
+      }
     }
   } else { Log "Node nao encontrado: queimadores de CPU nao criados." }
   Start-Sleep -Seconds 2
@@ -376,6 +494,7 @@ try {
     }
     return $resultado
   }
+  Log "Medindo CPU dos queimadores antes do foco (3s)..."
   $cpuAntes = if ($queimadores.Count) { MedirCpu $queimadores 3 } else { @{} }
   foreach ($id in $queimadores) { Log "Queimador $id antes do foco: $([Math]::Round($cpuAntes[$id],2))% de todo o processador" }
   $discoAntes = if ($queimadores.Count) { [AjudaTeste]::PrioridadeDisco($queimadores[0]) } else { -99 }
@@ -383,6 +502,7 @@ try {
   Log "Antes do foco: disco do queimador $discoAntes (2 = normal), mascara de afinidade $afinidadeAntes"
 
   # Abre o Rust real e ativa pelo atalho global.
+  Log "Abrindo o Modo Foco Rust de teste..."
   Get-Process -Name "ModoFoco" -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Executavel } | Stop-Process -Force -ErrorAction SilentlyContinue
   $app = Start-Process $Executavel -PassThru
   $abriu = Esperar { Vivo $app.Id } 10
@@ -409,6 +529,7 @@ try {
   $estado = LerJson "estado.json"
   Veredito "ativar foco" $focoAtivado "estado.json criado: $focoAtivado"
   if ($estado -and $estado.closed_paths) { Log "Fechados anotados para reabrir: $($estado.closed_paths -join '; ')" }
+  if ($estado -and $estado.allowed) { Log "Permitidos lidos pelo aplicativo: $(@($estado.allowed).Count) (perfil de teste tem $($permitidos.Count)); modbusdrv permitido: $(@($estado.allowed) -contains 'modbusdrv.exe')" }
 
   $conhecidoFechou = Esperar { -not (Vivo $conhecido.Id) } 10
   Veredito "conhecido fora do perfil fecha" $conhecidoFechou "spotify.exe descartavel (pid $($conhecido.Id)) vivo depois de ativar: $(Vivo $conhecido.Id)"

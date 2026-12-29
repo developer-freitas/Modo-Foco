@@ -105,7 +105,7 @@ jobs:
         if: steps.existe.outputs.existe == 'nao'
         shell: pwsh
         run: |
-          $proibido = 'teste-limitador|teste-perfil|test_modo_foco'
+          $proibido = 'teste-limitador|teste-perfil|teste-assistente|teste-valvula|teste-tudo|test_modo_foco'
           $naPasta = Get-ChildItem dist/interno/ModoFoco -Recurse -File |
             Where-Object { $_.Name -match $proibido }
           if ($naPasta) { throw "Arquivo de teste no pacote: $($naPasta.FullName -join ', ')" }
@@ -141,7 +141,7 @@ jobs:
           ## O que mudou
           ${{ github.event.head_commit.message }}
 
-          Baixe o ModoFoco.zip abaixo, extraia e abra o ModoFoco.exe ou pela pagina do projeto. E um arquivo so: as pecas internas moram na pasta de dados do usuario do Windows, junto dos perfis. Quem ja tem o Modo Foco recebe a oferta de atualizar ao abrir, com os perfis preservados.
+          Baixe o ModoFoco.exe abaixo e abra, sem extrair nada, ou baixe pela pagina do projeto. E um arquivo so: as pecas internas moram na pasta de dados do usuario do Windows, junto dos perfis. Quem ja tem o Modo Foco recebe a oferta de atualizar ao abrir, com os perfis preservados.
           "@
           gh release create "v${{ steps.versao.outputs.versao }}" dist/ModoFoco.zip dist/ModoFoco.exe --title "Modo Foco v${{ steps.versao.outputs.versao }}" --notes $notas
 

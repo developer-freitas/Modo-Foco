@@ -195,6 +195,7 @@ mod paginas;
 pub(crate) use controles::*;
 pub(crate) use dialogos::*;
 pub(crate) use dialogos_fluxos::*;
+#[allow(unused_imports)]
 pub(crate) use janela::*;
 
 /// Tipo de caixa visual desenhada pelo WM_PAINT da janela principal,

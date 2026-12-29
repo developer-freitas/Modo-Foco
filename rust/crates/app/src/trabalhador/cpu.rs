@@ -52,6 +52,7 @@ impl Trabalhador {
             for job in self.jobs.values() {
                 job.zerar();
             }
+            self.teto_aplicado.clear();
             if !self.inativo_enviado {
                 self.historico.marcar_inativos();
                 self.enviar_limitados(Vec::new());
@@ -196,6 +197,7 @@ impl Trabalhador {
         for (chave, job) in &self.jobs {
             if !limitar_set.contains(chave) {
                 job.zerar();
+                self.teto_aplicado.remove(chave);
             }
         }
         self.falhou_job.retain(|pid| by_pid.contains_key(pid));
@@ -214,15 +216,23 @@ impl Trabalhador {
                     }
                 }
             }
-            let job = &self.jobs[chave];
-            if !job.definir_teto_percentual(Some(teto_efetivo_percent(teto))) {
-                marcar_recusa(&mut status, nome);
-                continue;
+            // Redefinir o teto a cada ciclo (0,25s) reinicia a
+            // contabilidade do Job Object e a media escapa do limite
+            // (medido na Jolyne em 29/12: 7,9% com teto de 6,25%).
+            // So envia quando o valor muda.
+            let efetivo = teto_efetivo_percent(teto);
+            if self.teto_aplicado.get(chave).copied() != Some(efetivo) {
+                let job = &self.jobs[chave];
+                if !job.definir_teto_percentual(Some(efetivo)) {
+                    marcar_recusa(&mut status, nome);
+                    continue;
+                }
+                self.teto_aplicado.insert(chave.clone(), efetivo);
             }
             let dentro = self.job_pids.entry(chave.clone()).or_default();
             for pid in pids {
                 if !dentro.contains(pid) && !self.falhou_job.contains(pid) {
-                    if job.adicionar(*pid) {
+                    if self.jobs[chave].adicionar(*pid) {
                         dentro.insert(*pid);
                     } else {
                         // Já em outro job incompatível: não briga de novo.

@@ -1,8 +1,7 @@
-//! Modo Foco v2 — migração Python -> Rust. A tela é o front end React
-//! embutido, servido pelo host WebView2 (`web_host.rs`, tao + wry) e
-//! ligado à ponte real; a janela Win32 antiga (`win_ui`) continua no
-//! código, sem ser a que abre. Mesmos arquivos de dados do Python
-//! v1.14, em `%APPDATA%\ModoFoco`.
+//! Modo Foco v2 — migração Python -> Rust. A tela é o front end Win32
+//! nativo puro (`win_ui/`, GDI com duplo buffer, zero WebView2/React/tao/wry),
+//! remontagem fiel da interface do Python v1.14.0.43 e ligado à ponte
+//! real. Mesmos arquivos de dados do Python, em `%APPDATA%\ModoFoco`.
 //!
 //! Fora do Windows não há o que mostrar: o binário imprime um aviso e
 //! sai. Núcleo, ponte e trabalhadora compilam (e testam) em qualquer
@@ -13,6 +12,8 @@
 #[cfg_attr(not(windows), allow(dead_code))]
 mod atualizacao;
 #[cfg_attr(not(windows), allow(dead_code))]
+mod exibicao;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod ponte;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod textos;
@@ -21,14 +22,8 @@ mod trabalhador;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod validacao;
 
-// Janela antiga: fica no código (diálogos e confirmações dela são
-// reusados pelo host), mas quem abre é o web_host.
 #[cfg(windows)]
-#[allow(dead_code)]
 mod win_ui;
-
-#[cfg(windows)]
-mod web_host;
 
 fn main() {
     #[cfg(windows)]
@@ -42,7 +37,10 @@ fn main() {
             }
             return;
         };
-        if let Err(erro) = web_host::executar() {
+        win_ui::diagnostico("inicio", &format!("versao {}", textos::VERSAO));
+        win_ui::instalar_registro_de_panico();
+        if let Err(erro) = win_ui::executar() {
+            win_ui::diagnostico("erro fatal", &erro);
             // Sem console (windows_subsystem): o erro vai para uma
             // caixinha simples, em português de usuário.
             win_ui::avisar_erro(&erro);
@@ -51,9 +49,9 @@ fn main() {
     #[cfg(not(windows))]
     {
         println!(
-            "Modo Foco v{}: a interface é WebView2 e só roda no \
-             Windows. Neste sistema o binário é só um aviso; núcleo, \
-             ponte e trabalhadora estão na crate para compilar e testar.",
+            "Modo Foco v{}: a interface Win32 só roda no Windows. Neste \
+             sistema o binário é só um aviso; núcleo, ponte e trabalhadora \
+             estão na crate para compilar e testar.",
             textos::VERSAO
         );
     }

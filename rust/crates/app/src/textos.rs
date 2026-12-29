@@ -16,6 +16,7 @@ pub const ABAS: [&str; 7] = [
     "Ajuda",
 ];
 
+#[allow(dead_code)]
 pub fn titulo_explicacao(chave: &str) -> Option<&'static str> {
     TITULOS_EXPLICACOES
         .iter()

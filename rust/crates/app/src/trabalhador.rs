@@ -47,23 +47,39 @@ pub enum ComandoTrabalhador {
     Parar,
 }
 
-pub fn iniciar(comandos: Receiver<ComandoTrabalhador>, eventos: Sender<EventoTrabalhador>) {
+pub fn iniciar(comandos: Receiver<ComandoTrabalhador>, eventos: Sender<EventoTrabalhador>) -> bool {
     std::thread::Builder::new()
         .name("modo-foco-trabalhador".to_string())
         .spawn(move || {
             let mut trabalhador = Trabalhador::novo(eventos);
             loop {
                 match comandos.recv_timeout(Duration::from_millis(200)) {
-                    Ok(ComandoTrabalhador::Config(cfg)) => trabalhador.receber_config(*cfg),
+                    Ok(ComandoTrabalhador::Config(cfg)) => {
+                        // Panico num passo nao mata a vigilancia inteira:
+                        // registra e segue com o estado anterior.
+                        let r = std::panic::catch_unwind(
+                            std::panic::AssertUnwindSafe(|| trabalhador.receber_config(*cfg)),
+                        );
+                        if r.is_err() {
+                            trabalhador.enviar(EventoTrabalhador::Registro(
+                                "Vigilância: erro interno ao receber configuração; segui com a anterior.".to_string()));
+                        }
+                    }
                     Ok(ComandoTrabalhador::Parar) => break,
                     Err(RecvTimeoutError::Timeout) => {}
                     Err(RecvTimeoutError::Disconnected) => break,
                 }
-                trabalhador.ciclo();
+                let r = std::panic::catch_unwind(
+                    std::panic::AssertUnwindSafe(|| trabalhador.ciclo()),
+                );
+                if r.is_err() {
+                    trabalhador.enviar(EventoTrabalhador::Registro(
+                        "Vigilância: erro interno num ciclo; o próximo ciclo tenta de novo.".to_string()));
+                }
             }
             trabalhador.restaurar_tudo();
         })
-        .ok();
+        .is_ok()
 }
 
 struct Trabalhador {
@@ -76,6 +92,7 @@ struct Trabalhador {
     teto_atual: f64,
     espera_atual: i64,
     jobs: HashMap<String, JobCpu>,
+    teto_aplicado: HashMap<String, f64>,
     job_pids: HashMap<String, BTreeSet<u32>>,
     falhou_job: HashSet<u32>,
     historico: HistoricoLimitadosCpu,
@@ -123,6 +140,7 @@ impl Trabalhador {
             teto_atual: 0.0,
             espera_atual: -1,
             jobs: HashMap::new(),
+            teto_aplicado: HashMap::new(),
             job_pids: HashMap::new(),
             falhou_job: HashSet::new(),
             historico: HistoricoLimitadosCpu::default(),
@@ -180,6 +198,7 @@ impl Trabalhador {
             job.zerar();
         }
         self.jobs.clear();
+        self.teto_aplicado.clear();
         self.job_pids.clear();
         self.falhou_job.clear();
         self.gatilho = None;
@@ -196,6 +215,7 @@ impl Trabalhador {
             job.zerar();
         }
         self.jobs.clear();
+        self.teto_aplicado.clear();
         self.restaurar_fundo();
     }
 

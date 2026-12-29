@@ -190,7 +190,7 @@ mod imp {
         // A thread avisa o HWND assim que a janela existe (0 se falhou);
         // esperar aqui garante que derrubar a Bandeja logo em seguida ja
         // tem janela para fechar.
-        match espera_pronto.recv() {
+        match espera_pronto.recv_timeout(std::time::Duration::from_secs(3)) {
             Ok(hwnd) if hwnd != 0 => Some((Bandeja { hwnd }, receptor)),
             _ => {
                 limpar_remetente();
@@ -449,7 +449,7 @@ mod imp {
         if thread.is_err() {
             return None;
         }
-        match espera_pronto.recv() {
+        match espera_pronto.recv_timeout(std::time::Duration::from_secs(3)) {
             Ok(thread_id) if thread_id != 0 => Some((AtalhoGlobal { thread_id }, receptor)),
             _ => None,
         }

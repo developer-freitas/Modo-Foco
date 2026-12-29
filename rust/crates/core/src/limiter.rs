@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 pub const CPU_MIN_PERCENT: f64 = 0.1;
 pub const CPU_MAX_PERCENT: f64 = 100.0;
 pub const CPU_PERCENT_AVISO: f64 = 1.0;
-pub const CPU_COMPENSACAO: f64 = 0.08;
+pub const CPU_COMPENSACAO: f64 = 0.08; // com o teto enviado uma vez so, a media cola ~3% acima do efetivo (Jolyne, 29/12)
 pub const CPU_TETO_EFETIVO_PISO: f64 = 0.5;
 pub const CPU_TRIGGER_MAX_SECONDS: i64 = 30;
 

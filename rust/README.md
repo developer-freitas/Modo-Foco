@@ -45,9 +45,17 @@ Gerar o executável:
   release). O ícone é gerado do `modo_foco.ico.b64` da raiz do
   repositório, por isso o `.ico` não fica versionado aqui.
 
-Neste ambiente Linux não há mingw para linkar o `.exe`; a conferência
-para Windows é `cargo check` no alvo `x86_64-pc-windows-gnu`, sem
-warnings. Linkar e rodar é no Windows/CI.
+O front end fica em `crates/app/src/win_ui/` (GDI puro com duplo buffer,
+`DrawTextW` para medir todo texto, caixas de texto nativas só para
+digitar). O ícone é embutido pelo `build.rs` da crate `app`: ele gera o
+`.ico` a partir do `modo_foco.ico.b64` e compila `resources/modo_foco.rc`
+com o `rc.exe` do Windows SDK (MSVC) ou com o `windres` (GNU). Sem nenhum
+dos dois o executável compila e roda, só sem o ícone na janela.
+
+Fora do Windows, a conferência é `cargo check` nos alvos
+`x86_64-pc-windows-gnu` e `x86_64-pc-windows-msvc`, sem warnings. Para
+linkar um `.exe` no Linux é preciso um toolchain mingw (ex.: llvm-mingw)
+e o alvo GNU instalado; rodar é só no Windows.
 
 ## Estado honesto
 

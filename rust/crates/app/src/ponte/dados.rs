@@ -208,6 +208,7 @@ pub(crate) fn mascara_fundo(nucleos_fundo: i64, fisicos: u32, logicos: u32) -> u
 
 
 /// Nome de arquivo sugerido ao exportar um perfil separado.
+#[allow(dead_code)]
 pub fn nome_arquivo_exportacao(tipo: &str, nome: &str) -> String {
     nome_arquivo_perfil(tipo, nome)
 }

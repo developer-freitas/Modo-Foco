@@ -120,6 +120,7 @@ impl EstadoPonte {
     // ---- lista de aplicativos ------------------------------------
 
     /// Grupos conhecidos rodando agora, com marcação e travamento.
+    #[allow(dead_code)]
     pub fn listar_aplicativos(&self) -> Vec<LinhaAplicativo> {
         let (processos, janelas, meu_pid, pai_pid) = foto_processos();
         let grupos = group_apps(&processos, &janelas, meu_pid, pai_pid);
@@ -137,6 +138,15 @@ impl EstadoPonte {
                 marcado: self.marcados.contains(&g.lower),
                 travado: travados.contains(&g.lower) && !self.marcados.contains(&g.lower),
                 filhos: linhas_filhos(g, grupos),
+                editora: if g.path.is_empty() {
+                    String::new()
+                } else {
+                    modo_foco_win::editora_de(&g.path)
+                },
+                janela: g.has_window,
+                webview: g.is_webview,
+                orfa: g.is_webview && g.orphan,
+                partes: g.pids.len(),
             })
             .collect()
     }
@@ -386,15 +396,20 @@ impl EstadoPonte {
 
     /// Aplica agora os níveis marcados nos aplicativos rodando
     /// (botão manual; sem foco também funciona).
-    pub fn aplicar_prioridade_agora(&mut self, marcados: &BTreeMap<String, String>) {
+    /// Devolve (partes aplicadas, partes recusadas pelo Windows) para a
+    /// mensagem da tela, igual ao Python.
+    pub fn aplicar_prioridade_agora(&mut self, marcados: &BTreeMap<String, String>) -> (usize, usize) {
         let (processos, _, _, _) = foto_processos();
         let mut aplicados = 0usize;
+        let mut recusados = 0usize;
         for processo in &processos {
             if let Some(nivel) = marcados.get(&processo.lower) {
                 if let Some(classe) = priority_level(nivel) {
                     if let Some(prioridade) = PrioridadeProcesso::de_valor(classe) {
                         if modo_foco_win::definir_prioridade_processo(processo.pid, prioridade) {
                             aplicados += 1;
+                        } else {
+                            recusados += 1;
                         }
                     }
                 }
@@ -403,6 +418,7 @@ impl EstadoPonte {
         self.registrar(&format!(
             "Prioridade aplicada em {aplicados} processo(s)."
         ));
+        (aplicados, recusados)
     }
 
     // ---- limitador, fundo e válvula (configurações) --------------

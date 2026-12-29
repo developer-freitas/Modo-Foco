@@ -221,6 +221,7 @@ impl EstadoPonte {
     }
 
     /// Registro da válvula gravado nas configurações (últimas 50).
+    #[allow(dead_code)]
     pub fn registro_valvula(&self) -> Vec<String> {
         self.config
             .get("valvula_registro")

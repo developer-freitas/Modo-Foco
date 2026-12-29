@@ -22,7 +22,14 @@ impl EstadoPonte {
 
     /// O que vai fechar se ativar agora (nomes para a confirmação).
     /// Vazio também ativa: foco sem nada para fechar é foco válido.
+    #[allow(dead_code)]
     pub fn o_que_vai_fechar(&self) -> Result<Vec<String>, String> {
+        Ok(self.o_que_vai_fechar_grupos()?.iter().map(|g| g.0.clone()).collect())
+    }
+
+    /// Os grupos que vão fechar (nome, se é WebView2 com dono, se é órfã),
+    /// para os avisos da confirmação, iguais aos do Python.
+    pub fn o_que_vai_fechar_grupos(&self) -> Result<Vec<(String, bool, bool)>, String> {
         if self.atualizando {
             return Err(
                 "Atualização em andamento: espere terminar para ativar o foco."
@@ -35,7 +42,7 @@ impl EstadoPonte {
         Ok(grupos
             .iter()
             .filter(|g| !permitidos.contains(&g.lower))
-            .map(|g| g.name.clone())
+            .map(|g| (g.name.clone(), g.is_webview && !g.orphan, g.is_webview && g.orphan))
             .collect())
     }
 
@@ -43,8 +50,18 @@ impl EstadoPonte {
     /// educação (dono antes, WebView2 por último), prioridade alta nos
     /// permitidos, energia máxima, barra quieta e estado.json.
     pub fn ativar_foco(&mut self) -> Result<(), String> {
+        let plano = self.preparar_ativacao()?;
+        let fechados = plano.executar_fechamento();
+        self.concluir_ativacao(plano, fechados);
+        Ok(())
+    }
+
+    /// Prepara a ativacao (valvula conferida) sem fechar nada ainda:
+    /// o fechamento educado roda fora da thread da janela, igual ao
+    /// worker do Python, e a conclusao volta para a interface.
+    pub fn preparar_ativacao(&mut self) -> Result<PlanoAtivacao, String> {
         if self.foco_ativo {
-            return Ok(());
+            return Err("Foco ja esta ativo.".to_string());
         }
         if self.atualizando {
             return Err(
@@ -73,7 +90,15 @@ impl EstadoPonte {
             para_fechar.push(grupo.clone());
         }
         let reabrir = self.config_bool("reabrir_fechadas", true);
-        let fechados = fechar_grupos(&para_fechar, &processos);
+        Ok(PlanoAtivacao { para_fechar, processos, permitidos, reabrir })
+    }
+
+    /// Conclui a ativacao depois do fechamento: prioridade, energia,
+    /// barra, estado.json e vigilancia ligada.
+    pub fn concluir_ativacao(&mut self, plano: PlanoAtivacao, fechados: Vec<String>) {
+        let permitidos = plano.permitidos;
+        let processos = plano.processos;
+        let reabrir = plano.reabrir;
         let caminhos: Vec<String> = if reabrir {
             let mut unicos: Vec<String> = fechados;
             unicos.sort();
@@ -116,7 +141,6 @@ impl EstadoPonte {
             "Foco ativado com o perfil \"{}\".",
             self.perfil_em_uso
         ));
-        Ok(())
     }
 
     /// Aceita uma oferta: seleciona perfil (e prioridade, se veio),
@@ -220,6 +244,21 @@ impl EstadoPonte {
 
     // ---- assistente, atalho e cópias antigas ---------------------
 
+}
+
+/// Plano de ativacao pronto para fechar fora da thread da janela.
+pub struct PlanoAtivacao {
+    para_fechar: Vec<Grupo>,
+    processos: Vec<ProcessoCore>,
+    permitidos: BTreeSet<String>,
+    reabrir: bool,
+}
+
+impl PlanoAtivacao {
+    /// Fechamento educado (esperas incluidas): chamar em thread propria.
+    pub fn executar_fechamento(&self) -> Vec<String> {
+        fechar_grupos(&self.para_fechar, &self.processos)
+    }
 }
 
 /// Fecha os grupos com educação: dono antes, WebView2 por último;

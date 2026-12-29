@@ -29,7 +29,9 @@ pub(crate) use modo_foco_core::export_import::{
     montar_exportacao_prioridade, nome_arquivo_perfil, nomes_arquivos_exportacao,
     validar_importacoes, LIMITE_ARQUIVO_PERFIL_BYTES,
 };
-pub(crate) use modo_foco_core::groups::{ajudantes_travados, group_apps, grupos_que_vao_junto, linhas_filhos};
+pub(crate) use modo_foco_core::groups::{
+    ajudantes_travados, group_apps, grupos_que_vao_junto, linhas_filhos, reclaimable_mb,
+};
 pub(crate) use modo_foco_core::limiter::{nome_base_cpu, teto_do_config, ItemHistorico};
 pub(crate) use modo_foco_core::storage::{
     copias_antigas_para_limpar, executavel_para_desinstalar, pasta_dados_usuario,
@@ -55,10 +57,12 @@ mod dados;
 mod perfis;
 mod ajustes;
 mod foco;
+pub(crate) use foco::PlanoAtivacao;
 mod manutencao;
 
 pub(crate) use dados::*;
 pub(crate) use perfis::*;
+#[cfg_attr(not(windows), allow(unused_imports))]
 pub(crate) use ajustes::*;
 
 /// Uma linha da lista de aplicativos da tela.
@@ -70,6 +74,27 @@ pub struct LinhaAplicativo {
     pub marcado: bool,
     pub travado: bool,
     pub filhos: Vec<String>,
+    /// Só para desenhar (regras não mudam): editora do executável, se tem
+    /// janela visível, se é WebView2 (e órfã) e quantas partes estão abertas,
+    /// igual ao rótulo da lista do Python.
+    pub editora: String,
+    pub janela: bool,
+    pub webview: bool,
+    pub orfa: bool,
+    pub partes: usize,
+}
+
+/// Fotografia da lista da aba Foco numa leitura só dos processos: linhas,
+/// memória escondida do Edge do Windows, soma e o que ativar libera.
+pub struct FotoLista {
+    /// Processos da mesma leitura, para a aba Prioridade nao listar de novo.
+    pub processos: Vec<ProcessoCore>,
+    pub meu_pid: u32,
+    pub pai_pid: u32,
+    pub linhas: Vec<LinhaAplicativo>,
+    pub oculto_mb: f64,
+    pub total_mb: f64,
+    pub livre_mb: f64,
 }
 
 /// Oferta de ativar um perfil porque um aplicativo vinculado abriu
@@ -272,7 +297,9 @@ impl EstadoPonte {
     fn iniciar_trabalhador(&mut self) {
         let (tx_comandos, rx_comandos) = std::sync::mpsc::channel();
         let (tx_eventos, rx_eventos) = std::sync::mpsc::channel();
-        trabalhador::iniciar(rx_comandos, tx_eventos);
+        if !trabalhador::iniciar(rx_comandos, tx_eventos) {
+            self.registrar("Não consegui ligar a vigilância em segundo plano; o foco manual continua funcionando.");
+        }
         self.trabalhador = Some(tx_comandos);
         self.eventos = Some(rx_eventos);
         self.enviar_config_trabalhador();
@@ -284,7 +311,10 @@ impl EstadoPonte {
             config: self.config.clone(),
             dados_prioridade: self.dados_prioridade.clone(),
             vinculos: self.vinculos.clone(),
-            foco_ativo: self.foco_ativo,
+            // Retomada sem permitidos validos: a janela mostra o foco
+            // ativo para poder restaurar, mas a vigilancia nao liga
+            // tratando todo fechavel como fora do perfil (Python idem).
+            foco_ativo: self.foco_ativo && !self.permitidos_sessao.is_empty(),
             permitidos: self.permitidos_sessao.clone(),
             perfil_em_uso: self.perfil_em_uso.clone(),
             aplicativo_sessao: self.aplicativo_sessao.clone(),
@@ -362,6 +392,29 @@ impl EstadoPonte {
         if self.registro.len() > 300 {
             let excesso = self.registro.len() - 300;
             self.registro.drain(..excesso);
+        }
+    }
+
+    /// Lista da aba Foco num snapshot único (o rótulo do rodapé e a
+    /// lista saem da mesma foto, sem duas leituras de processo).
+    pub fn fotografar_lista(&self) -> FotoLista {
+        let (processos, janelas, meu_pid, pai_pid) = foto_processos();
+        let grupos = group_apps(&processos, &janelas, meu_pid, pai_pid);
+        let permitidos = self.permitidos_da_ativacao(&grupos);
+        let oculto_mb: f64 = modo_foco_core::webview::webview_analise(&processos)
+            .iter()
+            .filter(|d| !d.visible)
+            .map(|d| d.memory as f64)
+            .sum::<f64>()
+            / (1024.0 * 1024.0);
+        FotoLista {
+            processos,
+            meu_pid,
+            pai_pid,
+            linhas: self.linhas_de_grupos(&grupos),
+            oculto_mb,
+            total_mb: grupos.iter().map(|g| g.memory as f64).sum::<f64>() / (1024.0 * 1024.0),
+            livre_mb: reclaimable_mb(&grupos, &permitidos),
         }
     }
 

@@ -1,809 +1,107 @@
-//! Janela principal Win32 nativa:
-//! - Cabeçalho compacto igual ao React (ícone 32x32 + título + subtítulo + memória)
-//! - 7 abas escuras owner-drawn com sublinhado azul #1f6feb (sem brilho branco do SysTabControl32)
-//! - Desenho de cartões #161b22, caixas internas #1b222c, avisos e divisores no WM_PAINT com clip
-//! - Barra inferior fixa (status + ATIVAR/DESATIVAR FOCO em largura total, nunca cortado)
+//! Janela principal: classe, laço de mensagens, desenho do cabeçalho,
+//! abas e páginas; mouse, teclado e rolagem; timer do controlador
+//! (bandeira, atalho, atualização, assistente, ofertas, listas).
 
 use super::*;
+use std::collections::HashMap;
 
-impl Janela {
-    pub(crate) fn px(&self, valor: i32) -> i32 {
-        (valor as f32 * self.escala).round() as i32
-    }
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
+use windows::Win32::UI::HiDpi::{GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+use windows::Win32::UI::WindowsAndMessaging::{SetForegroundWindow, SW_RESTORE, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW};
 
-    pub(crate) fn largura_cliente(&self) -> i32 {
-        let mut rect = RECT::default();
-        // SAFETY: janela viva.
-        unsafe {
-            let _ = GetClientRect(self.hwnd, &mut rect);
-        }
-        (rect.right - rect.left).max(self.px(500))
-    }
-
-    pub(crate) fn altura_cliente(&self) -> i32 {
-        let mut rect = RECT::default();
-        // SAFETY: janela viva.
-        unsafe {
-            let _ = GetClientRect(self.hwnd, &mut rect);
-        }
-        (rect.bottom - rect.top).max(self.px(520))
-    }
-
-    /// Y máximo da área visível de página (para logo acima da barra inferior fixa
-    /// ou acima do cartão encaixado quando visível).
-    pub(crate) fn limite_inferior_pagina(&self) -> i32 {
-        if let Some(cv) = self.cartao_visual {
-            (cv.rect.top - self.px(8)).max(self.topo_pagina + self.px(60))
-        } else {
-            (self.y_divisor_barra - self.px(4)).max(self.topo_pagina + self.px(60))
-        }
-    }
-
-    /// Altura visível da página (entre as abas e a barra inferior/cartão).
-    pub(crate) fn altura_pagina(&self) -> i32 {
-        (self.limite_inferior_pagina() - self.topo_pagina).max(self.px(80))
-    }
-
-    pub(crate) fn marcado_ui(&self, id: i32) -> bool {
-        self.marcados_ui.get(&id).copied().unwrap_or(false)
-    }
-
-    pub(crate) fn definir_marcado_ui(&mut self, id: i32, valor: bool) {
-        self.marcados_ui.insert(id, valor);
-        if let Some(hwnd) = self.controle(id) {
-            // SAFETY: repinta o checkbox/radio owner-drawn.
-            unsafe {
-                let _ = InvalidateRect(Some(hwnd), None, false);
-            }
-        }
-    }
-
-    pub(crate) fn alternar_ui(&mut self, id: i32) -> bool {
-        let novo = !self.marcado_ui(id);
-        self.definir_marcado_ui(id, novo);
-        novo
-    }
-
-    pub(crate) fn controle(&self, id: i32) -> Option<HWND> {
-        if id == ID_TOGGLE && !self.barra_toggle.is_invalid() {
-            return Some(self.barra_toggle);
-        }
-        if (ID_ABA_BASE..ID_ABA_BASE + 7).contains(&id) {
-            let hwnd = self.botoes_abas[(id - ID_ABA_BASE) as usize];
-            if !hwnd.is_invalid() {
-                return Some(hwnd);
-            }
-        }
-        for hwnd in &self.cartao_controles {
-            // SAFETY: controle vivo.
-            if unsafe { GetDlgCtrlID(*hwnd) } == id {
-                return Some(*hwnd);
-            }
-        }
-        for pagina in &self.paginas {
-            for (hwnd, _) in pagina {
-                // SAFETY: controle vivo.
-                if unsafe { GetDlgCtrlID(*hwnd) } == id {
-                    return Some(*hwnd);
-                }
-            }
-        }
-        None
-    }
-
-    pub(crate) fn texto_estado_barra(&self) -> String {
-        if self.ponte.foco_ativo {
-            format!("● Foco ativo — perfil \"{}\"", self.ponte.perfil_em_uso)
-        } else {
-            "○ Foco desativado  ·  Atalho: Ctrl+Alt+F".to_string()
-        }
-    }
-
-    pub(crate) fn texto_ram_cabecalho(&self) -> String {
-        self.ponte
-            .ram_status()
-            .map(|r| {
-                format!(
-                    "Memória: {} GB usados de {} GB ({} GB livres)",
-                    numero_br(r.usado_gb, 1),
-                    numero_br(r.total_gb, 1),
-                    numero_br(r.livre_gb, 1)
-                )
-            })
-            .unwrap_or_else(|| "Memória: não consegui ler agora.".to_string())
-    }
-
-    pub(crate) fn atualizar_cabecalho(&mut self) {
-        let estado = self.texto_estado_barra();
-        if estado != self.estado_mostrado && !self.barra_estado.is_invalid() {
-            definir_texto(self.barra_estado, &estado);
-            self.estado_mostrado = estado;
-            // SAFETY: repinta cor de status na barra inferior.
-            unsafe {
-                let _ = InvalidateRect(Some(self.barra_estado), None, true);
-            }
-        }
-        let ram = self.texto_ram_cabecalho();
-        if ram != self.ram_mostrada && !self.cabecalho_ram.is_invalid() {
-            definir_texto(self.cabecalho_ram, &ram);
-            self.ram_mostrada = ram;
-            // SAFETY: repinta linha de memória.
-            unsafe {
-                let _ = InvalidateRect(Some(self.cabecalho_ram), None, true);
-            }
-        }
-        if !self.barra_toggle.is_invalid() {
-            let rotulo = if self.ponte.foco_ativo {
-                "DESATIVAR FOCO"
-            } else {
-                "ATIVAR FOCO"
-            };
-            self.estilos_botoes.insert(
-                ID_TOGGLE,
-                EstiloDesenho::Heroi {
-                    ativo: self.ponte.foco_ativo,
-                },
-            );
-            if texto_controle(self.barra_toggle) != rotulo {
-                definir_texto(self.barra_toggle, rotulo);
-            }
-            // SAFETY: repinta azul/vermelho do botão principal e trava durante atualização.
-            unsafe {
-                let _ = EnableWindow(self.barra_toggle, !self.ponte.atualizando);
-                let _ = InvalidateRect(Some(self.barra_toggle), None, false);
-            }
-        }
-    }
-
-    pub(crate) fn criar_cabecalho(&mut self) {
-        self.cabecalho_titulo = self.criar_solto(
-            "STATIC",
-            "Modo Foco",
-            SS_LEFT,
-            self.px(58),
-            self.px(12),
-            self.px(240),
-            self.px(24),
-            ID_CABECALHO_TITULO,
-            self.fonte_display,
-        );
-        self.cabecalho_subtitulo = self.criar_solto(
-            "STATIC",
-            "Fecha o que distrai, segura o fundo e restaura tudo ao desativar.",
-            SS_LEFT,
-            self.px(58),
-            self.px(35),
-            self.px(480),
-            self.px(18),
-            ID_CABECALHO_SUBTITULO,
-            self.fonte_pequena,
-        );
-        let ram = self.texto_ram_cabecalho();
-        self.cabecalho_ram = self.criar_solto(
-            "STATIC",
-            &ram,
-            SS_LEFT,
-            self.px(58),
-            self.px(53),
-            self.px(420),
-            self.px(18),
-            ID_RAM_CABECALHO,
-            self.fonte_pequena,
-        );
-        self.ram_mostrada = ram;
-
-        // Barra inferior fixa (igual ao React: status + botão largura total 40px).
-        let estado = self.texto_estado_barra();
-        self.barra_estado = self.criar_solto(
-            "STATIC",
-            &estado,
-            SS_LEFT,
-            self.px(16),
-            self.px(500),
-            self.px(480),
-            self.px(18),
-            ID_ESTADO_CABECALHO,
-            self.fonte_pequena_negrito,
-        );
-        self.estado_mostrado = estado;
-        let texto_botao = if self.ponte.foco_ativo {
-            "DESATIVAR FOCO"
-        } else {
-            "ATIVAR FOCO"
-        };
-        self.estilos_botoes.insert(
-            ID_TOGGLE,
-            EstiloDesenho::Heroi {
-                ativo: self.ponte.foco_ativo,
-            },
-        );
-        self.barra_toggle = self.criar_solto(
-            "BUTTON",
-            texto_botao,
-            BS_OWNERDRAW as u32 | WS_TABSTOP.0,
-            self.px(16),
-            self.px(522),
-            self.px(480),
-            self.px(40),
-            ID_TOGGLE,
-            self.fonte_botao_grande,
-        );
-        self.posicionar_cabecalho_e_barra();
-    }
-
-    pub(crate) fn criar_abas(&mut self) {
-        for (indice, nome) in ABAS.iter().enumerate() {
-            let id = ID_ABA_BASE + indice as i32;
-            self.estilos_botoes.insert(
-                id,
-                EstiloDesenho::Aba {
-                    ativa: indice == self.aba,
-                },
-            );
-            let hwnd = self.criar_solto(
-                "BUTTON",
-                nome,
-                BS_OWNERDRAW as u32 | WS_TABSTOP.0,
-                self.px(16),
-                self.px(76),
-                self.px(80),
-                self.px(28),
-                id,
-                self.fonte_medium,
-            );
-            self.botoes_abas[indice] = hwnd;
-        }
-        self.posicionar_abas();
-    }
-
-    pub(crate) fn posicionar_cabecalho_e_barra(&mut self) {
-        let larg = self.largura_cliente();
-        let alt = self.altura_cliente();
-        let pad = self.px(16);
-        let x_texto = self.px(58);
-        let larg_texto = (larg - x_texto - pad).max(self.px(200));
-
-        let ram_texto = self.ram_mostrada.clone();
-        let larg_ram = medir_largura_texto(self.hwnd, self.fonte_pequena, &ram_texto) + self.px(8);
-        let ram_ao_lado = larg >= self.px(740);
-
-        // SAFETY: controles do cabeçalho e barra inferior vivos.
-        unsafe {
-            if !self.cabecalho_titulo.is_invalid() {
-                let w_titulo = if ram_ao_lado {
-                    (larg_texto - larg_ram - self.px(12)).max(self.px(140))
-                } else {
-                    larg_texto
-                };
-                let _ = MoveWindow(
-                    self.cabecalho_titulo,
-                    x_texto,
-                    self.px(11),
-                    w_titulo,
-                    self.px(24),
-                    true,
-                );
-            }
-            if !self.cabecalho_subtitulo.is_invalid() {
-                let _ = MoveWindow(
-                    self.cabecalho_subtitulo,
-                    x_texto,
-                    self.px(35),
-                    larg_texto,
-                    self.px(18),
-                    true,
-                );
-            }
-            if !self.cabecalho_ram.is_invalid() {
-                if ram_ao_lado {
-                    let _ = MoveWindow(
-                        self.cabecalho_ram,
-                        larg - pad - larg_ram,
-                        self.px(14),
-                        larg_ram,
-                        self.px(18),
-                        true,
-                    );
-                } else {
-                    let _ = MoveWindow(
-                        self.cabecalho_ram,
-                        x_texto,
-                        self.px(53),
-                        larg_texto,
-                        self.px(18),
-                        true,
-                    );
-                }
-            }
-            self.y_divisor_barra = (alt - self.px(78)).max(self.px(200));
-            if !self.barra_estado.is_invalid() {
-                let _ = MoveWindow(
-                    self.barra_estado,
-                    pad,
-                    self.y_divisor_barra + self.px(8),
-                    (larg - pad * 2).max(self.px(120)),
-                    self.px(18),
-                    true,
-                );
-            }
-            if !self.barra_toggle.is_invalid() {
-                let _ = MoveWindow(
-                    self.barra_toggle,
-                    pad,
-                    self.y_divisor_barra + self.px(28),
-                    (larg - pad * 2).max(self.px(120)),
-                    self.px(40),
-                    true,
-                );
-            }
-        }
-    }
-
-    pub(crate) fn posicionar_abas(&mut self) {
-        let larg = self.largura_cliente();
-        let pad = self.px(16);
-        let y_inicio = if larg >= self.px(740) {
-            self.px(64)
-        } else {
-            self.px(78)
-        };
-        let mut x = pad;
-        let mut y = y_inicio;
-        let limite = larg - pad;
-        let alt_aba = self.px(28);
-        let gap_x = self.px(4);
-        let gap_y = self.px(4);
-
-        for (indice, nome) in ABAS.iter().enumerate() {
-            let hwnd = self.botoes_abas[indice];
-            if hwnd.is_invalid() {
-                continue;
-            }
-            let larg_aba = (medir_largura_texto(self.hwnd, self.fonte_medium, nome) + self.px(22))
-                .max(self.px(58));
-            if x > pad && x + larg_aba > limite {
-                x = pad;
-                y += alt_aba + gap_y;
-            }
-            // SAFETY: botão de aba vivo.
-            unsafe {
-                let _ = MoveWindow(hwnd, x, y, larg_aba, alt_aba, true);
-            }
-            x += larg_aba + gap_x;
-        }
-        self.y_divisor_abas = y + alt_aba + self.px(6);
-        self.topo_pagina = self.y_divisor_abas + self.px(10);
-    }
-
-    pub(crate) fn mostrar_aba(&mut self, aba: usize) {
-        if aba >= 7 {
-            return;
-        }
-        self.aba = aba;
-        for indice in 0..7 {
-            let id = ID_ABA_BASE + indice as i32;
-            self.estilos_botoes
-                .insert(id, EstiloDesenho::Aba { ativa: indice == aba });
-            if !self.botoes_abas[indice].is_invalid() {
-                // SAFETY: repinta estado ativo/inativo da aba.
-                unsafe {
-                    let _ = InvalidateRect(Some(self.botoes_abas[indice]), None, false);
-                }
-            }
-        }
-        for (indice, pagina) in self.paginas.iter().enumerate() {
-            if indice != aba {
-                for (hwnd, _) in pagina {
-                    // SAFETY: controle vivo.
-                    unsafe {
-                        let _ = ShowWindow(*hwnd, SW_HIDE);
-                    }
-                }
-            }
-        }
-        self.aplicar_rolagem();
-        self.atualizar_barra_rolagem();
-        self.refresh_listas(true);
-    }
-
-    pub(crate) fn focar_aba_vizinha(&mut self, delta: i32, absoluto: Option<usize>) {
-        let nova = match absoluto {
-            Some(idx) => idx.min(6),
-            None => ((self.aba as i32 + delta).rem_euclid(7)) as usize,
-        };
-        self.mostrar_aba(nova);
-        let hwnd = self.botoes_abas[nova];
-        if !hwnd.is_invalid() {
-            // SAFETY: transfere foco de teclado para a aba selecionada.
-            unsafe {
-                let _ = SetFocus(Some(hwnd));
-            }
-        }
-    }
-
-    pub(crate) fn aplicar_rolagem(&self) {
-        let rolagem = self.rolagem[self.aba];
-        let y_min = self.topo_pagina;
-        let y_max = self.limite_inferior_pagina();
-        for (hwnd, base) in &self.paginas[self.aba] {
-            let top = base.top - rolagem;
-            let bottom = base.bottom - rolagem;
-            let visivel = bottom > y_min && top < y_max;
-            // SAFETY: controle vivo; esconde quem saiu completamente da área útil
-            // para evitar pintura sobre o cabeçalho, abas ou barra inferior.
-            unsafe {
-                let _ = MoveWindow(
-                    *hwnd,
-                    base.left,
-                    top,
-                    base.right - base.left,
-                    base.bottom - base.top,
-                    false,
-                );
-                let _ = ShowWindow(*hwnd, if visivel { SW_SHOW } else { SW_HIDE });
-            }
-        }
-        // SAFETY: mantém cabeçalho, abas, barra inferior e cartão sempre acima dos itens rolados.
-        unsafe {
-            let _ = InvalidateRect(Some(self.hwnd), None, false);
-        }
-        self.elevar_cromo();
-    }
-
-    pub(crate) fn elevar_cromo(&self) {
-        let mut fixos = vec![
-            self.cabecalho_titulo,
-            self.cabecalho_subtitulo,
-            self.cabecalho_ram,
-            self.barra_estado,
-            self.barra_toggle,
-        ];
-        fixos.extend(self.botoes_abas);
-        fixos.extend(&self.cartao_controles);
-        for hwnd in fixos {
-            if !hwnd.is_invalid() {
-                // SAFETY: traz cromo fixo e cartão para o topo da pilha Z.
-                unsafe {
-                    let _ = SetWindowPos(
-                        hwnd,
-                        Some(HWND(std::ptr::null_mut())),
-                        0,
-                        0,
-                        0,
-                        0,
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                    );
-                }
-            }
-        }
-    }
-
-    pub(crate) fn atualizar_barra_rolagem(&self) {
-        let pagina = self.altura_pagina().max(1);
-        let conteudo = self.altura_conteudo[self.aba].max(pagina);
-        let info = SCROLLINFO {
-            cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
-            fMask: SIF_RANGE | SIF_PAGE | SIF_POS,
-            nMin: 0,
-            nMax: conteudo,
-            nPage: pagina as u32,
-            nPos: self.rolagem[self.aba],
-            nTrackPos: 0,
-        };
-        // SAFETY: janela viva; estrutura local viva durante a chamada.
-        unsafe {
-            SetScrollInfo(self.hwnd, SB_VERT, &info, true);
-        }
-    }
-
-    pub(crate) fn definir_rolagem(&mut self, valor: i32) {
-        let maximo = (self.altura_conteudo[self.aba] - self.altura_pagina()).max(0);
-        self.rolagem[self.aba] = valor.clamp(0, maximo);
-        self.aplicar_rolagem();
-        self.atualizar_barra_rolagem();
-    }
-
-    pub(crate) fn rolar_pagina(&mut self, wparam: WPARAM) {
-        let codigo = (wparam.0 & 0xffff) as u32;
-        let atual = self.rolagem[self.aba];
-        let pagina = self.altura_pagina();
-        let novo = match codigo {
-            x if x == SB_LINEUP.0 as u32 => atual - self.px(28),
-            x if x == SB_LINEDOWN.0 as u32 => atual + self.px(28),
-            x if x == SB_PAGEUP.0 as u32 => atual - pagina,
-            x if x == SB_PAGEDOWN.0 as u32 => atual + pagina,
-            x if x == SB_THUMBTRACK.0 as u32 => ((wparam.0 >> 16) & 0xffff) as i32,
-            x if x == SB_BOTTOM.0 as u32 => i32::MAX / 2,
-            x if x == SB_ENDSCROLL.0 as u32 => atual,
-            _ => atual,
-        };
-        self.definir_rolagem(novo);
-    }
-
-    pub(crate) fn guardar_campos(&mut self) {
-        for pagina in &self.paginas {
-            for (hwnd, _) in pagina {
-                // SAFETY: controle vivo.
-                let id = unsafe { GetDlgCtrlID(*hwnd) };
-                if matches!(
-                    id,
-                    ID_VINCULO_TEXTO
-                        | ID_PERSONALIZADO_TEXTO
-                        | ID_ESPERA_TEXTO
-                        | ID_VALVULA_LIMITE
-                        | ID_CFG_RAM_VOLTAR
-                ) {
-                    self.campos.insert(id, texto_controle(*hwnd));
-                }
-            }
-        }
-    }
-
-    pub(crate) fn reconstruir_todas(&mut self) {
-        self.guardar_campos();
-        for aba in 0..7 {
-            self.reconstruir_pagina(aba);
-        }
-        self.mostrar_aba(self.aba);
-    }
-
-    pub(crate) fn reconstruir_pagina(&mut self, aba: usize) {
-        self.guardar_campos();
-        for (hwnd, _) in self.paginas[aba].drain(..) {
-            // SAFETY: controle vivo da página sendo reconstruída.
-            unsafe {
-                let id = GetDlgCtrlID(hwnd);
-                self.estilos_botoes.remove(&id);
-                self.marcados_ui.remove(&id);
-                let _ = DestroyWindow(hwnd);
-            }
-        }
-        self.paineis[aba].clear();
-        self.mapa_ids[aba].clear();
-        let largura = (self.largura_cliente() - self.px(32)).max(self.px(240));
-        let x_inicial = self.px(16);
-        let y_inicial = self.topo_pagina;
-        let mut construtor = Construtor {
-            janela: self,
-            aba,
-            x: x_inicial,
-            y: y_inicial,
-            largura,
-            controles: Vec::new(),
-            paineis: Vec::new(),
-            prox_explicacao: ID_EXPLICACAO_BASE,
-            prox_linha: ID_LINHA_BASE,
-            prox_seta: ID_SETINHA_BASE,
-            prox_nivel: ID_NIVEL_BASE,
-            prox_ligacao: ID_LIGACAO_BASE,
-            inicio_secao: None,
-        };
-        match aba {
-            0 => construtor.pagina_foco(),
-            1 => construtor.pagina_prioridade(),
-            2 => construtor.pagina_limitador(),
-            3 => construtor.pagina_valvula(),
-            4 => construtor.pagina_configuracoes(),
-            5 => construtor.pagina_novidades(),
-            _ => construtor.pagina_ajuda(),
-        }
-        let altura = construtor.y - y_inicial + construtor.px(14);
-        let controles = std::mem::take(&mut construtor.controles);
-        let paineis = std::mem::take(&mut construtor.paineis);
-        self.paginas[aba] = controles;
-        self.paineis[aba] = paineis;
-        self.altura_conteudo[aba] = altura;
-        let maximo = (altura - self.altura_pagina()).max(0);
-        self.rolagem[aba] = self.rolagem[aba].clamp(0, maximo);
-        if aba == self.aba {
-            self.aplicar_rolagem();
-            self.atualizar_barra_rolagem();
-        } else {
-            for (hwnd, _) in &self.paginas[aba] {
-                // SAFETY: controle vivo.
-                unsafe {
-                    let _ = ShowWindow(*hwnd, SW_HIDE);
-                }
-            }
-        }
-        self.refresh_listas(true);
-    }
-
-    pub(crate) fn pintar(&self) {
-        let mut ps = PAINTSTRUCT::default();
-        // SAFETY: par BeginPaint/EndPaint válido durante WM_PAINT.
-        unsafe {
-            let hdc = BeginPaint(self.hwnd, &mut ps);
-            if hdc.is_invalid() {
-                return;
-            }
-            let mut cliente = RECT::default();
-            let _ = GetClientRect(self.hwnd, &mut cliente);
-            let larg = cliente.right - cliente.left;
-
-            // Fundo geral #0d1117.
-            FillRect(hdc, &cliente, self.pincel_fundo);
-
-            // Ícone real 32x32 do aplicativo no cabeçalho.
-            if let Some(icone) = self.icone {
-                let _ = DrawIconEx(
-                    hdc,
-                    self.px(16),
-                    self.px(16),
-                    icone,
-                    self.px(32),
-                    self.px(32),
-                    0,
-                    None,
-                    DI_NORMAL,
-                );
-            }
-
-            // Linha divisória 1px abaixo das abas.
-            let caneta_borda = CreatePen(PS_SOLID, 1, COLORREF(COR_BORDA));
-            let caneta_antiga = SelectObject(hdc, caneta_borda.into());
-            let _ = MoveToEx(hdc, 0, self.y_divisor_abas, None);
-            let _ = LineTo(hdc, larg, self.y_divisor_abas);
-
-            // Área rolável das páginas com recorte rígido (nunca vaza sobre abas/barra).
-            let y_limite = self.limite_inferior_pagina();
-            let salvo = SaveDC(hdc);
-            let _ = IntersectClipRect(hdc, 0, self.topo_pagina - self.px(4), larg, y_limite);
-            let rolagem = self.rolagem[self.aba];
-            for painel in &self.paineis[self.aba] {
-                let r = RECT {
-                    left: painel.rect.left,
-                    top: painel.rect.top - rolagem,
-                    right: painel.rect.right,
-                    bottom: painel.rect.bottom - rolagem,
-                };
-                if r.bottom < self.topo_pagina - self.px(6) || r.top > y_limite + self.px(6) {
-                    continue;
-                }
-                match painel.tipo {
-                    TipoPainel::Secao => {
-                        let pa = SelectObject(hdc, self.pincel_superficie.into());
-                        let ca = SelectObject(hdc, caneta_borda.into());
-                        let _ = RoundRect(hdc, r.left, r.top, r.right, r.bottom, 10, 10);
-                        let _ = SelectObject(hdc, pa);
-                        let _ = SelectObject(hdc, ca);
-                    }
-                    TipoPainel::Interno => {
-                        let pa = SelectObject(hdc, self.pincel_superficie_alt.into());
-                        let ca = SelectObject(hdc, caneta_borda.into());
-                        let _ = RoundRect(hdc, r.left, r.top, r.right, r.bottom, 7, 7);
-                        let _ = SelectObject(hdc, pa);
-                        let _ = SelectObject(hdc, ca);
-                    }
-                    TipoPainel::MolduraLista => {
-                        let pa = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-                        let ca = SelectObject(hdc, caneta_borda.into());
-                        let _ = RoundRect(hdc, r.left, r.top, r.right, r.bottom, 6, 6);
-                        let _ = SelectObject(hdc, pa);
-                        let _ = SelectObject(hdc, ca);
-                    }
-                    TipoPainel::Divisor => {
-                        let ca = SelectObject(hdc, caneta_borda.into());
-                        let _ = MoveToEx(hdc, r.left, r.top, None);
-                        let _ = LineTo(hdc, r.right, r.top);
-                        let _ = SelectObject(hdc, ca);
-                    }
-                    TipoPainel::Aviso => {
-                        let caneta_aviso = CreatePen(PS_SOLID, 1, COLORREF(COR_AVISO_TEXTO));
-                        let pa = SelectObject(hdc, self.pincel_aviso.into());
-                        let ca = SelectObject(hdc, caneta_aviso.into());
-                        let _ = RoundRect(hdc, r.left, r.top, r.right, r.bottom, 7, 7);
-                        let _ = SelectObject(hdc, pa);
-                        let _ = SelectObject(hdc, ca);
-                        let _ = DeleteObject(caneta_aviso.into());
-                    }
-                }
-            }
-            let _ = RestoreDC(hdc, salvo);
-
-            // Faixa opaca e divisor da barra inferior fixa.
-            let rodape = RECT {
-                left: 0,
-                top: self.y_divisor_barra,
-                right: larg,
-                bottom: cliente.bottom,
-            };
-            FillRect(hdc, &rodape, self.pincel_fundo);
-            let _ = SelectObject(hdc, caneta_borda.into());
-            let _ = MoveToEx(hdc, 0, self.y_divisor_barra, None);
-            let _ = LineTo(hdc, larg, self.y_divisor_barra);
-
-            // Cartão encaixado (assistente ou atalho) acima da barra inferior.
-            if let Some(cv) = self.cartao_visual {
-                let area_cartao = RECT {
-                    left: 0,
-                    top: (cv.rect.top - self.px(6)).max(self.topo_pagina),
-                    right: larg,
-                    bottom: self.y_divisor_barra,
-                };
-                FillRect(hdc, &area_cartao, self.pincel_fundo);
-                let caneta_forte = CreatePen(PS_SOLID, 1, COLORREF(COR_BORDA_FORTE));
-                let pa = SelectObject(hdc, self.pincel_superficie.into());
-                let ca = SelectObject(hdc, caneta_forte.into());
-                let _ = RoundRect(
-                    hdc,
-                    cv.rect.left,
-                    cv.rect.top,
-                    cv.rect.right,
-                    cv.rect.bottom,
-                    12,
-                    12,
-                );
-                let _ = SelectObject(hdc, pa);
-                let _ = SelectObject(hdc, ca);
-                let _ = DeleteObject(caneta_forte.into());
-
-                // Linha azul sutil no topo do cartão.
-                let faixa = RECT {
-                    left: cv.rect.left + self.px(12),
-                    top: cv.rect.top + 1,
-                    right: cv.rect.right - self.px(12),
-                    bottom: cv.rect.top + 3,
-                };
-                let pincel_azul = CreateSolidBrush(COLORREF(COR_AZUL));
-                FillRect(hdc, &faixa, pincel_azul);
-
-                // Bolinhas de progresso das abas (lado direito da saudação).
-                if cv.mostrar_bolinhas && cv.total_abas > 0 {
-                    let diametro = self.px(7);
-                    let gap = self.px(5);
-                    let larg_total =
-                        cv.total_abas as i32 * diametro + (cv.total_abas as i32 - 1) * gap;
-                    let mut dx = cv.rect.right - self.px(16) - larg_total;
-                    let dy = cv.rect.top + self.px(15);
-                    let pincel_inativo = CreateSolidBrush(COLORREF(COR_BORDA_FORTE));
-                    let cp = SelectObject(hdc, GetStockObject(NULL_PEN));
-                    for idx in 0..cv.total_abas {
-                        let pb = if idx == cv.aba_atual {
-                            pincel_azul
-                        } else {
-                            pincel_inativo
-                        };
-                        let pa_b = SelectObject(hdc, pb.into());
-                        let _ = Ellipse(hdc, dx, dy, dx + diametro, dy + diametro);
-                        let _ = SelectObject(hdc, pa_b);
-                        dx += diametro + gap;
-                    }
-                    let _ = SelectObject(hdc, cp);
-                    let _ = DeleteObject(pincel_inativo.into());
-                }
-                let _ = DeleteObject(pincel_azul.into());
-            }
-
-            let _ = SelectObject(hdc, caneta_antiga);
-            let _ = DeleteObject(caneta_borda.into());
-            let _ = EndPaint(self.hwnd, &ps);
-        }
-    }
+/// Cartão dentro da janela: um de cada vez (assistente ou atalho).
+pub(crate) enum Cartao {
+    Assistente {
+        itens: Vec<&'static EtapaAssistente>,
+        indice: usize,
+    },
+    Atalho,
 }
 
-pub(crate) fn detectar_escala_dpi(hwnd: HWND) -> f32 {
-    // SAFETY: consulta DPI atual via GDI (já habilitado em Cargo.toml).
-    unsafe {
-        let hdc = GetDC(Some(hwnd));
-        if hdc.is_invalid() {
-            return 1.0;
-        }
-        let dpi = GetDeviceCaps(Some(hdc), LOGPIXELSX);
-        ReleaseDC(Some(hwnd), hdc);
-        if dpi > 0 {
-            (dpi as f32 / 96.0).clamp(1.0, 2.5)
-        } else {
-            1.0
-        }
-    }
+/// Estado só da interface (não vai para arquivo): o que a pessoa abriu,
+/// onde está o mouse, o que tem foco de teclado, textos digitados.
+pub(crate) struct UiEstado {
+    pub explicacoes_abertas: BTreeSet<u16>,
+    pub filhos_abertos: BTreeSet<String>,
+    pub hover: Option<Id>,
+    pub pressionado: Option<Id>,
+    pub foco: Option<Id>,
+    pub combo_aberto: Option<Id>,
+    pub intervalo_personalizado: bool,
+    pub ram_personalizado: bool,
+    pub vinculo_perfil: String,
+    pub prioridade_marcados: BTreeMap<String, bool>,
+    pub prioridade_niveis: BTreeMap<String, String>,
+    pub mouse: POINT,
 }
 
-pub(crate) static mut JANELA_PTR: *mut Janela = std::ptr::null_mut();
+pub(crate) struct Janela {
+    pub(crate) hwnd: HWND,
+    pub(crate) ponte: EstadoPonte,
+    pub(crate) ui: UiEstado,
+    pub(crate) tela: Option<Tela>,
+    pub(crate) escala: f32,
+    pub(crate) icone: Option<HICON>,
+    pub(crate) layout: Option<Layout>,
+    pub(crate) layout_sujo: bool,
+    pub(crate) aba: usize,
+    /// Deslocamentos por região (sobrevivem ao redesenho da página).
+    pub(crate) offsets: HashMap<RegiaoId, i32>,
+    pub(crate) edits: HashMap<CampoId, HWND>,
+    pub(crate) campos_texto: HashMap<CampoId, String>,
+    pub(crate) foto: Option<crate::ponte::FotoLista>,
+    pub(crate) prioridade: Vec<super::paginas::LinhaPrioridade>,
+    pub(crate) ram: Option<modo_foco_win::RamStatus>,
+    pub(crate) cpu_linhas: Vec<String>,
+    pub(crate) valvula_registro: Vec<String>,
+    pub(crate) assinatura_lista: String,
+    pub(crate) assinatura_prioridade: String,
+    pub(crate) bandeja: Option<Bandeja>,
+    pub(crate) _atalho: Option<AtalhoGlobal>,
+    pub(crate) eventos_bandeja: Vec<Receiver<EventoBandeja>>,
+    pub(crate) atualizacao_rx: Option<Receiver<Option<AtualizacaoDisponivel>>>,
+    pub(crate) atualizacao_disponivel: Option<AtualizacaoDisponivel>,
+    pub(crate) atualizacao_abertura: bool,
+    pub(crate) ultima_conferencia: f64,
+    pub(crate) foco_na_bandeja: bool,
+    pub(crate) cartao: Option<Cartao>,
+    pub(crate) assistente_concluido: bool,
+    pub(crate) atalho_respondido: bool,
+    pub(crate) copias_respondidas: bool,
+    pub(crate) copias_cache: Option<Vec<String>>,
+    pub(crate) oferta: Option<Oferta>,
+    /// Quantos modais (dialogo proprio/caixa nativa) estao abertos.
+    /// Contagem, nao booleano: modal dentro de modal nao desliga a guarda.
+    pub(crate) modais_abertos: usize,
+    /// Pintura em andamento: despertar nao refaz layout por dentro dela.
+    pub(crate) em_desenho: bool,
+    /// Layout em andamento: notificacao sincrona de campo nao reentra.
+    pub(crate) em_layout: bool,
+    pub(crate) arrastando_rolagem: Option<(RegiaoId, i32, i32)>,
+    pub(crate) ticks: u64,
+    /// Guarda anti-reentrada: modal (MessageBox/dialogo) despacha
+    /// WM_TIMER com o tick externo ainda na pilha; o aninhado retorna.
+    pub(crate) em_tick: bool,
+    /// Ultimo retangulo/visibilidade aplicado a cada caixa de texto,
+    /// para nao chamar SetWindowPos a toa dentro da pintura.
+    pub(crate) campos_posicionados: HashMap<CampoId, (RECT, bool)>,
+    pub(crate) sair: bool,
+    /// Ativando agora (fechamento educado em andamento): botão esperando.
+    pub(crate) ativando: bool,
+    /// Fechamento educado rodando fora da janela; conclusao no tick.
+    pub(crate) ativacao_rx: Option<Receiver<(crate::ponte::PlanoAtivacao, Vec<String>)>>,
+    /// Larguras das abas medidas (para o clique e o foco de teclado).
+    pub(crate) abas_ret: Vec<RECT>,
+    pub(crate) topo_pagina: i32,
+    pub(crate) cartao_ret: Option<RECT>,
+    pub(crate) cartao_botoes: Vec<(Id, RECT)>,
+}
 
+static mut JANELA_PTR: *mut Janela = std::ptr::null_mut();
+
+#[allow(static_mut_refs)]
 pub(crate) fn janela() -> Option<&'static mut Janela> {
-    // SAFETY: só a thread da interface acessa, e nenhum chamador segura
-    // a referência atravessando chamada modal.
     unsafe {
         if JANELA_PTR.is_null() {
             None
@@ -813,17 +111,16 @@ pub(crate) fn janela() -> Option<&'static mut Janela> {
     }
 }
 
-pub fn executar() -> Result<(), String> {
-    // SAFETY: inicializa controles comuns padrão uma vez (zero SysTabControl32).
+/// Mensagem interna: o popup de escolha devolveu um índice.
+pub(crate) const WM_COMBO_ESCOLHEU: u32 = 0x8002;
+
+pub(crate) fn executar() -> Result<(), String> {
     unsafe {
-        let controles = INITCOMMONCONTROLSEX {
-            dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
-            dwICC: ICC_STANDARD_CLASSES,
-        };
-        let _ = InitCommonControlsEx(&controles);
+        // DPI por monitor: a janela mede e desenha na escala real em
+        // 100/125/150/200%, sem borrão e sem corte.
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
     let ponte = EstadoPonte::carregar();
-    // Ícone da bandeja: arquivo real do aplicativo na pasta de dados.
     let caminho_icone = ponte.pasta_dados.join("modo_foco.ico");
     if std::fs::read(&caminho_icone)
         .map(|b| b != ICONE_BYTES)
@@ -831,443 +128,868 @@ pub fn executar() -> Result<(), String> {
     {
         let _ = std::fs::write(&caminho_icone, ICONE_BYTES);
     }
-    // SAFETY: módulo do próprio processo.
-    let instancia = unsafe { GetModuleHandleW(None) }
-        .map(|h| HINSTANCE(h.0))
-        .unwrap_or_default();
-    let classe_nome = largo("ModoFocoJanela");
-    let icone = icone_aplicativo();
-    // SAFETY: pincéis sólidos reaproveitados em toda a vida da janela.
-    let pincel_fundo = unsafe { CreateSolidBrush(COLORREF(COR_FUNDO)) };
-    let pincel_superficie = unsafe { CreateSolidBrush(COLORREF(COR_SUPERFICIE)) };
-    let pincel_superficie_alt = unsafe { CreateSolidBrush(COLORREF(COR_SUPERFICIE_ALT)) };
-    let pincel_aviso = unsafe { CreateSolidBrush(COLORREF(COR_AVISO_FUNDO)) };
-    let classe = WNDCLASSW {
+    let foco_ativo = ponte.foco_ativo;
+    let instancia: HINSTANCE = unsafe { GetModuleHandleW(None).unwrap_or_default() }.into();
+    let classe = largo("ModoFocoJanela");
+    let cursor = unsafe { LoadCursorW(None, IDC_ARROW).unwrap_or_default() };
+    let icone = carregar_icone_recurso(instancia);
+    let classe_janela = WNDCLASSW {
         style: Default::default(),
-        lpfnWndProc: Some(wndproc),
+        lpfnWndProc: Some(procedimento),
         cbClsExtra: 0,
         cbWndExtra: 0,
         hInstance: instancia,
         hIcon: icone.unwrap_or_default(),
-        // SAFETY: cursor padrão do sistema.
-        hCursor: unsafe { LoadCursorW(None, IDC_ARROW).unwrap_or_default() },
-        hbrBackground: pincel_fundo,
+        hCursor: cursor,
+        // Fundo proprio da cor do tema: a janela nunca nasce branca,
+        // mesmo se a primeira pintura falhar (o Tk do Python idem).
+        hbrBackground: unsafe { CreateSolidBrush(COLORREF(COR_FUNDO)) },
         lpszMenuName: PCWSTR::null(),
-        lpszClassName: pcwstr(&classe_nome),
+        lpszClassName: pcwstr(&classe),
     };
-    // SAFETY: classe viva durante o registro.
     unsafe {
-        RegisterClassW(&classe);
+        RegisterClassW(&classe_janela);
     }
-    let titulo = largo("Modo Foco");
-    // SAFETY: classe registrada acima; janela principal do produto.
+    let titulo = largo(&format!("Modo Foco v{VERSAO}"));
+    let escala_inicial = 1.0;
+    let (largura, altura) = (
+        px(escala_inicial, JANELA_LARGURA) + px(escala_inicial, 16),
+        px(escala_inicial, JANELA_ALTURA) + px(escala_inicial, 39),
+    );
     let hwnd = unsafe {
         CreateWindowExW(
             Default::default(),
-            pcwstr(&classe_nome),
+            pcwstr(&classe),
             pcwstr(&titulo),
-            WS_OVERLAPPED
-                | WS_CAPTION
-                | WS_SYSMENU
-                | WS_THICKFRAME
-                | WS_MINIMIZEBOX
-                | WS_MAXIMIZEBOX
-                | WS_VSCROLL
-                | WS_CLIPCHILDREN,
-            100,
-            60,
-            780,
-            700,
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            0x8000_0000u32 as i32 /* CW_USEDEFAULT */,
+            0,
+            largura,
+            altura,
             None,
             None,
             Some(instancia),
             None,
         )
+        .map_err(|_| "Não consegui abrir a janela do Modo Foco.".to_string())?
+    };
+    // Barra de título escura quando o Windows permite (Win10 1809+/Win11).
+    unsafe {
+        let escuro: i32 = 1;
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &escuro as *const i32 as *const _, 4);
     }
-    .map_err(|_| "Não consegui abrir a janela do Modo Foco.".to_string())?;
-    if let Some(icone) = icone {
-        enviar(hwnd, WM_SETICON, WPARAM(ICON_BIG as usize), LPARAM(icone.0 as isize));
-        enviar(hwnd, WM_SETICON, WPARAM(ICON_SMALL as usize), LPARAM(icone.0 as isize));
-    }
-    let escala = detectar_escala_dpi(hwnd);
-    let foco_ativo = ponte.foco_ativo;
-    let prioridade_marcados = ponte.niveis_prioridade();
-    let px = |v: i32| (v as f32 * escala).round() as i32;
-    let mut janela_estado = Box::new(Janela {
+    let mut janela = Janela {
         hwnd,
         ponte,
-        aba: 0,
-        escala,
+        ui: UiEstado {
+            explicacoes_abertas: BTreeSet::new(),
+            filhos_abertos: BTreeSet::new(),
+            hover: None,
+            pressionado: None,
+            foco: None,
+            combo_aberto: None,
+            intervalo_personalizado: false,
+            ram_personalizado: false,
+            vinculo_perfil: String::new(),
+            prioridade_marcados: BTreeMap::new(),
+            prioridade_niveis: BTreeMap::new(),
+            mouse: POINT::default(),
+        },
+        tela: None,
+        escala: 1.0,
         icone,
-        fonte_display: fonte_display(px(19)),
-        fonte_titulo_secao: criar_fonte("Segoe UI Variable Display", px(16), FW_SEMIBOLD.0 as i32),
-        fonte_subtitulo_secao: criar_fonte("Segoe UI Variable Text", px(14), FW_SEMIBOLD.0 as i32),
-        fonte_normal: fonte(px(13), false),
-        fonte_medium: criar_fonte("Segoe UI Variable Text", px(13), FW_MEDIUM.0 as i32),
-        fonte_negrito: fonte(px(13), true),
-        fonte_pequena: fonte(px(12), false),
-        fonte_pequena_negrito: fonte(px(12), true),
-        fonte_botao_grande: criar_fonte("Segoe UI Variable Text", px(14), FW_BOLD.0 as i32),
-        fonte_mono: fonte_mono(px(12)),
-        pincel_fundo,
-        pincel_superficie,
-        pincel_superficie_alt,
-        pincel_aviso,
-        cabecalho_titulo: HWND::default(),
-        cabecalho_subtitulo: HWND::default(),
-        cabecalho_ram: HWND::default(),
-        botoes_abas: [HWND::default(); 7],
-        y_divisor_abas: px(108),
-        barra_estado: HWND::default(),
-        barra_toggle: HWND::default(),
-        y_divisor_barra: px(600),
-        topo_pagina: px(118),
-        paginas: Default::default(),
-        paineis: Default::default(),
-        estilos_botoes: HashMap::new(),
-        marcados_ui: HashMap::new(),
-        rolagem: [0; 7],
-        altura_conteudo: [0; 7],
-        explicacoes_abertas: BTreeSet::new(),
-        novidades_abertas: BTreeSet::new(),
-        filhos_abertos: BTreeSet::new(),
-        mapa_ids: Default::default(),
-        linhas_foco: Vec::new(),
-        assinatura_foco: String::new(),
-        linhas_prioridade: Vec::new(),
+        layout: None,
+        layout_sujo: true,
+        aba: 0,
+        offsets: HashMap::new(),
+        edits: HashMap::new(),
+        campos_texto: HashMap::new(),
+        foto: None,
+        prioridade: Vec::new(),
+        ram: None,
+        cpu_linhas: Vec::new(),
+        valvula_registro: Vec::new(),
+        assinatura_lista: String::new(),
         assinatura_prioridade: String::new(),
-        prioridade_marcados,
-        campos: HashMap::new(),
-        ultimos_validos: HashMap::new(),
-        cartao: None,
-        cartao_controles: Vec::new(),
-        cartao_visual: None,
         bandeja: None,
         _atalho: None,
         eventos_bandeja: Vec::new(),
         atualizacao_rx: None,
+        atualizacao_disponivel: None,
         atualizacao_abertura: false,
         ultima_conferencia: 0.0,
-        pendentes_mostrados: false,
-        copias_perguntadas: false,
-        atalho_perguntado: false,
-        registro_mostrado: 0,
-        limitados_mostrados: String::new(),
-        valvula_mostrada: 0,
-        ram_mostrada: String::new(),
-        estado_mostrado: String::new(),
-        modal_aberto: false,
-        redimensionando: false,
-        ultimo_refresh: std::time::Instant::now(),
-    });
-    // Bandeja com ícone real + atalho global Ctrl+Alt+F.
+        foco_na_bandeja: foco_ativo,
+        cartao: None,
+        assistente_concluido: false,
+        atalho_respondido: false,
+        copias_respondidas: false,
+        copias_cache: None,
+        oferta: None,
+        modais_abertos: 0,
+        em_desenho: false,
+        em_layout: false,
+        arrastando_rolagem: None,
+        ticks: 0,
+        em_tick: false,
+        campos_posicionados: HashMap::new(),
+        sair: false,
+        ativando: false,
+        ativacao_rx: None,
+        abas_ret: Vec::new(),
+        topo_pagina: 0,
+        cartao_ret: None,
+        cartao_botoes: Vec::new(),
+    };
+    janela.vinculo_perfil_padrao();
+    unsafe {
+        JANELA_PTR = &mut janela;
+    }
+    diagnostico("janela criada", &format!("{}x{}", largura, altura));
+    // O WM_SIZE que o CreateWindow manda chega antes de JANELA_PTR existir e
+    // é descartado: sem isto a tela (buffer) nunca nasce e a janela fica branca.
+    janela.redimensionar();
+    diagnostico("tela", if janela.tela.is_some() { "criada" } else { "NAO criada" });
+    // Bandeja + Ctrl+Alt+F, reusando a crate win.
     if let Some((bandeja, rx)) = Bandeja::criar(Some(&caminho_icone), foco_ativo) {
-        janela_estado.bandeja = Some(bandeja);
-        janela_estado.eventos_bandeja.push(rx);
+        janela.bandeja = Some(bandeja);
+        janela.eventos_bandeja.push(rx);
     }
     if let Some((atalho, rx)) = AtalhoGlobal::criar() {
-        janela_estado._atalho = Some(atalho);
-        janela_estado.eventos_bandeja.push(rx);
+        janela._atalho = Some(atalho);
+        janela.eventos_bandeja.push(rx);
     }
-    // SAFETY: ponteiro global da thread da interface.
+    diagnostico("abertura", "bandeja e atalho prontos");
+    janela.criar_campos();
+    diagnostico("abertura", "campos criados");
+    janela.atualizar_listas();
+    diagnostico("abertura", "listas lidas");
+    janela.atualizar_ram();
+    janela.atualizar_cpu();
+    // Layout e campos posicionados ANTES de mostrar: a primeira pintura
+    // so pinta, nao monta pagina nem reposiciona controle por dentro.
+    janela.layout_sujo = true;
+    janela.relayout();
+    diagnostico("abertura", "layout pronto");
+    janela.conferir_atualizacao(true);
+    diagnostico("abertura", "mostrando a janela");
     unsafe {
-        JANELA_PTR = &mut *janela_estado;
-    }
-    janela_estado.criar_cabecalho();
-    janela_estado.criar_abas();
-    janela_estado.reconstruir_todas();
-    janela_estado.mostrar_aba(0);
-    // SAFETY: janela viva.
-    unsafe {
+        let _ = SetTimer(Some(hwnd), TIMER_PRINCIPAL, 250, None);
         let _ = ShowWindow(hwnd, SW_SHOW);
-        let _ = UpdateWindow(hwnd);
-        SetTimer(Some(hwnd), TIMER_PRINCIPAL, 500, None);
+        let _ = SetForegroundWindow(hwnd);
     }
-    janela_estado.iniciar_cartao_inicial();
-    janela_estado.conferir_atualizacao(true);
+    // Laço de mensagens.
     let mut msg = MSG::default();
-    loop {
-        // SAFETY: msg local; janela principal viva até WM_QUIT.
-        let resultado = unsafe { GetMessageW(&mut msg, None, 0, 0) };
-        if resultado.0 <= 0 {
-            break;
-        }
-        // Navegação por teclado nas 7 abas (ArrowLeft / ArrowRight / Home / End).
-        if msg.message == WM_KEYDOWN {
-            let id_foco = unsafe { GetDlgCtrlID(msg.hwnd) };
-            if (ID_ABA_BASE..ID_ABA_BASE + 7).contains(&id_foco) {
-                match msg.wParam.0 {
-                    VK_LEFT => {
-                        janela_estado.focar_aba_vizinha(-1, None);
-                        continue;
-                    }
-                    VK_RIGHT => {
-                        janela_estado.focar_aba_vizinha(1, None);
-                        continue;
-                    }
-                    VK_HOME => {
-                        janela_estado.focar_aba_vizinha(0, Some(0));
-                        continue;
-                    }
-                    VK_END => {
-                        janela_estado.focar_aba_vizinha(0, Some(6));
-                        continue;
-                    }
-                    _ => {}
-                }
+    unsafe {
+        loop {
+            // GetMessageW devolve -1 em erro (não é "fim"): registra e segue.
+            let r = GetMessageW(&mut msg, None, 0, 0).0;
+            if r == -1 {
+                // Erro: msg nao tem conteudo valido; nunca redespachar.
+                let erro = windows::core::Error::from_win32();
+                diagnostico("GetMessageW erro", &format!("{} ({:?})", erro.code(), erro.message()));
+                break;
             }
-        }
-        // SAFETY: mensagem recebida do sistema.
-        unsafe {
+            if r == 0 {
+                diagnostico("fim do laco", "WM_QUIT recebida");
+                break;
+            }
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
-        }
-        if janela_estado.ponte.saiu {
-            break;
+            if JANELA_PTR.is_null() {
+                diagnostico("fim do laco", "janela destruida");
+                break;
+            }
         }
     }
-    // Limpa todos os recursos GDI criados pela janela principal (sem vazamento).
-    unsafe {
-        JANELA_PTR = std::ptr::null_mut();
-        let _ = DeleteObject(janela_estado.fonte_display.into());
-        let _ = DeleteObject(janela_estado.fonte_titulo_secao.into());
-        let _ = DeleteObject(janela_estado.fonte_subtitulo_secao.into());
-        let _ = DeleteObject(janela_estado.fonte_normal.into());
-        let _ = DeleteObject(janela_estado.fonte_medium.into());
-        let _ = DeleteObject(janela_estado.fonte_negrito.into());
-        let _ = DeleteObject(janela_estado.fonte_pequena.into());
-        let _ = DeleteObject(janela_estado.fonte_pequena_negrito.into());
-        let _ = DeleteObject(janela_estado.fonte_botao_grande.into());
-        let _ = DeleteObject(janela_estado.fonte_mono.into());
-        let _ = DeleteObject(janela_estado.pincel_aviso.into());
-        let _ = DeleteObject(janela_estado.pincel_superficie_alt.into());
-        let _ = DeleteObject(janela_estado.pincel_superficie.into());
-        let _ = DeleteObject(janela_estado.pincel_fundo.into());
-    }
-    limpar_recursos_dialogos();
     Ok(())
 }
 
-extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+/// Ícone embutido no executável (recurso 1) ou, sem recurso, o arquivo
+/// da pasta de dados — o mesmo ícone do Python.
+pub(crate) fn carregar_icone_recurso(instancia: HINSTANCE) -> Option<HICON> {
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::LoadIconW;
+        if let Ok(icone) = LoadIconW(Some(instancia), PCWSTR(1usize as *const u16)) {
+            if !icone.is_invalid() {
+                return Some(icone);
+            }
+        }
+        None
+    }
+}
+
+#[allow(static_mut_refs)]
+unsafe extern "system" fn procedimento(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let Some(j) = janela() else {
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    };
     match msg {
-        WM_GETMINMAXINFO => {
-            let escala = janela().map(|j| j.escala).unwrap_or(1.0);
-            // SAFETY: lparam aponta para MINMAXINFO vivo da chamada.
-            unsafe {
-                let info = &mut *(lparam.0 as *mut MINMAXINFO);
-                info.ptMinTrackSize.x = (520.0 * escala).round() as i32;
-                info.ptMinTrackSize.y = (560.0 * escala).round() as i32;
-            }
-            LRESULT(0)
-        }
-        WM_ERASEBKGND => LRESULT(1),
-        WM_PAINT => {
-            if let Some(j) = janela() {
-                j.pintar();
-                return LRESULT(0);
-            }
-            // SAFETY: fallback padrão.
-            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
-        }
+        WM_CREATE => {}
         WM_SIZE => {
-            if let Some(j) = janela() {
-                j.posicionar_cabecalho_e_barra();
-                j.posicionar_abas();
-                j.posicionar_cartao();
-                j.redimensionando = true;
+            // SIZE_RESTORED (0) e SIZE_MAXIMIZED (2): redesenha. Minimizado (1) não.
+            if wparam.0 != 1 {
+                j.redimensionar();
             }
-            LRESULT(0)
         }
-        WM_VSCROLL => {
-            if let Some(j) = janela() {
-                j.rolar_pagina(wparam);
+        WM_DPICHANGED => {
+            j.escala = GetDpiForWindow(hwnd) as f32 / 96.0;
+            let sugerido = &*(lparam.0 as *const RECT);
+            let _ = SetWindowPos(hwnd, None, sugerido.left, sugerido.top, largura_ret(*sugerido), altura_ret(*sugerido), SWP_NOZORDER | SWP_NOACTIVATE);
+            j.recriar_tela();
+            j.redimensionar();
+        }
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_PAINT => {
+            if j.ticks <= 2 {
+                diagnostico("pintura", &format!("tick {} {}", j.ticks, if j.tela.is_some() { "com tela" } else { "SEM TELA (branca)" }));
             }
-            LRESULT(0)
+            let mut ps = PAINTSTRUCT::default();
+            let hdc = BeginPaint(hwnd, &mut ps);
+            j.desenhar(hdc);
+            let _ = EndPaint(hwnd, &ps);
+            return LRESULT(0);
+        }
+        WM_GETMINMAXINFO => {
+            let info = &mut *(lparam.0 as *mut windows::Win32::UI::WindowsAndMessaging::MINMAXINFO);
+            info.ptMinTrackSize = POINT {
+                x: px(j.escala, JANELA_LARGURA_MINIMA) + px(j.escala, 16),
+                y: px(j.escala, JANELA_ALTURA_MINIMA) + px(j.escala, 39),
+            };
+            return LRESULT(0);
+        }
+        WM_MOUSEMOVE => {
+            let (x, y) = (lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32);
+            j.mouse_moveu(x, y);
+        }
+        WM_LBUTTONDOWN => {
+            let (x, y) = (lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32);
+            j.mouse_pressionou(x, y);
+            return LRESULT(0);
+        }
+        WM_LBUTTONUP => {
+            let (x, y) = (lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32);
+            j.mouse_soltou(x, y);
+            return LRESULT(0);
         }
         WM_MOUSEWHEEL => {
-            if let Some(j) = janela() {
-                let delta = ((wparam.0 >> 16) as i16) as i32;
-                let x = (lparam.0 & 0xffff) as i16 as i32;
-                let y = ((lparam.0 >> 16) & 0xffff) as i16 as i32;
-                if !controle_com_rolagem_propria(x, y) {
-                    j.definir_rolagem(j.rolagem[j.aba] - delta / 2);
-                }
+            // A roda chega em coordenadas da tela: converte para a janela.
+            let delta = (wparam.0 >> 16) as i16 as i32;
+            let mut ponto = POINT {
+                x: lparam.0 as i16 as i32,
+                y: (lparam.0 >> 16) as i16 as i32,
+            };
+            unsafe {
+                let _ = windows::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut ponto);
             }
-            LRESULT(0)
+            j.rolar(delta, ponto.x, ponto.y);
+            return LRESULT(0);
         }
         WM_KEYDOWN => {
-            if let Some(j) = janela() {
-                if wparam.0 == VK_ESCAPE && j.cartao.is_some() {
-                    j.fechar_cartao();
-                    return LRESULT(0);
-                }
-                if wparam.0 == VK_NEXT {
-                    let pagina = j.altura_pagina();
-                    j.definir_rolagem(j.rolagem[j.aba] + pagina);
-                    return LRESULT(0);
-                }
-                if wparam.0 == VK_PRIOR {
-                    let pagina = j.altura_pagina();
-                    j.definir_rolagem(j.rolagem[j.aba] - pagina);
-                    return LRESULT(0);
-                }
-            }
-            // SAFETY: repassa ao padrão.
-            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+            j.tecla(wparam.0 as usize);
+            return LRESULT(0);
         }
         WM_COMMAND => {
-            let id = (wparam.0 & 0xffff) as i32;
-            let codigo = ((wparam.0 >> 16) & 0xffff) as u32;
-            if let Some(j) = janela() {
-                j.comando(id, codigo);
-            }
-            LRESULT(0)
+            let id_ctrl = (wparam.0 & 0xFFFF) as usize;
+            let notificacao = (wparam.0 >> 16) as usize;
+            j.comando_campo(id_ctrl, notificacao, lparam.0 as isize);
         }
-        WM_DRAWITEM => {
-            // SAFETY: lparam aponta para DRAWITEMSTRUCT vivo.
-            let desenho = unsafe { &*(lparam.0 as *const DRAWITEMSTRUCT) };
-            let id = desenho.CtlID as i32;
-            if let Some(j) = janela() {
-                let estilo = j
-                    .estilos_botoes
-                    .get(&id)
-                    .copied()
-                    .unwrap_or(EstiloDesenho::Secundario {
-                        fundo: FundoControle::Superficie,
-                    });
-                let marcado_ui = j.marcado_ui(id);
-                desenhar_controle_custom(desenho, estilo, marcado_ui);
-            }
-            LRESULT(1)
+        WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => {
+            // wparam = HDC do controle; lparam = HWND dele.
+            let hdc = HDC(wparam.0 as *mut core::ffi::c_void);
+            return j.cor_campo(hdc);
         }
-        WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX | WM_CTLCOLORBTN => {
-            // SAFETY: lparam é o controle sendo pintado.
-            let id = unsafe { GetDlgCtrlID(HWND(lparam.0 as *mut std::ffi::c_void)) };
-            let foco_ativo = janela().map(|j| j.ponte.foco_ativo).unwrap_or(false);
-            let eh_static = msg == WM_CTLCOLORSTATIC;
-            let (texto, fundo, usar_pincel) = match (msg, id) {
-                (WM_CTLCOLORLISTBOX, _) => (COR_TEXTO_SEC, COR_SUPERFICIE_ALT, FundoCor::SuperficieAlt),
-                (_, ID_ROTULO_AJUDA) => (COR_TEXTO_SEC, COR_SUPERFICIE, FundoCor::Superficie),
-                (WM_CTLCOLOREDIT, _) => (COR_TEXTO, COR_SUPERFICIE_ALT, FundoCor::SuperficieAlt),
-                (_, ID_CABECALHO_TITULO) => (COR_TEXTO, COR_FUNDO, FundoCor::Fundo),
-                (_, ID_CABECALHO_SUBTITULO | ID_RAM_CABECALHO | ID_ROTULO_FUNDO) => {
-                    (COR_TEXTO_APAGADO, COR_FUNDO, FundoCor::Fundo)
+        WM_SETCURSOR => {
+            if (lparam.0 as usize & 0xFFFF) == 1 && j.cursor_mao((lparam.0 >> 16) as usize) {
+                unsafe {
+                    let mao = LoadCursorW(None, windows::Win32::UI::WindowsAndMessaging::IDC_HAND).unwrap_or_default();
+                    windows::Win32::UI::WindowsAndMessaging::SetCursor(Some(mao));
                 }
-                (_, ID_ESTADO_CABECALHO) => (
-                    if foco_ativo {
-                        COR_PERIGO_TEXTO
-                    } else {
-                        COR_TEXTO_APAGADO
-                    },
-                    COR_FUNDO,
-                    FundoCor::Fundo,
-                ),
-                (_, ID_AVISO_VALVULA | ID_ROTULO_AVISO_INTERNO) => {
-                    (COR_AVISO_TEXTO, COR_AVISO_FUNDO, FundoCor::Aviso)
-                }
-                (_, ID_CARTAO_SAUDACAO) => (COR_FOCO, COR_SUPERFICIE, FundoCor::Superficie),
-                (_, ID_CARTAO_TITULO | ID_ROTULO_TITULO_SECAO | ID_ROTULO_NORMAL) => {
-                    (COR_TEXTO, COR_SUPERFICIE, FundoCor::Superficie)
-                }
-                (_, ID_CARTAO_TEXTO | ID_ROTULO_SEC) => {
-                    (COR_TEXTO_SEC, COR_SUPERFICIE, FundoCor::Superficie)
-                }
-                (_, ID_ROTULO_APAGADO) => (COR_TEXTO_APAGADO, COR_SUPERFICIE, FundoCor::Superficie),
-                (_, ID_ROTULO_INTERNO) => (COR_TEXTO_APAGADO, COR_SUPERFICIE_ALT, FundoCor::SuperficieAlt),
-                (_, ID_REGISTRO | ID_LIMITADOS | ID_VALVULA_REGISTRO) => {
-                    (COR_TEXTO_SEC, COR_SUPERFICIE_ALT, FundoCor::SuperficieAlt)
-                }
-                _ => (COR_TEXTO, COR_SUPERFICIE, FundoCor::Superficie),
-            };
-            // SAFETY: wparam é o HDC do controle sendo pintado.
-            unsafe {
-                let hdc = windows::Win32::Graphics::Gdi::HDC(wparam.0 as *mut std::ffi::c_void);
-                SetTextColor(hdc, COLORREF(texto));
-                SetBkColor(hdc, COLORREF(fundo));
-                SetBkMode(hdc, if eh_static { TRANSPARENT } else { OPAQUE });
+                return LRESULT(1);
             }
-            if let Some(j) = janela() {
-                let pincel = match usar_pincel {
-                    FundoCor::Fundo => j.pincel_fundo,
-                    FundoCor::Superficie => j.pincel_superficie,
-                    FundoCor::SuperficieAlt => j.pincel_superficie_alt,
-                    FundoCor::Aviso => j.pincel_aviso,
-                };
-                return LRESULT(pincel.0 as isize);
-            }
-            LRESULT(0)
-        }
-        WM_TIMER => {
-            if let Some(j) = janela() {
-                j.timer();
-            }
-            LRESULT(0)
         }
         WM_SYSCOMMAND => {
-            if (wparam.0 & 0xfff0) == SC_MINIMIZE as usize {
-                if let Some(j) = janela() {
-                    let (minimizar_ocultos, _) = j.ponte.comportamento_janela();
-                    if minimizar_ocultos {
-                        // SAFETY: janela viva.
-                        unsafe {
-                            let _ = ShowWindow(hwnd, SW_HIDE);
-                        }
-                        return LRESULT(0);
-                    }
-                }
+            if wparam.0 & 0xFFF0 == SC_MINIMIZE {
+                j.minimizar();
             }
-            // SAFETY: repassa ao padrão.
-            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
         WM_CLOSE => {
-            if let Some(j) = janela() {
-                let (_, fechar_ocultos) = j.ponte.comportamento_janela();
-                if fechar_ocultos {
-                    // SAFETY: janela viva; continua rodando na bandeja.
-                    unsafe {
-                        let _ = ShowWindow(hwnd, SW_HIDE);
-                    }
-                    return LRESULT(0);
-                }
-                j.sair_de_verdade();
-                return LRESULT(0);
-            }
-            LRESULT(0)
+            j.fechar();
+            return LRESULT(0);
         }
         WM_DESTROY => {
-            // SAFETY: encerra o laço de mensagens.
+            diagnostico("WM_DESTROY", &format!("ticks={}, sair={}, foco_ativo={}", j.ticks, j.sair, j.ponte.foco_ativo));
+            PostQuitMessage(0);
             unsafe {
-                PostQuitMessage(0);
+                JANELA_PTR = std::ptr::null_mut();
             }
-            LRESULT(0)
         }
-        _ => {
-            // SAFETY: repassa ao padrão.
-            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        WM_COMBO_ESCOLHEU => {
+            j.combo_escolheu(lparam.0 as usize);
+            return LRESULT(0);
         }
+        WM_TIMER => {
+            if wparam.0 == TIMER_PRINCIPAL {
+                j.tick();
+                return LRESULT(0);
+            }
+        }
+        _ => {}
+    }
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+impl Janela {
+    /// Minimizar: fica na barra; vai para os ícones ocultos só se a
+    /// opção das Configurações estiver ligada (igual ao Python).
+    pub(crate) fn minimizar(&mut self) {
+        let (minimizar_ocultos, _) = self.ponte.comportamento_janela();
+        if minimizar_ocultos {
+            unsafe {
+                let _ = ShowWindow(self.hwnd, SW_HIDE);
+            }
+        }
+    }
+
+    /// Pinta a janela agora (antes de um trabalho que trava a thread).
+    pub(crate) fn pintar_agora(&mut self) {
+        self.despertar();
+        unsafe {
+            let _ = windows::Win32::Graphics::Gdi::UpdateWindow(self.hwnd);
+        }
+    }
+
+    pub(crate) fn mostrar(&mut self) {
+        unsafe {
+            let _ = ShowWindow(self.hwnd, SW_RESTORE);
+            let _ = SetForegroundWindow(self.hwnd);
+        }
+        self.despertar();
+    }
+
+    pub(crate) fn modal_aberto(&self) -> bool {
+        self.modais_abertos > 0
+    }
+
+    /// Mudanca estrutural: refaz o layout FORA da pintura (aqui, na hora)
+    /// e pede redesenho. Dentro da pintura/layout, so pede redesenho;
+    /// o layout pendente e feito no proximo despertar fora dela.
+    pub(crate) fn despertar(&mut self) {
+        self.layout_sujo = true;
+        if !self.em_desenho && !self.em_layout {
+            self.relayout();
+        }
+        unsafe {
+            let _ = InvalidateRect(Some(self.hwnd), None, false);
+        }
+    }
+
+    /// So redesenho (hover, pressionado, foco): layout nao muda.
+    pub(crate) fn despertar_visual(&mut self) {
+        unsafe {
+            let _ = InvalidateRect(Some(self.hwnd), None, false);
+        }
+    }
+
+    pub(crate) fn recriar_tela(&mut self) {
+        self.tela = None;
+        self.criar_campos();
+    }
+
+    pub(crate) fn redimensionar(&mut self) {
+        let mut cliente = RECT::default();
+        unsafe {
+            let _ = GetClientRect(self.hwnd, &mut cliente);
+        }
+        let (largura, altura) = (cliente.right, cliente.bottom);
+        self.escala = unsafe { GetDpiForWindow(self.hwnd) as f32 / 96.0 };
+        if largura <= 0 || altura <= 0 {
+            return;
+        }
+        if self.tela.is_none() {
+            unsafe {
+                let hdc = windows::Win32::Graphics::Gdi::GetDC(Some(self.hwnd));
+                self.tela = Some(Tela::nova(largura, altura, self.escala, hdc));
+                windows::Win32::Graphics::Gdi::ReleaseDC(Some(self.hwnd), hdc);
+            }
+            if let Some(t) = &self.tela {
+                let fonte = t.fontes.pegar(Fonte::Dez);
+                let ids: Vec<CampoId> = self.edits.keys().copied().collect();
+                for id in ids {
+                    self.aplicar_fonte_campo(id, fonte);
+                }
+            }
+        }
+        if let Some(t) = &mut self.tela {
+            t.redimensionar(largura, altura);
+        }
+        self.layout_sujo = true;
+        self.relayout();
+        unsafe {
+            let _ = InvalidateRect(Some(self.hwnd), None, false);
+        }
+    }
+
+    /// Recalcula o layout da aba atual (só quando algo mudou).
+    pub(crate) fn relayout(&mut self) {
+        if !self.layout_sujo || self.em_layout || self.em_desenho {
+            return;
+        }
+        self.em_layout = true;
+        let Some(tela) = &mut self.tela else {
+            return;
+        };
+        let mut cliente = RECT::default();
+        unsafe {
+            let _ = GetClientRect(self.hwnd, &mut cliente);
+        }
+        let topo = px(self.escala, 68 + 34 + 8);
+        self.topo_pagina = topo;
+        let largura = cliente.right;
+        let altura = cliente.bottom - topo - px(self.escala, 8);
+        let escala = self.escala;
+        let aba = self.aba;
+        let dados = super::paginas::DadosPagina {
+            ponte: &self.ponte,
+            foto: self.foto.as_ref().unwrap_or(&FOTO_VAZIA),
+            prioridade: &self.prioridade,
+            cpu_linhas: &self.cpu_linhas,
+            valvula_registro: &self.valvula_registro,
+            campos: &self.campos_texto,
+            ativando: self.ativando,
+        };
+        let mut layout = super::paginas::montar(tela, escala, aba, largura, altura.max(1), &dados, &self.ui);
+        // Deslocamentos guardados por região, limitados ao conteúdo.
+        for regiao in &mut layout.regioes {
+            let id = regiao.id;
+            let maximo = (regiao.altura - altura_ret(regiao.viewport)).max(0);
+            let padrao = if id == RegiaoId::Registro { maximo } else { 0 };
+            let atual = self.offsets.get(&id).copied().unwrap_or(padrao).clamp(0, maximo);
+            regiao.offset = atual;
+            self.offsets.insert(id, atual);
+        }
+        self.layout = Some(layout);
+        self.layout_sujo = false;
+        self.aposentar_campos();
+        self.em_layout = false;
+    }
+
+    // ---- mouse ------------------------------------------------------
+
+    fn mouse_moveu(&mut self, x: i32, y: i32) {
+        self.ui.mouse = POINT { x, y };
+        if let Some((id_regiao, _inicio, offset_inicio)) = self.arrastando_rolagem {
+            // Arrastando o polegar da rolagem.
+            if let Some(layout) = &self.layout {
+                if let Some(regiao) = layout.regioes.iter().find(|r| r.id == id_regiao) {
+                    let alt = altura_ret(regiao.viewport);
+                    let faixa = (regiao.altura - alt).max(1);
+                    let comprimento = ((alt as f64 * alt as f64 / regiao.altura as f64).round() as i32)
+                        .max(px(self.escala, 32))
+                        .min(alt);
+                    let base = (alt - comprimento).max(1);
+                    let deslocamento = y - self.topo_pagina - regiao.viewport.top - comprimento / 2;
+                    let novo = (offset_inicio + (deslocamento * faixa / base).max(0)).clamp(0, faixa);
+                    self.definir_offset(id_regiao, novo);
+                }
+            }
+            return;
+        }
+        let novo = self.item_em(x, y).map(|(i, _)| i);
+        if novo != self.ui.hover {
+            self.ui.hover = novo;
+            self.despertar_visual();
+        }
+    }
+
+    fn mouse_pressionou(&mut self, x: i32, y: i32) {
+        self.ui.mouse = POINT { x, y };
+        // Polegar da rolagem?
+        if let Some(id_regiao) = self.polegar_em(x, y) {
+            if let Some(regiao) = self.layout.as_ref().and_then(|l| l.regioes.iter().find(|r| r.id == id_regiao)) {
+                self.arrastando_rolagem = Some((id_regiao, y, regiao.offset));
+            }
+            unsafe {
+                SetCapture(self.hwnd);
+            }
+            return;
+        }
+        if let Some((id, _)) = self.item_em(x, y) {
+            self.ui.pressionado = Some(id.clone());
+            self.ui.foco = Some(id);
+            self.despertar();
+        } else {
+            self.ui.foco = None;
+            self.despertar();
+        }
+    }
+
+    fn mouse_soltou(&mut self, x: i32, y: i32) {
+        if self.arrastando_rolagem.take().is_some() {
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+            return;
+        }
+        if let Some(pressionado) = self.ui.pressionado.take() {
+            if let Some((id, _)) = self.item_em(x, y) {
+                if id == pressionado {
+                    self.ativar(&id);
+                }
+            }
+            self.despertar();
+        }
+    }
+
+    /// Alvo sob o mouse: abas, cartão, itens da página (nessa ordem).
+    pub(crate) fn item_em(&self, x: i32, y: i32) -> Option<(Id, RECT)> {
+        if let Some((id, r)) = self.cartao_botoes.iter().find(|(_, r)| contem(*r, x, y)) {
+            return Some((id.clone(), *r));
+        }
+        for (i, r) in self.abas_ret.iter().enumerate() {
+            if contem(*r, x, y) {
+                return Some((Id::Aba(i), *r));
+            }
+        }
+        if y < self.topo_pagina {
+            return None;
+        }
+        let layout = self.layout.as_ref()?;
+        for (indice, regiao) in layout.regioes.iter().enumerate().rev() {
+            let viewport = self.viewport_tela(regiao);
+            if !contem(viewport, x, y) {
+                continue;
+            }
+            let (lx, ly) = (x - viewport.left, y - viewport.top + regiao.offset);
+            for item in layout.itens.iter().rev().filter(|i| i.regiao == indice) {
+                if item.id != Id::Nenhum && contem(item.ret, lx, ly) {
+                    return Some((item.id.clone(), deslocar(item.ret, viewport.left, viewport.top - regiao.offset)));
+                }
+            }
+            // Região fixa cobre o que está embaixo: não atravessa.
+            if regiao.fixa {
+                return None;
+            }
+        }
+        None
+    }
+
+    /// Viewport de uma região em coordenadas da tela (página já rolada).
+    pub(crate) fn viewport_tela(&self, regiao: &Regiao) -> RECT {
+        let Some(layout) = &self.layout else {
+            return regiao.viewport;
+        };
+        let deslocamento_pagina = if regiao.fixa { 0 } else { layout.regioes[0].offset };
+        RECT {
+            top: regiao.viewport.top - deslocamento_pagina + self.topo_pagina,
+            bottom: regiao.viewport.bottom - deslocamento_pagina + self.topo_pagina,
+            ..regiao.viewport
+        }
+    }
+
+    fn polegar_em(&self, x: i32, y: i32) -> Option<RegiaoId> {
+        let layout = self.layout.as_ref()?;
+        for regiao in &layout.regioes {
+            if regiao.altura <= altura_ret(regiao.viewport) {
+                continue;
+            }
+            let viewport = self.viewport_tela(regiao);
+            let Some(polegar) = ret_polegar(regiao, viewport, self.escala) else {
+                continue;
+            };
+            if contem(polegar, x, y) {
+                return Some(regiao.id);
+            }
+        }
+        None
+    }
+
+    pub(crate) fn definir_offset(&mut self, id: RegiaoId, novo: i32) {
+        self.offsets.insert(id, novo);
+        if let Some(layout) = &mut self.layout {
+            if let Some(r) = layout.regioes.iter_mut().find(|r| r.id == id) {
+                let maximo = (r.altura - altura_ret(r.viewport)).max(0);
+                r.offset = novo.clamp(0, maximo);
+            }
+        }
+        self.aposentar_campos();
+        self.despertar();
+    }
+
+    fn rolar(&mut self, delta: i32, x: i32, y: i32) {
+        let passos = delta / 120;
+        if passos == 0 {
+            return;
+        }
+        let Some(layout) = &self.layout else {
+            return;
+        };
+        // A região mais interna sob o mouse que consegue rolar; senão a página.
+        let mut alvo: Option<RegiaoId> = None;
+        for regiao in layout.regioes.iter().rev() {
+            let viewport = self.viewport_tela(regiao);
+            if contem(viewport, x, y) {
+                if regiao.altura > altura_ret(regiao.viewport) {
+                    alvo = Some(regiao.id);
+                }
+                break;
+            }
+        }
+        let alvo = alvo.or_else(|| {
+            let pagina = layout.regioes.first()?;
+            (pagina.altura > altura_ret(pagina.viewport)).then(|| pagina.id)
+        });
+        let Some(alvo) = alvo else {
+            return;
+        };
+        if let Some(regiao) = layout.regioes.iter().find(|r| r.id == alvo) {
+            let novo = regiao.offset - passos * px(self.escala, 48);
+            self.definir_offset(alvo, novo);
+        }
+    }
+
+    // ---- teclado ----------------------------------------------------
+
+    pub(crate) fn tecla(&mut self, codigo: usize) {
+        // Popup de escolha aberto tem a vez (ele captura o teclado).
+        if self.ui.combo_aberto.is_some() {
+            return;
+        }
+        if let Some(cartao) = &self.cartao {
+            if codigo == VK_ESCAPE {
+                match cartao {
+                    Cartao::Assistente { .. } => self.encerrar_assistente(),
+                    Cartao::Atalho => self.responder_atalho("nao"),
+                }
+                return;
+            }
+            let ids: Vec<Id> = self.cartao_botoes.iter().map(|(id, _)| id.clone()).collect();
+            if !ids.is_empty() {
+                let atual = ids.iter().position(|id| self.ui.foco == Some(id.clone())).unwrap_or(0);
+                let proximo = match codigo {
+                    VK_TAB => Some((atual + 1) % ids.len()),
+                    VK_RETURN | VK_SPACE => {
+                        self.ativar(&ids[atual].clone());
+                        None
+                    }
+                    _ => None,
+                };
+                if let Some(p) = proximo {
+                    self.ui.foco = Some(ids[p].clone());
+                }
+                self.despertar();
+            }
+            return;
+        }
+        match codigo {
+            VK_TAB => self.mover_foco(),
+            VK_RETURN | VK_SPACE => {
+                if let Some(id) = self.ui.foco.clone() {
+                    if self.foco_em_campo() {
+                        self.ao_sair_campo_da_foco();
+                    }
+                    self.ativar(&id);
+                }
+            }
+            VK_ESCAPE => {
+                if let Some(id) = self.ui.combo_aberto.take() {
+                    let _ = id;
+                }
+                self.despertar();
+            }
+            VK_NEXT | VK_PRIOR => {
+                if let Some(layout) = &self.layout {
+                    let pagina = &layout.regioes[0];
+                    let novo = pagina.offset + if codigo == VK_NEXT { altura_ret(pagina.viewport) } else { -altura_ret(pagina.viewport) };
+                    self.definir_offset(pagina.id, novo);
+                }
+            }
+            VK_DOWN | VK_UP => {
+                if let Some(layout) = &self.layout {
+                    let pagina = &layout.regioes[0];
+                    let novo = pagina.offset + if codigo == VK_DOWN { px(self.escala, 40) } else { -px(self.escala, 40) };
+                    self.definir_offset(pagina.id, novo);
+                }
+            }
+            VK_LEFT | VK_RIGHT => {
+                if let Some(Id::Aba(i)) = self.ui.foco.clone() {
+                    let n = ABAS.len() as i32;
+                    let novo = (i as i32 + if codigo == VK_RIGHT { 1 } else { -1 + n }).rem_euclid(n) as usize;
+                    self.ui.foco = Some(Id::Aba(novo));
+                    self.despertar();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Foco de teclado está numa caixa de texto nativa?
+    pub(crate) fn foco_em_campo(&self) -> bool {
+        unsafe {
+            let foco = windows::Win32::UI::Input::KeyboardAndMouse::GetFocus();
+            self.edits.values().any(|h| *h == foco)
+        }
+    }
+
+    fn ao_sair_campo_da_foco(&mut self) {
+        unsafe {
+            let foco = windows::Win32::UI::Input::KeyboardAndMouse::GetFocus();
+            if let Some((id, _)) = self.edits.iter().find(|(_, h)| **h == foco) {
+                let id = *id;
+                self.ao_sair_campo(id);
+            }
+        }
+    }
+
+    /// Tab / Shift+Tab: passa pelos itens focáveis da aba, na ordem de leitura.
+    fn mover_foco(&mut self) {
+        let ordem = self.ordem_foco();
+        if ordem.is_empty() {
+            return;
+        }
+        let shift = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(VK_SHIFT as i32) } < 0;
+        let atual = ordem.iter().position(|id| self.ui.foco == Some(id.clone()));
+        let proximo = match (atual, shift) {
+            (Some(i), false) => (i + 1) % ordem.len(),
+            (Some(i), true) => (i + ordem.len() - 1) % ordem.len(),
+            (None, false) => 0,
+            (None, true) => ordem.len() - 1,
+        };
+        self.focar(Some(ordem[proximo].clone()));
+        self.trazer_foco_na_tela();
+        self.despertar();
+    }
+
+    /// Põe o foco de teclado num item; se for caixa de texto, o foco
+    /// vai para o controle nativo (com o texto selecionado).
+    pub(crate) fn focar(&mut self, id: Option<Id>) {
+        self.ui.foco = id.clone();
+        unsafe {
+            if let Some(campo) = id.as_ref().and_then(campo_da_id) {
+                if let Some(hwnd) = self.edits.get(&campo) {
+                    let _ = SetFocus(Some(*hwnd));
+                    let _ = SendMessageW(*hwnd, EM_SETSEL as u32, Some(WPARAM(0)), Some(LPARAM(-1)));
+                    return;
+                }
+            }
+            if id.is_some() {
+                let _ = SetFocus(Some(self.hwnd));
+            }
+        }
+    }
+
+    pub(crate) fn ordem_foco(&self) -> Vec<Id> {
+        let mut ordem: Vec<Id> = (0..ABAS.len()).map(Id::Aba).collect();
+        if let Some(layout) = &self.layout {
+            // Itens e caixas de texto na ordem de leitura (região, depois y).
+            let mut posicoes: Vec<(usize, i32, Id)> = Vec::new();
+            for item in &layout.itens {
+                if item.id != Id::Nenhum && focavel(&item.id) {
+                    posicoes.push((item.regiao, item.ret.top, item.id.clone()));
+                }
+            }
+            for (id_campo, ret, regiao) in &layout.campos {
+                posicoes.push((*regiao, ret.top, id_campo.id()));
+            }
+            posicoes.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+            for (_, _, id) in posicoes {
+                if !ordem.contains(&id) {
+                    ordem.push(id);
+                }
+            }
+        }
+        ordem
+    }
+
+    /// Rola a página para o item com foco de teclado aparecer.
+    fn trazer_foco_na_tela(&mut self) {
+        let Some(id) = self.ui.foco.clone() else {
+            return;
+        };
+        let Some(layout) = &self.layout else {
+            return;
+        };
+        let Some(item) = layout.itens.iter().find(|i| i.id == id) else {
+            return;
+        };
+        let Some(regiao) = layout.regioes.get(item.regiao) else {
+            return;
+        };
+        if regiao.fixa || regiao.id == layout.regioes[0].id {
+            return;
+        }
+        // Região interna: rola a página até o viewport da caixa.
+        let pagina = &layout.regioes[0];
+        let topo_tela = regiao.viewport.top - pagina.offset;
+        let base_tela = regiao.viewport.bottom - pagina.offset;
+        let alt = altura_ret(pagina.viewport);
+        if topo_tela < 0 {
+            self.definir_offset(pagina.id, regiao.viewport.top);
+        } else if base_tela > alt {
+            self.definir_offset(pagina.id, regiao.viewport.bottom - alt);
+        }
+    }
+
+    fn cursor_mao(&mut self, _mensagem: usize) -> bool {
+        let mouse = self.ui.mouse;
+        matches!(self.item_em(mouse.x, mouse.y), Some((id, _)) if id != Id::Nenhum)
     }
 }
 
-enum FundoCor {
-    Fundo,
-    Superficie,
-    SuperficieAlt,
-    Aviso,
+/// Itens que recebem foco de teclado (o botão grande também: é o principal).
+pub(crate) fn focavel(id: &Id) -> bool {
+    !matches!(id, Id::Nenhum)
 }
 
-/// Roda do mouse sobre lista/edit/combo rola o controle, não a página.
-pub(crate) fn controle_com_rolagem_propria(x: i32, y: i32) -> bool {
-    // SAFETY: ponto da tela da mensagem da roda.
-    let hwnd = unsafe { WindowFromPoint(windows::Win32::Foundation::POINT { x, y }) };
-    if hwnd.is_invalid() {
-        return false;
-    }
-    let mut buffer = [0u16; 64];
-    // SAFETY: hwnd vivo; buffer local.
-    let tamanho = unsafe { GetClassNameW(hwnd, &mut buffer) };
-    if tamanho <= 0 {
-        return false;
-    }
-    let classe = String::from_utf16_lossy(&buffer[..tamanho as usize]);
-    matches!(classe.as_str(), "ListBox" | "Edit" | "ComboBox")
+/// Caixa de texto de um Id, se for uma.
+pub(crate) fn campo_da_id(id: &Id) -> Option<CampoId> {
+    Some(match id {
+        Id::VinculoNome => CampoId::VinculoNome,
+        Id::CpuPersonalizado => CampoId::CpuPersonalizado,
+        Id::CpuEspera => CampoId::CpuEspera,
+        Id::ValvulaLimite => CampoId::ValvulaLimite,
+        Id::IntervaloCustom => CampoId::IntervaloCustom,
+        Id::RamCustom => CampoId::RamCustom,
+        _ => return None,
+    })
 }
+
+fn ret_polegar(regiao: &Regiao, viewport: RECT, escala: f32) -> Option<RECT> {
+    let alt = altura_ret(viewport);
+    if regiao.altura <= alt || alt <= 0 {
+        return None;
+    }
+    let largura = px(escala, 8);
+    let comprimento = ((alt as f64 * alt as f64 / regiao.altura as f64).round() as i32)
+        .max(px(escala, 32))
+        .min(alt);
+    let base = (alt - comprimento).max(1);
+    let pos = (base as f64 * regiao.offset as f64 / (regiao.altura - alt).max(1) as f64).round() as i32;
+    Some(RECT {
+        left: viewport.right - largura - px(escala, 2),
+        top: viewport.top + pos,
+        right: viewport.right - px(escala, 2),
+        bottom: viewport.top + pos + comprimento,
+    })
+}
+
+/// Foto vazia para antes da primeira leitura dos processos.
+static FOTO_VAZIA: crate::ponte::FotoLista = crate::ponte::FotoLista {
+    processos: Vec::new(),
+    meu_pid: 0,
+    pai_pid: 0,
+    linhas: Vec::new(),
+    oculto_mb: 0.0,
+    total_mb: 0.0,
+    livre_mb: 0.0,
+};
+
+pub(crate) const VK_SHIFT: usize = 0x10;
+
+impl Janela {
+    /// Nome do perfil sugerido no vínculo: o perfil atual.
+    pub(crate) fn vinculo_perfil_padrao(&mut self) {
+        self.ui.vinculo_perfil = self.ponte.perfil_atual.clone();
+    }
+}
+
+// Desenho, campos e tick estão em desenhar.rs/acoes.rs; aqui só a casca.

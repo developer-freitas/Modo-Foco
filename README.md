@@ -8,7 +8,7 @@ Sem conta, sem telemetria, sem anúncio. Seus perfis ficam no seu computador.
 
 **[Baixar o Modo Foco](https://developer-freitas.github.io/Modo-Foco/)** · [Baixar o executável direto](https://github.com/developer-freitas/Modo-Foco/releases/latest/download/ModoFoco.exe) · Versão atual: **v2.0.0.3**
 
-![Aba Foco do Modo Foco](docs/prints/foco.jpg)
+<img src="docs/prints/foco.jpg" alt="Aba Foco do Modo Foco" width="520">
 
 ## Como ele é por dentro
 
@@ -16,27 +16,27 @@ Cada aba, separada para ler sem esforço:
 
 ### Prioridade
 
-![Aba Prioridade](docs/prints/prioridade.jpg)
+<img src="docs/prints/prioridade.jpg" alt="Aba Prioridade" width="520">
 
 ### Limitador de CPU
 
-![Aba Limitador de CPU](docs/prints/limitador.jpg)
+<img src="docs/prints/limitador.jpg" alt="Aba Limitador de CPU" width="520">
 
 ### Válvula de escape
 
-![Aba Válvula de escape](docs/prints/valvula.jpg)
+<img src="docs/prints/valvula.jpg" alt="Aba Válvula de escape" width="520">
 
 ### Configurações
 
-![Aba Configurações](docs/prints/configuracoes.jpg)
+<img src="docs/prints/configuracoes.jpg" alt="Aba Configurações" width="520">
 
 ### Novidades
 
-![Aba Novidades](docs/prints/novidades.jpg)
+<img src="docs/prints/novidades.jpg" alt="Aba Novidades" width="520">
 
 ### Ajuda
 
-![Aba Ajuda](docs/prints/ajuda.jpg)
+<img src="docs/prints/ajuda.jpg" alt="Aba Ajuda" width="520">
 
 ## Como funciona
 

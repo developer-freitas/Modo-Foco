@@ -1,9 +1,14 @@
-# Release do Modo Foco v2 (Rust). So roda quando o dono apertar o
-# botao em Actions: nada publica sozinho. Testes sao o porteiro;
-# se falhar, nao sai release nem site pela metade.
+# Release do Modo Foco v2 (Rust), esteira completa igual a do Python:
+# subiu codigo Rust na main, roda os testes como porteiro, publica a
+# release e atualiza o site sozinho. Nada pela metade: se o teste
+# falhar, nao sai release nem site.
 name: Publicar release Rust
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "rust/**"
   workflow_dispatch:
 
 permissions:
@@ -97,7 +102,7 @@ jobs:
         run: |
           $notas = @"
           ## O que mudou
-          Modo Foco reescrito em Rust, com janela nativa leve: o maximo possivel, o minimo necessario. Mesmos perfis, mesmas regras, sem WebView2 pesando na memoria.
+          ${{ github.event.head_commit.message }}
 
           Baixe o ModoFoco.exe abaixo e abra, sem extrair nada, ou baixe pela pagina do projeto. E um arquivo so: os dados moram na pasta de dados do usuario do Windows, junto dos perfis. Quem ja tem o Modo Foco recebe a oferta de atualizar ao abrir, com os perfis preservados.
           "@
@@ -116,3 +121,16 @@ jobs:
             if ($anexo.size -le 0) { throw "Anexo vazio na release: $nome" }
             Write-Host "$nome publicado: $($anexo.size) bytes"
           }
+
+      - name: Atualizar o site
+        if: steps.existe.outputs.existe == 'nao'
+        shell: pwsh
+        env:
+          NOTA: ${{ github.event.head_commit.message }}
+        run: |
+          python scripts/atualizar_site.py "v${{ steps.versao.outputs.versao }}" "$env:NOTA"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add docs/index.html
+          git commit -m "Site atualizado ate a v${{ steps.versao.outputs.versao }}."
+          git push

@@ -1,13 +1,12 @@
 //! Cartão dentro da janela: assistente inicial e pergunta do atalho.
+//! Encaixado acima da barra inferior fixa, mantendo cabeçalho, abas e ATIVAR FOCO visíveis.
 
 use super::*;
 
 impl Janela {
-    // ---- cartão dentro da janela ---------------------------------
-
     pub(crate) fn iniciar_cartao_inicial(&mut self) {
         if self.ponte.foco_ativo {
-            return; // assistente espera o foco desativar
+            return;
         }
         let itens = self.ponte.itens_assistente();
         if !itens.is_empty() {
@@ -53,15 +52,19 @@ impl Janela {
         self.fechar_controles_cartao();
         self.cartao = Some(cartao);
         self.desenhar_cartao();
+        self.reconstruir_pagina(self.aba);
     }
 
     pub(crate) fn fechar_controles_cartao(&mut self) {
         for hwnd in self.cartao_controles.drain(..) {
             // SAFETY: controle vivo do cartão.
             unsafe {
+                let id = GetDlgCtrlID(hwnd);
+                self.estilos_botoes.remove(&id);
                 let _ = DestroyWindow(hwnd);
             }
         }
+        self.cartao_visual = None;
     }
 
     pub(crate) fn fechar_cartao(&mut self) {
@@ -71,104 +74,231 @@ impl Janela {
         }
         self.cartao = None;
         self.fechar_controles_cartao();
+        self.reconstruir_pagina(self.aba);
+        // SAFETY: limpa a região onde o cartão estava encaixado.
+        unsafe {
+            let _ = InvalidateRect(Some(self.hwnd), None, false);
+        }
         self.depois_cartao();
     }
 
     pub(crate) fn desenhar_cartao(&mut self) {
         self.fechar_controles_cartao();
-        let (titulo, texto, botoes, aba_cartao): (String, String, Vec<&str>, Option<usize>) =
-            match &self.cartao {
+        let (saudacao, titulo, texto, botoes, aba_cartao, total_abas, aba_atual, mostrar_bolinhas): (
+            String,
+            String,
+            String,
+            Vec<&str>,
+            Option<usize>,
+            usize,
+            usize,
+            bool,
+        ) = match &self.cartao {
             Some(Cartao::Assistente { itens, indice }) => {
                 let etapa = itens[*indice];
                 let (posicao, total) = posicao_na_aba_assistente(itens, *indice);
-                (
-                    etapa.titulo.to_string(),
+                let eh_ultimo = proximo_item_assistente(itens.len(), *indice).is_none();
+                let tem_outra_aba = pular_aba_assistente(itens, *indice).is_some();
+                let saud = if itens.len() >= 20 {
                     format!(
-                        "{}\n\n{} — item {} de {} desta aba",
-                        etapa.texto, etapa.aba, posicao, total
-                    ),
-                    vec!["Continuar", "Pular etapa", "Pular assistente"],
+                        "Que bom te ver por aqui!  ·  {} — item {} de {}",
+                        etapa.aba, posicao, total
+                    )
+                } else {
+                    format!(
+                        "Olha o que chegou de novo!  ·  {} — item {} de {}",
+                        etapa.aba, posicao, total
+                    )
+                };
+                let btns = if eh_ultimo {
+                    vec!["Concluir", "Pular assistente"]
+                } else if tem_outra_aba {
+                    vec!["Continuar", "Pular etapa", "Pular assistente"]
+                } else {
+                    vec!["Continuar", "Pular assistente"]
+                };
+                // Calcula abas únicas presentes no assistente para as bolinhas de progresso.
+                let mut abas_unicas: Vec<&'static str> = Vec::new();
+                for it in itens {
+                    if !abas_unicas.contains(&it.aba) {
+                        abas_unicas.push(it.aba);
+                    }
+                }
+                let aba_pos = abas_unicas.iter().position(|a| *a == etapa.aba).unwrap_or(0);
+                (
+                    saud,
+                    etapa.titulo.to_string(),
+                    etapa.texto.to_string(),
+                    btns,
                     ABAS.iter().position(|a| *a == etapa.aba),
+                    abas_unicas.len(),
+                    aba_pos,
+                    abas_unicas.len() > 1,
                 )
             }
             Some(Cartao::Atalho) => (
+                "Um atalho para abrir rapidinho?".to_string(),
                 "Atalho na Área de Trabalho".to_string(),
-                "Quer um atalho do Modo Foco na Área de Trabalho? \
-                 Sem atalho nem fixado na barra, ele pergunta toda abertura."
+                "Quer criar um atalho do Modo Foco na Área de Trabalho? \
+                 Sem atalho nem fixado na barra, ele pergunta na próxima abertura."
                     .to_string(),
                 vec!["Sim", "Não", "Não perguntar novamente"],
                 None,
+                0,
+                0,
+                false,
             ),
             None => return,
         };
         if let Some(aba) = aba_cartao {
-            self.mostrar_aba(aba);
+            if self.aba != aba {
+                self.mostrar_aba(aba);
+            }
         }
-        let largura = (self.largura_cliente() - self.px(80)).min(self.px(560));
+        let largura = (self.largura_cliente() - self.px(32)).min(self.px(720));
         let x = (self.largura_cliente() - largura) / 2;
-        let y = self.px(150);
-        let altura_texto = altura_texto(&texto, largura - self.px(36), self.escala);
-        let altura = self.px(64) + altura_texto + self.px(56);
-        let painel = self.criar_solto(
-            "STATIC",
-            "",
-            SS_LEFT | WS_BORDER.0,
-            x,
-            y,
-            largura,
-            altura,
-            -3,
+        let larg_bolinhas = if mostrar_bolinhas {
+            total_abas as i32 * self.px(12) + self.px(8)
+        } else {
+            0
+        };
+        let alt_texto = medir_altura_texto(
+            self.hwnd,
             self.fonte_normal,
+            &texto,
+            (largura - self.px(32)).max(self.px(120)),
         );
-        self.cartao_controles.push(painel);
+        // Quebra de botões se a janela estiver estreita (520×560).
+        let alt_btn = self.px(30);
+        let gap = self.px(6);
+        let ids_3 = [ID_CARTAO_1, ID_CARTAO_2, ID_CARTAO_3];
+        let ids_2 = [ID_CARTAO_1, ID_CARTAO_3];
+        let mut linhas_btn = 1i32;
+        let mut bx_sim = 0i32;
+        for rotulo in &botoes {
+            let w = (medir_largura_texto(self.hwnd, self.fonte_medium, rotulo) + self.px(24))
+                .max(self.px(76))
+                .min(largura - self.px(32));
+            if bx_sim > 0 && bx_sim + w > largura - self.px(32) {
+                linhas_btn += 1;
+                bx_sim = 0;
+            }
+            bx_sim += w + gap;
+        }
+        let area_btns = linhas_btn * alt_btn + (linhas_btn - 1) * gap;
+        let altura = self.px(56) + alt_texto + self.px(14) + area_btns + self.px(14);
+        let y = (self.y_divisor_barra - altura - self.px(8)).max(self.topo_pagina);
+
+        self.cartao_visual = Some(RetanguloCartao {
+            rect: RECT {
+                left: x,
+                top: y,
+                right: x + largura,
+                bottom: y + altura,
+            },
+            total_abas,
+            aba_atual,
+            mostrar_bolinhas,
+        });
+
+        let saudacao_hwnd = self.criar_solto(
+            "STATIC",
+            &saudacao,
+            SS_LEFT,
+            x + self.px(16),
+            y + self.px(11),
+            (largura - self.px(32) - larg_bolinhas).max(self.px(120)),
+            self.px(17),
+            ID_CARTAO_SAUDACAO,
+            self.fonte_pequena_negrito,
+        );
+        self.cartao_controles.push(saudacao_hwnd);
+
         let titulo_hwnd = self.criar_solto(
             "STATIC",
             &titulo,
             SS_LEFT,
-            x + self.px(18),
-            y + self.px(14),
-            largura - self.px(36),
-            self.px(30),
-            -4,
-            self.fonte_titulo,
+            x + self.px(16),
+            y + self.px(30),
+            (largura - self.px(32)).max(self.px(120)),
+            self.px(22),
+            ID_CARTAO_TITULO,
+            self.fonte_titulo_secao,
         );
         self.cartao_controles.push(titulo_hwnd);
+
         let texto_hwnd = self.criar_solto(
             "STATIC",
             &texto,
             SS_LEFT,
-            x + self.px(18),
-            y + self.px(50),
-            largura - self.px(36),
-            altura_texto,
-            -5,
+            x + self.px(16),
+            y + self.px(55),
+            (largura - self.px(32)).max(self.px(120)),
+            alt_texto,
+            ID_CARTAO_TEXTO,
             self.fonte_normal,
         );
         self.cartao_controles.push(texto_hwnd);
-        let ids = [ID_CARTAO_1, ID_CARTAO_2, ID_CARTAO_3];
-        let mut bx = x + self.px(18);
+
+        let mut bx = x + self.px(16);
+        let mut by = y + self.px(55) + alt_texto + self.px(12);
+        let limite = x + largura - self.px(16);
+        let mut botao_principal = None;
         for (indice, rotulo) in botoes.iter().enumerate() {
-            let largura_botao = self.px(if rotulo.len() > 14 { 190 } else { 130 });
+            let id = if botoes.len() == 2 {
+                ids_2[indice]
+            } else {
+                ids_3[indice]
+            };
+            let estilo = if id == ID_CARTAO_1 {
+                EstiloDesenho::Primario
+            } else if id == ID_CARTAO_2 {
+                EstiloDesenho::Secundario {
+                    fundo: FundoControle::Superficie,
+                }
+            } else {
+                EstiloDesenho::Fantasma {
+                    fundo: FundoControle::Superficie,
+                }
+            };
+            self.estilos_botoes.insert(id, estilo);
+            let larg_px =
+                (medir_largura_texto(self.hwnd, self.fonte_medium, rotulo) + self.px(24))
+                    .max(self.px(76))
+                    .min(largura - self.px(32));
+            if bx > x + self.px(16) && bx + larg_px > limite {
+                bx = x + self.px(16);
+                by += alt_btn + gap;
+            }
             let botao = self.criar_solto(
                 "BUTTON",
                 rotulo,
                 BS_OWNERDRAW as u32 | WS_TABSTOP.0,
                 bx,
-                y + altura - self.px(46),
-                largura_botao,
-                self.px(32),
-                ids[indice],
-                self.fonte_normal,
+                by,
+                larg_px,
+                alt_btn,
+                id,
+                self.fonte_medium,
             );
+            if id == ID_CARTAO_1 {
+                botao_principal = Some(botao);
+            }
             self.cartao_controles.push(botao);
-            bx += largura_botao + self.px(8);
+            bx += larg_px + gap;
         }
-        if let Some(primeiro) = self.cartao_controles.last() {
-            // SAFETY: botão vivo do cartão.
+        if let Some(primeiro) = botao_principal {
+            // SAFETY: foca o botão principal (Continuar / Concluir / Sim).
             unsafe {
-                let _ = SetFocus(Some(*primeiro));
+                let _ = SetFocus(Some(primeiro));
             }
         }
+        // SAFETY: pede ao WM_PAINT para desenhar o fundo arredondado e as bolinhas.
+        unsafe {
+            let _ = InvalidateRect(Some(self.hwnd), None, false);
+        }
+        self.aplicar_rolagem();
+        self.atualizar_barra_rolagem();
     }
 
     pub(crate) fn posicionar_cartao(&mut self) {
@@ -212,7 +342,7 @@ impl Janela {
         }
         .unwrap_or_default();
         if !hwnd.is_invalid() {
-            // SAFETY: controle recém-criado; cartão fica por cima.
+            // SAFETY: controle recém-criado; traz o cartão/cromo para cima.
             unsafe {
                 enviar(hwnd, WM_SETFONT, WPARAM(fonte.0 as usize), LPARAM(1));
                 let _ = SetWindowPos(
@@ -267,6 +397,11 @@ impl Janela {
                 }
                 self.cartao = None;
                 self.fechar_controles_cartao();
+                self.reconstruir_pagina(self.aba);
+                // SAFETY: limpa a região onde o cartão estava.
+                unsafe {
+                    let _ = InvalidateRect(Some(self.hwnd), None, false);
+                }
                 self.depois_cartao();
             }
             None => {}

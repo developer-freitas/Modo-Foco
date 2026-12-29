@@ -1,10 +1,10 @@
-//! Ativar/desativar pela tela, timer, listas, fechar e sair.
+//! Ativar/desativar pela tela, timer, listas, cabeçalho vivo, fechar e sair.
 
 use super::*;
 
 impl Janela {
-    /// Alterna o foco com confirmação do que vai fechar (mesmo pelo
-    /// atalho/bandeja, sem abrir a janela à força).
+    /// Alterna o foco com confirmação do que vai fechar (mantém título
+    /// "Ativar foco" e botão "Sim" exigidos pelo teste geral externo).
     pub(crate) fn alternar_foco(&mut self, confirmar: bool) {
         if self.ponte.foco_ativo {
             self.ponte.desativar_foco();
@@ -27,7 +27,7 @@ impl Janela {
                         String::new()
                     };
                     let aviso_webview = if nomes.iter().any(|n| n.starts_with("WebView2")) {
-                        "\nAviso: páginas dentro de aplicativos (WebView2) fecham junto                          com o aplicativo principal, nunca sozinhas com ele aberto."
+                        "\nAviso: páginas dentro de aplicativos (WebView2) fecham junto com o aplicativo principal, nunca sozinhas com ele aberto."
                     } else {
                         ""
                     };
@@ -58,6 +58,7 @@ impl Janela {
         if let Some(bandeja) = &self.bandeja {
             bandeja.definir_foco_ativo(self.ponte.foco_ativo);
         }
+        self.atualizar_cabecalho();
         self.reconstruir_pagina(0);
         self.refresh_listas(true);
     }
@@ -71,10 +72,7 @@ impl Janela {
             mensagem(
                 self.hwnd,
                 "Válvula de escape",
-                &format!(
-                    "Avisos que ficaram esperando:\n\n{}",
-                    pendentes.join("\n\n")
-                ),
+                &format!("Avisos que ficaram esperando:\n\n{}", pendentes.join("\n\n")),
             );
         }
     }
@@ -109,22 +107,25 @@ impl Janela {
         }
     }
 
-    /// Timer de 500ms: eventos da trabalhadora, bandeja/atalho, sinal
-    /// de segunda instância, listas, atualização periódica e ofertas.
+    /// Timer de 500ms: eventos da trabalhadora, bandeja/atalho global,
+    /// sinal de segunda instância, listas, memória do cabeçalho e ofertas.
     pub(crate) fn timer(&mut self) {
         if self.redimensionando {
             self.redimensionando = false;
+            self.posicionar_cabecalho_e_barra();
+            self.posicionar_abas();
             self.reconstruir_todas();
             self.posicionar_cartao();
         }
         let mudou = self.ponte.processar_eventos();
         if mudou {
+            self.atualizar_cabecalho();
             self.refresh_listas(false);
             if let Some(bandeja) = &self.bandeja {
                 bandeja.definir_foco_ativo(self.ponte.foco_ativo);
             }
         }
-        // Bandeja e atalho global.
+        // Bandeja e atalho global (Ctrl+Alt+F não traz janela à frente).
         let mut eventos_bandeja: Vec<EventoBandeja> = Vec::new();
         for rx in &self.eventos_bandeja {
             while let Ok(evento) = rx.try_recv() {
@@ -169,9 +170,10 @@ impl Janela {
         {
             self.conferir_atualizacao(false);
         }
-        // Listas vivas a cada 5 segundos.
+        // Memória do cabeçalho e listas vivas a cada 5 segundos.
         if self.ultimo_refresh.elapsed() >= std::time::Duration::from_secs(5) {
             self.ultimo_refresh = std::time::Instant::now();
+            self.atualizar_cabecalho();
             self.refresh_listas(false);
         }
         // Ofertas de vínculo/jogo: uma de cada vez, sem cartão/modal.
@@ -187,14 +189,12 @@ impl Janela {
     }
 
     pub(crate) fn refresh_listas(&mut self, forcar: bool) {
-        // Registro da aba Foco.
         if forcar || self.registro_mostrado != self.ponte.registro.len() {
             if let Some(hwnd) = self.controle(ID_REGISTRO) {
                 lista_preencher(hwnd, &self.ponte.registro);
                 self.registro_mostrado = self.ponte.registro.len();
             }
         }
-        // Limitados.
         let linhas = linhas_status_cpu(
             &self.ponte.limitados_status,
             &self.ponte.desistidos,
@@ -210,7 +210,6 @@ impl Janela {
                 self.limitados_mostrados = assinatura;
             }
         }
-        // Registro da válvula.
         let registro_valvula = self.ponte.registro_valvula();
         if forcar || registro_valvula.len() != self.valvula_mostrada {
             if let Some(hwnd) = self.controle(ID_VALVULA_REGISTRO) {
@@ -218,8 +217,6 @@ impl Janela {
                 self.valvula_mostrada = registro_valvula.len();
             }
         }
-        // Aplicativos: mesma lista só atualiza textos; lista nova
-        // reconstrói a página preservando rolagem e setinhas.
         if self.aba == 0 {
             let aplicativos = self.ponte.listar_aplicativos();
             let assinatura = aplicativos
@@ -231,14 +228,24 @@ impl Janela {
                 self.reconstruir_pagina(0);
             } else {
                 for aplicativo in &aplicativos {
-                    if let Some((_, hwnd)) =
-                        self.linhas_foco.iter().find(|(l, _)| *l == aplicativo.lower)
+                    if let Some((hwnd, id)) = self
+                        .linhas_foco
+                        .iter()
+                        .find(|(l, _, _)| *l == aplicativo.lower)
+                        .map(|(_, hwnd, id)| (*hwnd, *id))
                     {
-                        definir_texto(*hwnd, &texto_linha_foco(aplicativo));
-                        definir_marcado(
-                            *hwnd,
-                            aplicativo.marcado || aplicativo.travado,
-                        );
+                        let texto_novo = super::paginas::texto_linha_foco(aplicativo);
+                        if texto_controle(hwnd) != texto_novo {
+                            definir_texto(hwnd, &texto_novo);
+                        }
+                        let deve_marcar = aplicativo.marcado || aplicativo.travado;
+                        if self.marcado_ui(id) != deve_marcar {
+                            self.marcados_ui.insert(id, deve_marcar);
+                        }
+                        // SAFETY: repinta a linha owner-drawn (texto/RAM/check).
+                        unsafe {
+                            let _ = InvalidateRect(Some(hwnd), None, false);
+                        }
                     }
                 }
             }

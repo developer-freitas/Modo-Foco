@@ -17,16 +17,6 @@ jobs:
         working-directory: rust
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: rust/crates/app/frontend/package-lock.json
-      - name: Compilar front end (React) em arquivo unico
-        working-directory: rust/crates/app/frontend
-        run: |
-          npm ci
-          npm run bundle
       - uses: dtolnay/rust-toolchain@stable
       - name: Gerar icone a partir do arquivo do repositorio
         shell: pwsh

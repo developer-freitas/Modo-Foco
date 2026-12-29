@@ -1,4 +1,5 @@
-//! Diálogos de exportação de perfis e de oferta de perfil.
+//! Diálogos de exportação de perfis e de oferta de perfil com suporte a Escape,
+//! usando a paleta escura #161b22/#1b222c e botões owner-drawn consistentes.
 
 use super::*;
 
@@ -7,7 +8,7 @@ pub(crate) fn dialogo_exportar(
     rotulos: &[String],
     atual: &str,
 ) -> Option<(Vec<usize>, bool)> {
-    let hwnd = criar_dialogo(dono, "Exportar perfil", 520, 460);
+    let hwnd = criar_dialogo(dono, "Exportar perfil", 520, 472);
     if hwnd.is_invalid() {
         return None;
     }
@@ -19,7 +20,7 @@ pub(crate) fn dialogo_exportar(
         18,
         14,
         480,
-        24,
+        22,
         -1,
     );
     let lista = controle_dialogo(
@@ -28,7 +29,7 @@ pub(crate) fn dialogo_exportar(
         "",
         LBS_NOTIFY as u32 | LBS_EXTENDEDSEL as u32 | WS_BORDER.0 | WS_VSCROLL.0 | WS_TABSTOP.0,
         18,
-        44,
+        42,
         480,
         260,
         10,
@@ -46,8 +47,8 @@ pub(crate) fn dialogo_exportar(
         BS_OWNERDRAW as u32 | WS_TABSTOP.0,
         18,
         312,
-        140,
-        32,
+        136,
+        30,
         20,
     );
     controle_dialogo(
@@ -55,24 +56,24 @@ pub(crate) fn dialogo_exportar(
         "BUTTON",
         "Desmarcar todos",
         BS_OWNERDRAW as u32 | WS_TABSTOP.0,
-        166,
+        162,
         312,
-        170,
-        32,
+        158,
+        30,
         21,
     );
     let juntar = controle_dialogo(
         hwnd,
         "BUTTON",
         "Juntar os perfis marcados num arquivo só",
-        BS_AUTOCHECKBOX as u32 | WS_TABSTOP.0,
+        BS_OWNERDRAW as u32 | WS_TABSTOP.0,
         18,
         352,
         480,
         26,
         22,
     );
-    definir_marcado(juntar, true);
+    let _ = juntar;
     controle_dialogo(
         hwnd,
         "BUTTON",
@@ -80,8 +81,8 @@ pub(crate) fn dialogo_exportar(
         BS_OWNERDRAW as u32 | WS_TABSTOP.0,
         18,
         390,
-        140,
-        34,
+        136,
+        32,
         0,
     );
     controle_dialogo(
@@ -89,10 +90,10 @@ pub(crate) fn dialogo_exportar(
         "BUTTON",
         "Cancelar",
         BS_OWNERDRAW as u32 | WS_TABSTOP.0,
-        166,
+        162,
         390,
-        140,
-        34,
+        136,
+        32,
         1,
     );
     let mut estado = Dialogo {
@@ -103,7 +104,7 @@ pub(crate) fn dialogo_exportar(
         perfil: String::new(),
         prioridade: None,
     };
-    rodar_dialogo_exportar(dono, &mut estado, lista, juntar, rotulos.len());
+    rodar_dialogo_exportar(dono, hwnd, &mut estado, lista, rotulos.len());
     if estado.resultado == Some(0) {
         Some((estado.marcados, estado.juntar))
     } else {
@@ -113,9 +114,9 @@ pub(crate) fn dialogo_exportar(
 
 pub(crate) fn rodar_dialogo_exportar(
     dono: HWND,
+    dialogo_hwnd: HWND,
     estado: &mut Dialogo,
     lista: HWND,
-    juntar: HWND,
     total: usize,
 ) {
     // SAFETY: modal com botões Marcar/Desmarcar que não fecham.
@@ -130,6 +131,13 @@ pub(crate) fn rodar_dialogo_exportar(
         if resultado.0 <= 0 {
             break;
         }
+        if msg.message == WM_KEYDOWN && msg.wParam.0 == VK_ESCAPE {
+            estado.resultado = Some(-1);
+            unsafe {
+                let _ = DestroyWindow(dialogo_hwnd);
+            }
+            break;
+        }
         // SAFETY: mensagem do sistema.
         unsafe {
             let _ = TranslateMessage(&msg);
@@ -138,16 +146,13 @@ pub(crate) fn rodar_dialogo_exportar(
         match estado.resultado {
             Some(20) => {
                 estado.resultado = None;
-                // SAFETY: lista viva.
-                enviar(lista, 0x0185, WPARAM(1), LPARAM(-1));
+                enviar(lista, 0x0185, WPARAM(1), LPARAM(-1)); // LB_SETSEL
             }
             Some(21) => {
                 estado.resultado = None;
-                // SAFETY: lista viva.
-                enviar(lista, 0x0185, WPARAM(0), LPARAM(-1));
+                enviar(lista, 0x0185, WPARAM(0), LPARAM(-1)); // LB_SETSEL
             }
             Some(0) => {
-                estado.juntar = marcado(juntar);
                 estado.marcados = (0..total)
                     .filter(|indice| {
                         enviar(lista, 0x0187, WPARAM(*indice), LPARAM(0)).0 > 0 // LB_GETSEL
@@ -173,7 +178,7 @@ pub(crate) fn dialogo_oferta(
     perfis: &[String],
     prioridades: &[String],
 ) -> Option<(String, Option<String>)> {
-    let hwnd = criar_dialogo(dono, "Ativar foco?", 540, 330);
+    let hwnd = criar_dialogo(dono, "Ativar foco?", 540, 266);
     if hwnd.is_invalid() {
         return None;
     }
@@ -188,50 +193,42 @@ pub(crate) fn dialogo_oferta(
             oferta.aplicativo
         )
     };
-    controle_dialogo(hwnd, "STATIC", &texto, SS_LEFT, 18, 16, 500, 44, -1);
-    controle_dialogo(hwnd, "STATIC", "Perfil de foco:", SS_LEFT, 18, 70, 140, 24, -1);
+    let h_texto = medir_altura_texto(hwnd, fonte_dialogo(), &texto, 496).max(24);
+    controle_dialogo(hwnd, "STATIC", &texto, SS_LEFT, 18, 16, 496, h_texto, -1);
+    let y_p = 24 + h_texto + 8;
+    controle_dialogo(hwnd, "STATIC", "Perfil de foco:", SS_LEFT, 18, y_p + 4, 136, 22, -1);
     let combo_perfil = controle_dialogo(
         hwnd,
         "COMBOBOX",
         "",
         CBS_DROPDOWNLIST as u32 | WS_TABSTOP.0 | WS_VSCROLL.0,
-        160,
-        66,
-        340,
+        158,
+        y_p,
+        352,
         220,
         10,
     );
     for nome in perfis {
         let nome_largo = largo(nome);
-        // SAFETY: combo vivo.
         enviar(
-                combo_perfil,
-                0x0143,
-                WPARAM(0),
-                LPARAM(nome_largo.as_ptr() as isize),
-            );
+            combo_perfil,
+            0x0143, // CB_ADDSTRING
+            WPARAM(0),
+            LPARAM(nome_largo.as_ptr() as isize),
+        );
     }
     let indice_perfil = perfis.iter().position(|n| n == &oferta.perfil).unwrap_or(0);
     definir_selecao_combo(combo_perfil, indice_perfil as i32);
-    controle_dialogo(
-        hwnd,
-        "STATIC",
-        "Prioridade:",
-        SS_LEFT,
-        18,
-        112,
-        140,
-        24,
-        -1,
-    );
+    let y_pr = y_p + 42;
+    controle_dialogo(hwnd, "STATIC", "Prioridade:", SS_LEFT, 18, y_pr + 4, 136, 22, -1);
     let combo_prioridade = controle_dialogo(
         hwnd,
         "COMBOBOX",
         "",
         CBS_DROPDOWNLIST as u32 | WS_TABSTOP.0 | WS_VSCROLL.0,
-        160,
-        108,
-        340,
+        158,
+        y_pr,
+        352,
         220,
         11,
     );
@@ -239,13 +236,12 @@ pub(crate) fn dialogo_oferta(
     opcoes_prioridade.extend(prioridades.iter().cloned());
     for nome in &opcoes_prioridade {
         let nome_largo = largo(nome);
-        // SAFETY: combo vivo.
         enviar(
-                combo_prioridade,
-                0x0143,
-                WPARAM(0),
-                LPARAM(nome_largo.as_ptr() as isize),
-            );
+            combo_prioridade,
+            0x0143, // CB_ADDSTRING
+            WPARAM(0),
+            LPARAM(nome_largo.as_ptr() as isize),
+        );
     }
     let indice_prioridade = oferta
         .prioridade
@@ -253,15 +249,16 @@ pub(crate) fn dialogo_oferta(
         .and_then(|p| opcoes_prioridade.iter().position(|n| n == p))
         .unwrap_or(0);
     definir_selecao_combo(combo_prioridade, indice_prioridade as i32);
+    let y_btn = y_pr + 54;
     controle_dialogo(
         hwnd,
         "BUTTON",
         "Ativar foco",
         BS_OWNERDRAW as u32 | WS_TABSTOP.0,
         18,
-        170,
-        160,
-        36,
+        y_btn,
+        150,
+        34,
         0,
     );
     controle_dialogo(
@@ -269,10 +266,10 @@ pub(crate) fn dialogo_oferta(
         "BUTTON",
         "Agora não",
         BS_OWNERDRAW as u32 | WS_TABSTOP.0,
-        186,
-        170,
-        160,
-        36,
+        176,
+        y_btn,
+        150,
+        34,
         1,
     );
     let mut estado = Dialogo {
@@ -285,6 +282,7 @@ pub(crate) fn dialogo_oferta(
     };
     rodar_dialogo_oferta(
         dono,
+        hwnd,
         &mut estado,
         combo_perfil,
         combo_prioridade,
@@ -300,6 +298,7 @@ pub(crate) fn dialogo_oferta(
 
 pub(crate) fn rodar_dialogo_oferta(
     dono: HWND,
+    dialogo_hwnd: HWND,
     estado: &mut Dialogo,
     combo_perfil: HWND,
     combo_prioridade: HWND,
@@ -318,13 +317,16 @@ pub(crate) fn rodar_dialogo_oferta(
         if resultado.0 <= 0 {
             break;
         }
-        // Lê escolhas antes de despachar o clique que fecha.
+        if msg.message == WM_KEYDOWN && msg.wParam.0 == VK_ESCAPE {
+            estado.resultado = Some(-1);
+            unsafe {
+                let _ = DestroyWindow(dialogo_hwnd);
+            }
+            break;
+        }
         let indice_perfil = selecao_combo(combo_perfil).max(0) as usize;
         let indice_prioridade = selecao_combo(combo_prioridade).max(0) as usize;
-        estado.perfil = perfis
-            .get(indice_perfil)
-            .cloned()
-            .unwrap_or_default();
+        estado.perfil = perfis.get(indice_perfil).cloned().unwrap_or_default();
         estado.prioridade = if indice_prioridade == 0 {
             None
         } else {
@@ -361,7 +363,7 @@ pub(crate) fn dialogo_abrir_arquivo(dono: HWND) -> Option<PathBuf> {
         Flags: OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY,
         ..Default::default()
     };
-    // SAFETY: estrutura viva; buffer de caminho vivo durante o diálogo.
+    // SAFETY: estrutura e buffer vivos durante o diálogo.
     let ok = unsafe { GetOpenFileNameW(&mut arquivo) };
     if !ok.as_bool() {
         return None;
@@ -376,8 +378,6 @@ pub(crate) fn dialogo_abrir_arquivo(dono: HWND) -> Option<PathBuf> {
 }
 
 pub(crate) fn dialogo_pasta(dono: HWND) -> Option<PathBuf> {
-    // Salvar como: o nome escolhido vira a pasta de destino dos
-    // arquivos exportados (a pasta do caminho escolhido).
     let mut caminho = vec![0u16; 1024];
     let padrao = largo("modo-foco-perfis.json");
     caminho[..padrao.len()].copy_from_slice(&padrao);

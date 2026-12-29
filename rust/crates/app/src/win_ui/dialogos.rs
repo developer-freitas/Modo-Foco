@@ -1,8 +1,78 @@
-//! Diálogos modais próprios: base, texto, botões e escolha de arquivo/pasta.
+//! Diálogos modais próprios sem vazamento GDI, paleta escura #161b22/#1b222c,
+//! fonte real Segoe UI Variable (`WM_GETFONT`) e suporte a Escape/Enter.
+
+use std::sync::atomic::{AtomicIsize, Ordering};
 
 use super::*;
 
-// ---- diálogos modais próprios (janela popup + laço) ---------------
+static PINCEL_DIALOGO: AtomicIsize = AtomicIsize::new(0);
+static PINCEL_DIALOGO_ALT: AtomicIsize = AtomicIsize::new(0);
+static FONTE_DIALOGO: AtomicIsize = AtomicIsize::new(0);
+static FONTE_DIALOGO_BOLD: AtomicIsize = AtomicIsize::new(0);
+
+fn pincel_dialogo() -> HBRUSH {
+    let atual = PINCEL_DIALOGO.load(Ordering::Relaxed);
+    if atual != 0 {
+        return HBRUSH(atual as *mut std::ffi::c_void);
+    }
+    // SAFETY: cria um único pincel #161b22 reaproveitado em todos os diálogos modais.
+    let novo = unsafe { CreateSolidBrush(COLORREF(COR_SUPERFICIE)) };
+    PINCEL_DIALOGO.store(novo.0 as isize, Ordering::Relaxed);
+    novo
+}
+
+fn pincel_dialogo_alt() -> HBRUSH {
+    let atual = PINCEL_DIALOGO_ALT.load(Ordering::Relaxed);
+    if atual != 0 {
+        return HBRUSH(atual as *mut std::ffi::c_void);
+    }
+    // SAFETY: cria um único pincel #1b222c para campos de texto e listas.
+    let novo = unsafe { CreateSolidBrush(COLORREF(COR_SUPERFICIE_ALT)) };
+    PINCEL_DIALOGO_ALT.store(novo.0 as isize, Ordering::Relaxed);
+    novo
+}
+
+pub(crate) fn fonte_dialogo() -> HFONT {
+    let atual = FONTE_DIALOGO.load(Ordering::Relaxed);
+    if atual != 0 {
+        return HFONT(atual as *mut std::ffi::c_void);
+    }
+    let nova = fonte(13, false);
+    FONTE_DIALOGO.store(nova.0 as isize, Ordering::Relaxed);
+    nova
+}
+
+pub(crate) fn fonte_dialogo_bold() -> HFONT {
+    let atual = FONTE_DIALOGO_BOLD.load(Ordering::Relaxed);
+    if atual != 0 {
+        return HFONT(atual as *mut std::ffi::c_void);
+    }
+    let nova = criar_fonte("Segoe UI Variable Text", 13, FW_MEDIUM.0 as i32);
+    FONTE_DIALOGO_BOLD.store(nova.0 as isize, Ordering::Relaxed);
+    nova
+}
+
+pub(crate) fn limpar_recursos_dialogos() {
+    let pincel = PINCEL_DIALOGO.swap(0, Ordering::Relaxed);
+    let pincel_alt = PINCEL_DIALOGO_ALT.swap(0, Ordering::Relaxed);
+    let fnt = FONTE_DIALOGO.swap(0, Ordering::Relaxed);
+    let fnt_b = FONTE_DIALOGO_BOLD.swap(0, Ordering::Relaxed);
+    // SAFETY: libera os objetos GDI compartilhados ao encerrar o aplicativo.
+    unsafe {
+        if pincel != 0 {
+            let _ = DeleteObject(HBRUSH(pincel as *mut std::ffi::c_void).into());
+        }
+        if pincel_alt != 0 {
+            let _ = DeleteObject(HBRUSH(pincel_alt as *mut std::ffi::c_void).into());
+        }
+        if fnt != 0 {
+            let _ = DeleteObject(HFONT(fnt as *mut std::ffi::c_void).into());
+        }
+        if fnt_b != 0 {
+            let _ = DeleteObject(HFONT(fnt_b as *mut std::ffi::c_void).into());
+        }
+    }
+}
 
 pub(crate) struct Dialogo {
     pub(crate) resultado: Option<i32>,
@@ -16,7 +86,7 @@ pub(crate) struct Dialogo {
 pub(crate) static mut DIALOGO_PTR: *mut Dialogo = std::ptr::null_mut();
 
 pub(crate) fn dialogo() -> Option<&'static mut Dialogo> {
-    // SAFETY: só a thread da interface, durante o laço modal do diálogo.
+    // SAFETY: só a thread da interface acessa, durante o laço modal do diálogo.
     unsafe {
         if DIALOGO_PTR.is_null() {
             None
@@ -35,12 +105,33 @@ extern "system" fn dialogo_wndproc(
     match msg {
         WM_COMMAND => {
             let id = (wparam.0 & 0xffff) as i32;
-            if let Some(d) = dialogo() {
-                d.resultado = Some(id);
-            }
-            // SAFETY: fecha o diálogo modal.
-            unsafe {
-                let _ = DestroyWindow(hwnd);
+            let codigo = ((wparam.0 >> 16) & 0xffff) as u32;
+            // Controles de entrada (edit/listbox/combo/checkbox) têm id 10, 11 ou 22;
+            // apenas botões de ação (0..9) fecham o diálogo, e 20/21 avisam o laço.
+            if codigo == 0 && (id == 20 || id == 21) {
+                if let Some(d) = dialogo() {
+                    d.resultado = Some(id);
+                }
+            } else if codigo == 0 && id == 22 {
+                if let Some(d) = dialogo() {
+                    d.juntar = !d.juntar;
+                }
+                // SAFETY: repinta a caixa de marcação owner-drawn.
+                unsafe {
+                    let _ = InvalidateRect(
+                        Some(HWND(lparam.0 as *mut std::ffi::c_void)),
+                        None,
+                        false,
+                    );
+                }
+            } else if codigo == 0 && (0..10).contains(&id) {
+                if let Some(d) = dialogo() {
+                    d.resultado = Some(id);
+                }
+                // SAFETY: fecha o diálogo modal.
+                unsafe {
+                    let _ = DestroyWindow(hwnd);
+                }
             }
             LRESULT(0)
         }
@@ -57,18 +148,38 @@ extern "system" fn dialogo_wndproc(
         WM_DRAWITEM => {
             // SAFETY: lparam aponta para DRAWITEMSTRUCT vivo.
             let desenho = unsafe { &*(lparam.0 as *const DRAWITEMSTRUCT) };
-            desenhar_botao(desenho);
+            if desenho.CtlID == 22 {
+                let marcado_juntar = dialogo().map(|d| d.juntar).unwrap_or(true);
+                desenhar_controle_custom(
+                    desenho,
+                    EstiloDesenho::Caixa {
+                        fundo: FundoControle::Superficie,
+                    },
+                    marcado_juntar,
+                );
+            } else {
+                desenhar_botao_dialogo(desenho);
+            }
             LRESULT(1)
         }
-        WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX | WM_CTLCOLORBTN => {
-            // SAFETY: wparam é o HDC do controle.
+        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
+            // SAFETY: reutiliza o pincel #161b22 em cache (zero vazamento de handle GDI).
             unsafe {
                 let hdc = windows::Win32::Graphics::Gdi::HDC(wparam.0 as *mut std::ffi::c_void);
                 SetTextColor(hdc, COLORREF(COR_TEXTO));
-                SetBkColor(hdc, COLORREF(COR_FUNDO));
+                SetBkColor(hdc, COLORREF(COR_SUPERFICIE));
                 SetBkMode(hdc, TRANSPARENT);
-                let pincel = CreateSolidBrush(COLORREF(COR_FUNDO));
-                LRESULT(pincel.0 as isize)
+                LRESULT(pincel_dialogo().0 as isize)
+            }
+        }
+        WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
+            // SAFETY: campos e listas usam #1b222c com texto claro #e6edf3.
+            unsafe {
+                let hdc = windows::Win32::Graphics::Gdi::HDC(wparam.0 as *mut std::ffi::c_void);
+                SetTextColor(hdc, COLORREF(COR_TEXTO));
+                SetBkColor(hdc, COLORREF(COR_SUPERFICIE_ALT));
+                SetBkMode(hdc, OPAQUE);
+                LRESULT(pincel_dialogo_alt().0 as isize)
             }
         }
         _ => {
@@ -84,8 +195,6 @@ pub(crate) fn criar_dialogo(dono: HWND, titulo: &str, largura: i32, altura: i32)
     let instancia = unsafe { GetModuleHandleW(None) }
         .map(|h| HINSTANCE(h.0))
         .unwrap_or_default();
-    // SAFETY: pincel de fundo.
-    let pincel = unsafe { CreateSolidBrush(COLORREF(COR_FUNDO)) };
     let classe = WNDCLASSW {
         style: Default::default(),
         lpfnWndProc: Some(dialogo_wndproc),
@@ -95,11 +204,11 @@ pub(crate) fn criar_dialogo(dono: HWND, titulo: &str, largura: i32, altura: i32)
         hIcon: icone_aplicativo().unwrap_or_default(),
         // SAFETY: cursor padrão.
         hCursor: unsafe { LoadCursorW(None, IDC_ARROW).unwrap_or_default() },
-        hbrBackground: pincel,
+        hbrBackground: pincel_dialogo(),
         lpszMenuName: PCWSTR::null(),
         lpszClassName: pcwstr(&classe_nome),
     };
-    // SAFETY: registrar de novo devolve erro ignorado.
+    // SAFETY: registrar de novo devolve erro inofensivo.
     unsafe {
         RegisterClassW(&classe);
     }
@@ -109,10 +218,10 @@ pub(crate) fn criar_dialogo(dono: HWND, titulo: &str, largura: i32, altura: i32)
         let _ = GetWindowRect(dono, &mut rect_dono);
     }
     let x = rect_dono.left + ((rect_dono.right - rect_dono.left) - largura) / 2;
-    let y = rect_dono.top + 120;
+    let y = rect_dono.top + 96;
     let titulo_largo = largo(titulo);
     // SAFETY: classe registrada; popup modal sobre a janela principal.
-    let hwnd = unsafe {
+    unsafe {
         CreateWindowExW(
             Default::default(),
             pcwstr(&classe_nome),
@@ -128,8 +237,7 @@ pub(crate) fn criar_dialogo(dono: HWND, titulo: &str, largura: i32, altura: i32)
             None,
         )
     }
-    .unwrap_or_default();
-    hwnd
+    .unwrap_or_default()
 }
 
 pub(crate) fn controle_dialogo(
@@ -166,14 +274,17 @@ pub(crate) fn controle_dialogo(
     }
     .unwrap_or_default();
     if !hwnd.is_invalid() {
-        let fonte_dialogo = fonte(15, false);
-        // SAFETY: controle recém-criado.
-        enviar(hwnd, WM_SETFONT, WPARAM(fonte_dialogo.0 as usize), LPARAM(1));
+        let hfont = if classe == "BUTTON" && (estilo & BS_OWNERDRAW as u32) != 0 {
+            fonte_dialogo_bold()
+        } else {
+            fonte_dialogo()
+        };
+        enviar(hwnd, WM_SETFONT, WPARAM(hfont.0 as usize), LPARAM(1));
     }
     hwnd
 }
 
-pub(crate) fn rodar_dialogo(dono: HWND, dialogo_estado: &mut Dialogo) {
+pub(crate) fn rodar_dialogo(dono: HWND, dialogo_hwnd: HWND, dialogo_estado: &mut Dialogo) {
     // SAFETY: desabilita a dona durante o modal, como MessageBox.
     unsafe {
         let _ = EnableWindow(dono, false);
@@ -188,6 +299,9 @@ pub(crate) fn rodar_dialogo(dono: HWND, dialogo_estado: &mut Dialogo) {
         }
         if msg.message == WM_KEYDOWN && msg.wParam.0 == VK_ESCAPE {
             dialogo_estado.resultado = Some(-1);
+            unsafe {
+                let _ = DestroyWindow(dialogo_hwnd);
+            }
             break;
         }
         // SAFETY: mensagem do sistema.
@@ -207,10 +321,15 @@ pub(crate) fn rodar_dialogo(dono: HWND, dialogo_estado: &mut Dialogo) {
     }
 }
 
-pub(crate) fn dialogo_botoes(dono: HWND, titulo: &str, texto: &str, botoes: &[&str]) -> Option<usize> {
+pub(crate) fn dialogo_botoes(
+    dono: HWND,
+    titulo: &str,
+    texto: &str,
+    botoes: &[&str],
+) -> Option<usize> {
     let largura = 560;
-    let altura_texto = altura_texto(texto, largura - 36, 1.0);
-    let altura = 90 + altura_texto + 60;
+    let h_texto = medir_altura_texto(dono, fonte_dialogo(), texto, largura - 36);
+    let altura = 82 + h_texto + 62;
     let hwnd = criar_dialogo(dono, titulo, largura, altura);
     if hwnd.is_invalid() {
         return None;
@@ -223,21 +342,23 @@ pub(crate) fn dialogo_botoes(dono: HWND, titulo: &str, texto: &str, botoes: &[&s
         18,
         16,
         largura - 36,
-        altura_texto,
+        h_texto,
         -1,
     );
     let mut x = 18;
     for (indice, rotulo) in botoes.iter().enumerate() {
-        let largura_botao = if rotulo.len() > 18 { 250 } else { 160 };
+        let largura_botao = (medir_largura_texto(hwnd, fonte_dialogo_bold(), rotulo) + 28)
+            .max(96)
+            .min(largura - 36);
         controle_dialogo(
             hwnd,
             "BUTTON",
             rotulo,
             BS_OWNERDRAW as u32 | WS_TABSTOP.0,
             x,
-            altura - 56,
+            altura - 64,
             largura_botao,
-            34,
+            32,
             indice as i32,
         );
         x += largura_botao + 8;
@@ -250,7 +371,7 @@ pub(crate) fn dialogo_botoes(dono: HWND, titulo: &str, texto: &str, botoes: &[&s
         perfil: String::new(),
         prioridade: None,
     };
-    rodar_dialogo(dono, &mut estado);
+    rodar_dialogo(dono, hwnd, &mut estado);
     estado
         .resultado
         .filter(|r| *r >= 0)
@@ -258,18 +379,18 @@ pub(crate) fn dialogo_botoes(dono: HWND, titulo: &str, texto: &str, botoes: &[&s
 }
 
 pub(crate) fn dialogo_texto(dono: HWND, titulo: &str, rotulo: &str) -> Option<String> {
-    let hwnd = criar_dialogo(dono, titulo, 460, 190);
+    let hwnd = criar_dialogo(dono, titulo, 460, 186);
     if hwnd.is_invalid() {
         return None;
     }
-    controle_dialogo(hwnd, "STATIC", rotulo, SS_LEFT, 18, 16, 420, 24, -1);
+    controle_dialogo(hwnd, "STATIC", rotulo, SS_LEFT, 18, 16, 420, 22, -1);
     let edit = controle_dialogo(
         hwnd,
         "EDIT",
         "",
         ES_LEFT as u32 | ES_AUTOHSCROLL as u32 | WS_BORDER.0 | WS_TABSTOP.0,
         18,
-        46,
+        44,
         420,
         30,
         10,
@@ -280,9 +401,9 @@ pub(crate) fn dialogo_texto(dono: HWND, titulo: &str, rotulo: &str) -> Option<St
         "Criar",
         BS_OWNERDRAW as u32 | WS_TABSTOP.0,
         18,
-        96,
-        130,
-        34,
+        92,
+        118,
+        32,
         0,
     );
     controle_dialogo(
@@ -290,13 +411,13 @@ pub(crate) fn dialogo_texto(dono: HWND, titulo: &str, rotulo: &str) -> Option<St
         "BUTTON",
         "Cancelar",
         BS_OWNERDRAW as u32 | WS_TABSTOP.0,
-        156,
-        96,
-        130,
-        34,
+        144,
+        92,
+        118,
+        32,
         1,
     );
-    // SAFETY: foco no campo de nome.
+    // SAFETY: foco inicial no campo de nome.
     unsafe {
         let _ = SetFocus(Some(edit));
     }
@@ -308,10 +429,7 @@ pub(crate) fn dialogo_texto(dono: HWND, titulo: &str, rotulo: &str) -> Option<St
         perfil: String::new(),
         prioridade: None,
     };
-    // O texto é lido no fechamento pelo id do botão Criar: guarda aqui
-    // via leitura antes do laço terminar não dá; lê no WM_COMMAND não.
-    // Solução: laço próprio lendo o edit quando resultado chega.
-    rodar_dialogo_texto(dono, &mut estado, edit);
+    rodar_dialogo_texto(dono, hwnd, &mut estado, edit);
     if estado.resultado == Some(0) {
         let nome = estado.texto.trim().to_string();
         if nome.is_empty() {
@@ -324,8 +442,13 @@ pub(crate) fn dialogo_texto(dono: HWND, titulo: &str, rotulo: &str) -> Option<St
     }
 }
 
-pub(crate) fn rodar_dialogo_texto(dono: HWND, estado: &mut Dialogo, edit: HWND) {
-    // SAFETY: modal igual ao rodar_dialogo, lendo o edit ao fechar.
+pub(crate) fn rodar_dialogo_texto(
+    dono: HWND,
+    dialogo_hwnd: HWND,
+    estado: &mut Dialogo,
+    edit: HWND,
+) {
+    // SAFETY: modal lendo o edit antes do fechamento.
     unsafe {
         let _ = EnableWindow(dono, false);
         DIALOGO_PTR = estado;
@@ -338,8 +461,18 @@ pub(crate) fn rodar_dialogo_texto(dono: HWND, estado: &mut Dialogo, edit: HWND) 
             break;
         }
         estado.texto = texto_controle(edit);
-        if msg.message == WM_KEYDOWN && msg.wParam.0 == 13 {
+        if msg.message == WM_KEYDOWN && msg.wParam.0 == VK_RETURN {
             estado.resultado = Some(0);
+            unsafe {
+                let _ = DestroyWindow(dialogo_hwnd);
+            }
+            break;
+        }
+        if msg.message == WM_KEYDOWN && msg.wParam.0 == VK_ESCAPE {
+            estado.resultado = Some(-1);
+            unsafe {
+                let _ = DestroyWindow(dialogo_hwnd);
+            }
             break;
         }
         // SAFETY: mensagem do sistema.

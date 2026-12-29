@@ -1,10 +1,8 @@
-//! Exportar/importar pela tela, ofertas de perfil e atualização.
+//! Exportar/importar pela tela, ofertas de perfil e atualização com permissão.
 
 use super::*;
 
 impl Janela {
-    // ---- exportar e importar -------------------------------------
-
     pub(crate) fn exportar(&mut self) {
         let disponiveis = self.ponte.exportacoes_disponiveis();
         if disponiveis.is_empty() {
@@ -22,9 +20,7 @@ impl Janela {
             })
             .collect();
         let atual = format!("Foco: {}", self.ponte.perfil_atual);
-        let Some((marcados, juntar)) =
-            dialogo_exportar(self.hwnd, &rotulos, &atual)
-        else {
+        let Some((marcados, juntar)) = dialogo_exportar(self.hwnd, &rotulos, &atual) else {
             return;
         };
         if marcados.is_empty() {
@@ -101,8 +97,6 @@ impl Janela {
                 return;
             }
         };
-        // Nome duplicado pergunta substituir ou guardar os dois,
-        // perfil por perfil; cancelar no lote cancela tudo.
         let mut substituicoes: Vec<bool> = Vec::new();
         for exportacao in &exportacoes {
             let tipo = exportacao
@@ -142,18 +136,11 @@ impl Janela {
         mensagem(self.hwnd, "Modo Foco", "Perfil importado.");
     }
 
-    // ---- oferta de vínculo/jogo ----------------------------------
-
     pub(crate) fn perguntar_oferta(&mut self, oferta: Oferta) {
         self.modal_aberto = true;
         let perfis = self.ponte.nomes_perfis();
         let prioridades = self.ponte.nomes_prioridade();
-        let resultado = dialogo_oferta(
-            self.hwnd,
-            &oferta,
-            &perfis,
-            &prioridades,
-        );
+        let resultado = dialogo_oferta(self.hwnd, &oferta, &perfis, &prioridades);
         self.modal_aberto = false;
         if let Some((perfil, prioridade)) = resultado {
             let aceita = Oferta {
@@ -162,7 +149,6 @@ impl Janela {
                 prioridade,
                 jogo: oferta.jogo,
             };
-            // Confirmação do que vai fechar, igual ao botão grande.
             self.ponte.selecionar_perfil(&aceita.perfil);
             self.ponte.marcados.insert(aceita.aplicativo.clone());
             match self.ponte.o_que_vai_fechar() {
@@ -198,8 +184,6 @@ impl Janela {
         }
     }
 
-    // ---- atualização ---------------------------------------------
-
     pub(crate) fn conferir_atualizacao(&mut self, abertura: bool) {
         self.atualizacao_abertura = abertura;
         self.ultima_conferencia = crate::ponte::agora_epoch();
@@ -215,7 +199,7 @@ impl Janela {
             return;
         }
         if self.ponte.foco_ativo {
-            return; // nunca rouba tela durante o foco
+            return;
         }
         if !self.atualizacao_abertura
             && update_silenced(&self.ponte.config, &disponivel.versao)
@@ -245,14 +229,14 @@ impl Janela {
 
     pub(crate) fn aplicar_atualizacao(&mut self, disponivel: AtualizacaoDisponivel) {
         if self.ponte.foco_ativo {
-            mensagem(
-                self.hwnd,
-                "Modo Foco",
-                "Desative o foco para atualizar.",
-            );
+            mensagem(self.hwnd, "Modo Foco", "Desative o foco para atualizar.");
             return;
         }
         self.ponte.atualizando = true;
+        self.atualizar_cabecalho();
+        self.ponte
+            .registrar("Baixando atualização autorizada pelo usuário...");
+        self.refresh_listas(true);
         mensagem(
             self.hwnd,
             "Modo Foco",
@@ -265,6 +249,7 @@ impl Janela {
             }
             Err(erro) => {
                 self.ponte.atualizando = false;
+                self.atualizar_cabecalho();
                 mensagem(self.hwnd, "Atualização", &erro);
             }
         }

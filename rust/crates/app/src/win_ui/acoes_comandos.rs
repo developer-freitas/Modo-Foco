@@ -1,4 +1,5 @@
-//! Comandos dos botões, validação de caixas e salvamentos.
+//! Comandos dos botões, abas escuras, checkboxes/radios owner-drawn,
+//! validação enquanto digita e salvamentos na ponte real.
 
 use super::*;
 
@@ -11,8 +12,13 @@ impl Janela {
     }
 
     pub(crate) fn comando(&mut self, id: i32, codigo: u32) {
+        // Troca entre as 7 abas escuras owner-drawn.
+        if (ID_ABA_BASE..ID_ABA_BASE + 7).contains(&id) {
+            self.mostrar_aba((id - ID_ABA_BASE) as usize);
+            return;
+        }
         // Explicações e novidades (setinhas).
-        if id >= ID_EXPLICACAO_BASE && id < ID_LINHA_BASE {
+        if (ID_EXPLICACAO_BASE..ID_LINHA_BASE).contains(&id) {
             if let Some(chave) = self.mapa_id(id) {
                 if chave.starts_with("nov:") {
                     if !self.novidades_abertas.remove(&chave) {
@@ -28,8 +34,8 @@ impl Janela {
             }
             return;
         }
-        // Setinha de ajudantes na lista do Foco.
-        if id >= ID_SETINHA_BASE && id < ID_NIVEL_BASE {
+        // Setinha de ajudantes na lista da aba Foco.
+        if (ID_SETINHA_BASE..ID_NIVEL_BASE).contains(&id) {
             if let Some(lower) = self.mapa_id(id) {
                 if !self.filhos_abertos.remove(&lower) {
                     self.filhos_abertos.insert(lower);
@@ -38,34 +44,38 @@ impl Janela {
             }
             return;
         }
-        // Linhas de aplicativo (Foco marca, Prioridade marca nível).
-        if id >= ID_LINHA_BASE && id < ID_SETINHA_BASE {
+        // Linhas de aplicativo (Foco marca família, Prioridade marca nível).
+        if (ID_LINHA_BASE..ID_SETINHA_BASE).contains(&id) {
             if let Some(lower) = self.mapa_id(id) {
                 if self.aba == 0 {
-                    let marcado_agora = self
-                        .linhas_foco
+                    // Ajudante travado não desmarca sozinho.
+                    let bloqueado = self
+                        .ponte
+                        .listar_aplicativos()
                         .iter()
-                        .find(|(l, _)| *l == lower)
-                        .map(|(_, hwnd)| marcado(*hwnd))
+                        .find(|a| a.lower == lower)
+                        .map(|a| a.travado)
                         .unwrap_or(false);
+                    if bloqueado {
+                        return;
+                    }
+                    let marcado_agora = self.alternar_ui(id);
                     self.ponte.alternar_marcacao(&lower, marcado_agora);
                     self.refresh_listas(true);
                 } else if self.aba == 1 {
-                    let (marcado_agora, nivel) = self
+                    let marcado_agora = self.alternar_ui(id);
+                    let nivel = self
                         .linhas_prioridade
                         .iter()
-                        .find(|(l, _, _)| *l == lower)
-                        .map(|(_, hwnd, combo)| {
+                        .find(|(l, _, _, _)| *l == lower)
+                        .map(|(_, _, combo, _)| {
                             let indice = selecao_combo(*combo).max(0) as usize;
-                            (
-                                marcado(*hwnd),
-                                PRIORITY_LEVELS
-                                    .get(indice)
-                                    .map(|(n, _)| n.to_string())
-                                    .unwrap_or_else(|| "Normal".to_string()),
-                            )
+                            PRIORITY_LEVELS
+                                .get(indice)
+                                .map(|(n, _)| n.to_string())
+                                .unwrap_or_else(|| "Normal".to_string())
                         })
-                        .unwrap_or((false, "Normal".to_string()));
+                        .unwrap_or_else(|| "Normal".to_string());
                     if marcado_agora {
                         self.prioridade_marcados.insert(lower, nivel);
                     } else {
@@ -76,14 +86,14 @@ impl Janela {
             return;
         }
         // Nível de prioridade mudou na linha.
-        if id >= ID_NIVEL_BASE && id < ID_LIGACAO_BASE && codigo == CBN_SELCHANGE {
+        if (ID_NIVEL_BASE..ID_LIGACAO_BASE).contains(&id) && codigo == CBN_SELCHANGE {
             if let Some(lower) = self.mapa_id(id) {
                 if self.prioridade_marcados.contains_key(&lower) {
                     let nivel = self
                         .linhas_prioridade
                         .iter()
-                        .find(|(l, _, _)| *l == lower)
-                        .map(|(_, _, combo)| {
+                        .find(|(l, _, _, _)| *l == lower)
+                        .map(|(_, _, combo, _)| {
                             let indice = selecao_combo(*combo).max(0) as usize;
                             PRIORITY_LEVELS
                                 .get(indice)
@@ -99,10 +109,7 @@ impl Janela {
         // Ligação prioridade <-> perfil de foco.
         if id >= ID_LIGACAO_BASE {
             if let Some(perfil) = self.mapa_id(id) {
-                let ligado = self
-                    .controle(id)
-                    .map(marcado)
-                    .unwrap_or(false);
+                let ligado = self.alternar_ui(id);
                 self.ponte.alternar_ligacao_prioridade(&perfil, ligado);
             }
             return;
@@ -113,6 +120,7 @@ impl Janela {
                 if let Some(nome) = self.nome_selecionado_combo(ID_PERFIL_FOCO, true) {
                     self.ponte.selecionar_perfil(&nome);
                     self.reconstruir_pagina(0);
+                    self.atualizar_cabecalho();
                 }
             }
             ID_SALVAR_PERFIL => {
@@ -122,7 +130,10 @@ impl Janela {
             ID_NOVO_PERFIL => {
                 if let Some(nome) = dialogo_texto(self.hwnd, "Novo perfil", "Nome do perfil:") {
                     match self.ponte.novo_perfil(&nome) {
-                        Ok(()) => self.reconstruir_pagina(0),
+                        Ok(()) => {
+                            self.reconstruir_pagina(0);
+                            self.reconstruir_pagina(1);
+                        }
                         Err(erro) => mensagem(self.hwnd, "Modo Foco", &erro),
                     }
                 }
@@ -135,7 +146,10 @@ impl Janela {
                     &format!("Excluir o perfil \"{nome}\"?"),
                 ) {
                     match self.ponte.excluir_perfil_atual() {
-                        Ok(()) => self.reconstruir_pagina(0),
+                        Ok(()) => {
+                            self.reconstruir_pagina(0);
+                            self.reconstruir_pagina(1);
+                        }
                         Err(erro) => mensagem(self.hwnd, "Modo Foco", &erro),
                     }
                 }
@@ -170,12 +184,21 @@ impl Janela {
                     .unwrap_or("")
                     .trim()
                     .to_lowercase();
+                if base.is_empty() {
+                    mensagem(
+                        self.hwnd,
+                        "Modo Foco",
+                        "Escreva o nome do aplicativo vinculado para remover.",
+                    );
+                    return;
+                }
                 let exe = if base.ends_with(".exe") {
                     base
                 } else {
                     format!("{base}.exe")
                 };
                 self.ponte.remover_vinculo(&exe);
+                self.campos.remove(&ID_VINCULO_TEXTO);
                 self.reconstruir_pagina(0);
             }
             ID_PERFIL_PRIORIDADE if codigo == CBN_SELCHANGE => {
@@ -189,7 +212,7 @@ impl Janela {
                 let visiveis: BTreeSet<String> = self
                     .linhas_prioridade
                     .iter()
-                    .map(|(lower, _, _)| lower.clone())
+                    .map(|(lower, _, _, _)| lower.clone())
                     .collect();
                 let marcados = self.prioridade_marcados.clone();
                 self.ponte.salvar_prioridade(&marcados, &visiveis);
@@ -241,11 +264,20 @@ impl Janela {
                 self.ponte.aplicar_prioridade_agora(&marcados);
                 self.refresh_listas(true);
             }
-            ID_LIMITADOR_LIGADO
-            | ID_OPCAO_MEIO
-            | ID_OPCAO_UM
-            | ID_OPCAO_DOIS
-            | ID_OPCAO_PERSONALIZADO => {
+            ID_LIMITADOR_LIGADO => {
+                self.alternar_ui(ID_LIMITADOR_LIGADO);
+                self.salvar_limitador();
+                self.reconstruir_pagina(2);
+            }
+            ID_OPCAO_MEIO | ID_OPCAO_UM | ID_OPCAO_DOIS | ID_OPCAO_PERSONALIZADO => {
+                for opcao_id in [
+                    ID_OPCAO_MEIO,
+                    ID_OPCAO_UM,
+                    ID_OPCAO_DOIS,
+                    ID_OPCAO_PERSONALIZADO,
+                ] {
+                    self.definir_marcado_ui(opcao_id, opcao_id == id);
+                }
                 self.salvar_limitador();
                 self.reconstruir_pagina(2);
             }
@@ -253,13 +285,14 @@ impl Janela {
                 self.validar_campo(id);
             }
             ID_AFINIDADE | ID_DISCO => {
+                self.alternar_ui(id);
                 self.salvar_fundo();
             }
             ID_NUCLEOS_FUNDO if codigo == CBN_SELCHANGE => {
                 self.salvar_fundo();
             }
             ID_VALVULA_LIGADA => {
-                let ligada = self.controle(ID_VALVULA_LIGADA).map(marcado).unwrap_or(true);
+                let ligada = self.alternar_ui(ID_VALVULA_LIGADA);
                 let limite = self.ponte.valvula_limite_cpu();
                 self.ponte.definir_valvula(ligada, limite);
                 self.reconstruir_pagina(3);
@@ -268,33 +301,33 @@ impl Janela {
                 self.validar_campo(id);
             }
             ID_VALVULA_SALVAR => {
-                let ligada = self.controle(ID_VALVULA_LIGADA).map(marcado).unwrap_or(true);
+                let ligada = self.marcado_ui(ID_VALVULA_LIGADA);
                 let texto = self
                     .controle(ID_VALVULA_LIMITE)
                     .map(texto_controle)
                     .unwrap_or_default();
-                let limite = parse_percent(&texto, self.ponte.valvula_limite_cpu())
-                    .clamp(1.0, 50.0);
+                let limite =
+                    parse_percent(&texto, self.ponte.valvula_limite_cpu()).clamp(1.0, 50.0);
                 self.ponte.definir_valvula(ligada, limite);
                 self.campos.remove(&ID_VALVULA_LIMITE);
                 self.reconstruir_pagina(3);
             }
             ID_CFG_REABRIR => {
-                let valor = self.controle(id).map(marcado).unwrap_or(true);
+                let valor = self.alternar_ui(id);
                 self.ponte.definir_config_bool("reabrir_fechadas", valor);
             }
             ID_CFG_FECHAR_VINCULADO => {
-                let valor = self.controle(id).map(marcado).unwrap_or(false);
+                let valor = self.alternar_ui(id);
                 self.ponte
                     .definir_config_bool("restaurar_ao_fechar_jogo", valor);
             }
             ID_CFG_JOGO_ABRIR => {
-                let valor = self.controle(id).map(marcado).unwrap_or(false);
+                let valor = self.alternar_ui(id);
                 self.ponte
                     .definir_config_bool("ativar_ao_abrir_jogo", valor);
             }
             ID_CFG_ATUALIZACAO_ABERTO => {
-                let valor = self.controle(id).map(marcado).unwrap_or(true);
+                let valor = self.alternar_ui(id);
                 self.ponte
                     .definir_config_bool("perguntar_atualizacao_aberto", valor);
             }
@@ -302,13 +335,7 @@ impl Janela {
                 if let Some(hwnd) = self.controle(ID_CFG_INTERVALO) {
                     let indice = selecao_combo(hwnd).max(0) as usize;
                     if let Some(minutos) = UPDATE_INTERVALS.get(indice) {
-                        self.ponte.definir_config_bool(
-                            "perguntar_atualizacao_aberto",
-                            self.ponte.config_bool("perguntar_atualizacao_aberto", true),
-                        );
-                        // Grava o intervalo direto na configuração.
-                        self.ponte
-                            .definir_intervalo_atualizacao(*minutos);
+                        self.ponte.definir_intervalo_atualizacao(*minutos);
                     }
                 }
             }
@@ -320,7 +347,7 @@ impl Janela {
                     .controle(ID_CFG_RAM_VOLTAR)
                     .map(texto_controle)
                     .unwrap_or_default();
-                let valor: f64 = texto.trim().parse().unwrap_or(0.0);
+                let valor: f64 = texto.trim().replace(',', ".").parse().unwrap_or(0.0);
                 self.ponte.definir_ram_voltar(valor.max(0.0));
                 mensagem(
                     self.hwnd,
@@ -333,11 +360,11 @@ impl Janela {
                 );
             }
             ID_CFG_MINIMIZAR_OCULTOS => {
-                let valor = self.controle(id).map(marcado).unwrap_or(false);
+                let valor = self.alternar_ui(id);
                 self.ponte.definir_config_bool("minimizar_ocultos", valor);
             }
             ID_CFG_FECHAR_OCULTOS => {
-                let valor = self.controle(id).map(marcado).unwrap_or(true);
+                let valor = self.alternar_ui(id);
                 self.ponte.definir_config_bool("fechar_ocultos", valor);
             }
             ID_CFG_ASSISTENTE => {
@@ -345,25 +372,41 @@ impl Janela {
                 self.abrir_cartao(Cartao::Assistente { itens, indice: 0 });
             }
             ID_CFG_COPIAS => {
-                if self.ponte.copias_antigas_pendentes().is_empty()
-                    && !self.ponte.excluir_copias_antigas()
-                {
+                let copias = self.ponte.copias_antigas_pendentes();
+                if copias.is_empty() {
                     mensagem(
                         self.hwnd,
                         "Modo Foco",
                         "Não há cópias antigas para limpar na pasta do aplicativo.",
                     );
-                } else if perguntar_sim_nao(
-                    self.hwnd,
-                    "Cópias antigas",
-                    "Mandar as cópias antigas da pasta do aplicativo para a Lixeira?",
-                ) {
-                    if self.ponte.excluir_copias_antigas() {
-                        mensagem(self.hwnd, "Modo Foco", "Cópias antigas limpas.");
+                } else {
+                    let lista = copias
+                        .iter()
+                        .map(|n| format!("- {n}"))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    if perguntar_sim_nao(
+                        self.hwnd,
+                        "Cópias antigas",
+                        &format!(
+                            "Mandar estas cópias antigas da pasta do aplicativo para a Lixeira?\n\n{lista}"
+                        ),
+                    ) {
+                        if self.ponte.excluir_copias_antigas() {
+                            mensagem(self.hwnd, "Modo Foco", "Cópias antigas limpas.");
+                        }
                     }
                 }
             }
             ID_CFG_LIMPAR => {
+                if self.ponte.foco_ativo {
+                    mensagem(
+                        self.hwnd,
+                        "Modo Foco",
+                        "O foco está ativo, então não vou limpar nada agora. Desative o foco e tente de novo.",
+                    );
+                    return;
+                }
                 if perguntar_sim_nao(
                     self.hwnd,
                     "Limpar perfis e configurações",
@@ -377,6 +420,14 @@ impl Janela {
                 }
             }
             ID_CFG_DESINSTALAR => {
+                if self.ponte.foco_ativo {
+                    mensagem(
+                        self.hwnd,
+                        "Modo Foco",
+                        "O foco está ativo, então não vou desinstalar nada agora. Desative o foco e tente de novo.",
+                    );
+                    return;
+                }
                 if perguntar_sim_nao(
                     self.hwnd,
                     "Desinstalar o Modo Foco",
@@ -418,14 +469,10 @@ impl Janela {
             NOME_PERFIL_LIMITE_PRIORIDADE
         };
         let exibicao = mapa_exibicao(&nomes, limite);
-        exibicao
-            .values()
-            .nth(indice as usize)
-            .cloned()
+        exibicao.values().nth(indice as usize).cloned()
     }
 
-    /// Validação na digitação: valor fora do padrão volta ao último
-    /// válido, sem apagar o que a pessoa está digitando no meio.
+    /// Validação enquanto digita: caractere inválido volta ao último válido.
     pub(crate) fn validar_campo(&mut self, id: i32) {
         let Some(hwnd) = self.controle(id) else {
             return;
@@ -456,19 +503,12 @@ impl Janela {
     }
 
     pub(crate) fn salvar_limitador(&mut self) {
-        let ligado = self
-            .controle(ID_LIMITADOR_LIGADO)
-            .map(marcado)
-            .unwrap_or(false);
-        let opcao = if self.controle(ID_OPCAO_MEIO).map(marcado).unwrap_or(false) {
+        let ligado = self.marcado_ui(ID_LIMITADOR_LIGADO);
+        let opcao = if self.marcado_ui(ID_OPCAO_MEIO) {
             "Meio núcleo"
-        } else if self.controle(ID_OPCAO_DOIS).map(marcado).unwrap_or(false) {
+        } else if self.marcado_ui(ID_OPCAO_DOIS) {
             "Dois núcleos"
-        } else if self
-            .controle(ID_OPCAO_PERSONALIZADO)
-            .map(marcado)
-            .unwrap_or(false)
-        {
+        } else if self.marcado_ui(ID_OPCAO_PERSONALIZADO) {
             "Personalizado"
         } else {
             "Um núcleo"
@@ -492,8 +532,8 @@ impl Janela {
     }
 
     pub(crate) fn salvar_fundo(&mut self) {
-        let afinidade = self.controle(ID_AFINIDADE).map(marcado).unwrap_or(false);
-        let disco = self.controle(ID_DISCO).map(marcado).unwrap_or(false);
+        let afinidade = self.marcado_ui(ID_AFINIDADE);
+        let disco = self.marcado_ui(ID_DISCO);
         let nucleos = self
             .controle(ID_NUCLEOS_FUNDO)
             .map(|hwnd| {

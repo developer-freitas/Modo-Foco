@@ -1,12 +1,12 @@
 # Modo Foco
 
-**Só roda o que você deixar — e ele nunca fecha o que não conhece.**
+**O máximo possível. O mínimo necessário.**
 
 Aplicativo para Windows que fecha os aplicativos de fundo enquanto você joga ou estuda, para RAM e processador sobrarem para o que importa. O diferencial é a regra de segurança: ele só fecha aplicativo de uma **lista conhecida**. Serviço do Windows, driver, licença, antivírus, anticheat e qualquer programa desconhecido nunca são fechados — nem aparecem na lista. Na dúvida, ele não toca.
 
 Sem conta, sem telemetria, sem anúncio. Seus perfis ficam no seu computador.
 
-**[Baixar o Modo Foco](https://developer-freitas.github.io/Modo-Foco/)** · [Baixar o executável direto](https://github.com/developer-freitas/Modo-Foco/releases/latest/download/ModoFoco.exe) · Versão atual: **v1.14.0.43**
+**[Baixar o Modo Foco](https://developer-freitas.github.io/Modo-Foco/)** · [Baixar o executável direto](https://github.com/developer-freitas/Modo-Foco/releases/latest/download/ModoFoco.exe) · Versão atual: **v2.0.0.2**
 
 ## Como funciona
 
@@ -79,9 +79,9 @@ O risco que sobra é fechar aplicativo com trabalho não salvo. Por isso há con
 
 ## Instalação
 
-Baixe e abra o `ModoFoco.exe`: é **um arquivo só, sem extrair nada** e sem instalar Python. Quem prefere o pacote encontra o `.zip` da mesma versão como opção secundária na página de download e na release.
+Baixe e abra o `ModoFoco.exe`: é **um arquivo só, sem extrair nada** e sem instalar nada. Quem prefere o pacote encontra o `.zip` da mesma versão como opção secundária na página de download e na release.
 
-- Na pasta visível fica só o executável. Perfis, prioridades, configurações e as peças internas moram na pasta de dados do usuário do Windows, `%APPDATA%\ModoFoco`, montadas na primeira abertura. Se você mover só o executável para outro computador ou apagar as peças, a próxima abertura monta tudo de novo sozinha, sem tocar nos perfis.
+- Na pasta visível fica só o executável, um programa nativo leve de verdade: janela própria, sem navegador embutido pesando na memória. Perfis, prioridades e configurações moram na pasta de dados do usuário do Windows, `%APPDATA%\ModoFoco`. Mover só o executável para outro computador funciona; os perfis ficam onde estavam.
 - Se o Windows mostrar "aplicativo não reconhecido", clique em **Mais informações → Executar assim mesmo**. É o aviso padrão para programa sem assinatura paga.
 - **Minimizar fica na barra de tarefas; fechar vai para os ícones ocultos** e o Modo Foco continua rodando. Duplo clique no ícone abre de volta; botão direito tem Abrir, Configurações, Ativar/Desativar foco e Fechar, que é sair de verdade. Quem preferir o outro jeito muda em Configurações.
 - Se não houver atalho na Área de Trabalho nem fixado na barra, ele pergunta ao abrir, com Sim, Não e Não perguntar novamente. Atalho existente é corrigido para o executável atual.
@@ -115,29 +115,27 @@ Porque ele não tem assinatura paga. Clique em **Mais informações → Executar
 Botão direito no ícone nos ícones ocultos → **Fechar**. Fechar a janela no X só esconde; minimizar fica na barra de tarefas.
 
 **Os Widgets do Windows continuam comendo memória. Por quê?**
-A parte do Edge usada pelo próprio Windows não é tocada, de propósito. O rodapé da lista mostra quanta memória ela ocupa. Desligar em **Configurações → Personalização → Barra de tarefas → Widgets** corta o problema na raiz.
+A parte do Edge usada pelo próprio Windows não é tocada, de propósito. Desligar em **Configurações → Personalização → Barra de tarefas → Widgets** corta o problema na raiz.
 
 ## Desenvolvimento
 
-Python 3 no Windows, sem dependências externas: só biblioteca padrão e APIs do Windows via `ctypes`. A interface é tkinter.
+A versão atual é escrita em **Rust**, com janela nativa do Windows feita à mão, sem navegador embutido: leve na memória e rápida para abrir. O código fica em `rust/`, dividido em três partes: regras puras testáveis sem Windows, chamadas do sistema e a janela.
 
 ```text
-pythonw modo_foco.pyw
+cd rust
+cargo test --workspace
+cargo build --release -p modo-foco-app
 ```
 
-Testes automatizados, que rodam sem Windows e sem abrir janela:
+São 53 testes automatizados do núcleo, mais a suíte histórica do Python em `tests/` com mais de 240 testes. Os robôs de teste são **porteiro da release**: teste vermelho, release nem começa. Subiu código Rust na branch principal, a esteira compila no Windows, publica a release com o executável e o zip da mesma versão e atualiza o site sozinha.
 
-```text
-python -m unittest discover -s tests
-```
-
-São mais de 240 testes cobrindo a lista fechada, a válvula de escape e seus limites, o limitador de CPU, a afinidade e o disco, o vínculo de aplicativo, o assistente inicial, a exportação e importação de perfil com arquivo inválido recusado, a migração dos dados, a montagem das peças internas e os botões de limpar e desinstalar. O robô de testes roda a cada envio e é **porteiro da release**: teste vermelho, release nem começa. O pacote publicado também é conferido automaticamente para sair só com o executável, sem arquivo de teste dentro.
+A versão anterior, em Python, continua no repositório como referência histórica das regras: `modo_foco.pyw` e `lancador.py`. Quem estava nela recebe a oferta de atualizar para a versão Rust ao abrir, com os perfis preservados.
 
 Estrutura principal:
 
-- `modo_foco.pyw` — o aplicativo inteiro.
-- `lancador.py` — o executável visível: monta as peças internas em `%APPDATA%\ModoFoco\_internal` na primeira abertura e abre o aplicativo de lá.
-- `tests/` — testes automatizados.
+- `rust/` — o aplicativo atual, em Rust.
+- `modo_foco.pyw` e `lancador.py` — a versão Python anterior, referência das regras.
+- `tests/` — testes automatizados e, em `tests/manuais/`, as provas manuais de um clique.
 - `docs/index.html` — página de download com seletor de versão e histórico.
 - `scripts/atualizar_site.py` — atualiza a página a cada release, com o botão sempre baixando o executável da versão selecionada.
 - `.github/workflows/` — robôs de testes e de release, com versionamento de quatro números e nota gerada da mensagem de commit.
@@ -145,6 +143,18 @@ Estrutura principal:
 ## Privacidade
 
 O Modo Foco não coleta, não envia e não vende dado nenhum. Sem conta e sem telemetria. Perfis, prioridades e configurações ficam em arquivos JSON na pasta de dados do usuário do Windows (`%APPDATA%\ModoFoco`), no seu computador. A única conexão de rede é a conferência de versão nova no GitHub, que não manda informação sua.
+
+## Python x Rust
+
+| | Python (v1.14) | Rust (v2) |
+|---|---|---|
+| Janela | tkinter | Nativa do Windows |
+| Memória, janela aberta | Dezenas de MB | ~27 MB |
+| CPU em repouso | Baixa | < 1% |
+| Arquivo | Executável + peças internas | Um executável, ~1,6 MB |
+| Primeira abertura | Montava as peças | Abre direto |
+| Navegador embutido | Não | Não |
+| Regras de segurança | Lista conhecida + válvula | As mesmas |
 
 ## Licença
 

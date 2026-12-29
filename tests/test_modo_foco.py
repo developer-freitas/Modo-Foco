@@ -1332,7 +1332,7 @@ class TestBibliotecasCtypes(unittest.TestCase):
 spec_teste = importlib.util.spec_from_loader(
     "teste_limitador",
     SourceFileLoader("teste_limitador",
-                     os.path.join(ROOT, "teste-limitador.pyw")))
+                     os.path.join(ROOT, "tests", "manuais", "teste-limitador.pyw")))
 tl = importlib.util.module_from_spec(spec_teste)
 spec_teste.loader.exec_module(tl)
 
@@ -3051,7 +3051,7 @@ class TestArquivosDeTesteManuais(unittest.TestCase):
     instalacao, sem tocar em dado real."""
 
     def _fonte(self, nome):
-        caminho = os.path.join(ROOT, nome)
+        caminho = os.path.join(ROOT, "tests", "manuais", nome)
         self.assertTrue(os.path.exists(caminho), nome)
         with open(caminho, encoding="utf-8") as fh:
             return fh.read()
@@ -3145,7 +3145,7 @@ class TestGanchoTesteValvulaReal(unittest.TestCase):
                 mf.restaurar_config_teste_valido(ruim), ruim)
 
     def test_arquivo_de_teste_real_completo(self):
-        caminho = os.path.join(ROOT, "teste-valvula-real.pyw")
+        caminho = os.path.join(ROOT, "tests", "manuais", "teste-valvula-real.pyw")
         self.assertTrue(os.path.exists(caminho))
         with open(caminho, encoding="utf-8") as fh:
             fonte = fh.read()
@@ -3208,7 +3208,7 @@ class TestTesteUmClique(unittest.TestCase):
                 mf.config_teste_um_clique_valida(ruim), ruim)
 
     def test_arquivo_um_clique_completo(self):
-        caminho = os.path.join(ROOT, "teste-tudo-um-clique.pyw")
+        caminho = os.path.join(ROOT, "tests", "manuais", "teste-tudo-um-clique.pyw")
         self.assertTrue(os.path.exists(caminho))
         with open(caminho, encoding="utf-8") as fh:
             fonte = fh.read()
@@ -3298,7 +3298,7 @@ class TestTesteUmClique(unittest.TestCase):
         self.assertIn(app.offer_desktop_shortcut, funcoes)
 
     def test_filho_recebe_appdata_real_e_espera_declarada(self):
-        caminho = os.path.join(ROOT, "teste-tudo-um-clique.pyw")
+        caminho = os.path.join(ROOT, "tests", "manuais", "teste-tudo-um-clique.pyw")
         with open(caminho, encoding="utf-8") as fh:
             fonte = fh.read()
         # Causa raiz do defeito: o filho herdava o APPDATA

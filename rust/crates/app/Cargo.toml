@@ -17,6 +17,9 @@ serde_json = "1.0"
 # A crate oficial `windows` só entra no alvo Windows: no Linux o binário
 # é um stub que imprime aviso (textos/validação/ponte compilam e testam).
 [target.'cfg(windows)'.dependencies]
+# Host da interface React (web_host.rs): janela tao + WebView2 wry.
+tao = "0.38"
+wry = "0.58"
 windows = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",

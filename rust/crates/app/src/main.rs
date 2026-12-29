@@ -1,7 +1,8 @@
-//! Modo Foco v2 — interface Win32 nativa (migração Python -> Rust).
-//! Sem Tauri, sem Electron, sem WebView: janela e controles do próprio
-//! Windows, pela crate oficial `windows`. Mesmos arquivos de dados do
-//! Python v1.14, em `%APPDATA%\ModoFoco`.
+//! Modo Foco v2 — migração Python -> Rust. A tela é o front end React
+//! embutido, servido pelo host WebView2 (`web_host.rs`, tao + wry) e
+//! ligado à ponte real; a janela Win32 antiga (`win_ui`) continua no
+//! código, sem ser a que abre. Mesmos arquivos de dados do Python
+//! v1.14, em `%APPDATA%\ModoFoco`.
 //!
 //! Fora do Windows não há o que mostrar: o binário imprime um aviso e
 //! sai. Núcleo, ponte e trabalhadora compilam (e testam) em qualquer
@@ -20,8 +21,14 @@ mod trabalhador;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod validacao;
 
+// Janela antiga: fica no código (diálogos e confirmações dela são
+// reusados pelo host), mas quem abre é o web_host.
 #[cfg(windows)]
+#[allow(dead_code)]
 mod win_ui;
+
+#[cfg(windows)]
+mod web_host;
 
 fn main() {
     #[cfg(windows)]
@@ -35,7 +42,7 @@ fn main() {
             }
             return;
         };
-        if let Err(erro) = win_ui::executar() {
+        if let Err(erro) = web_host::executar() {
             // Sem console (windows_subsystem): o erro vai para uma
             // caixinha simples, em português de usuário.
             win_ui::avisar_erro(&erro);
@@ -44,7 +51,7 @@ fn main() {
     #[cfg(not(windows))]
     {
         println!(
-            "Modo Foco v{}: a interface é Win32 nativa e só roda no \
+            "Modo Foco v{}: a interface é WebView2 e só roda no \
              Windows. Neste sistema o binário é só um aviso; núcleo, \
              ponte e trabalhadora estão na crate para compilar e testar.",
             textos::VERSAO

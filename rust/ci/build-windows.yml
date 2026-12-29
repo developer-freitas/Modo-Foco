@@ -1,0 +1,50 @@
+# Build do Modo Foco v2 (Rust) no Windows, sem release.
+# Compila o executavel e guarda como artefato para baixar e testar.
+# Nao cria release, nao mexe no Python publicado.
+name: Build Windows (Rust)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "rust/**"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: rust/crates/app/frontend/package-lock.json
+      - name: Compilar front end (React) em arquivo unico
+        working-directory: rust/crates/app/frontend
+        run: |
+          npm ci
+          npm run bundle
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Gerar icone a partir do arquivo do repositorio
+        shell: pwsh
+        working-directory: .
+        run: |
+          $b64 = (Get-Content modo_foco.ico.b64 -Raw) -replace '\s', ''
+          New-Item -ItemType Directory -Force rust/crates/app/resources | Out-Null
+          [IO.File]::WriteAllBytes("rust/crates/app/resources/modo_foco.ico", [Convert]::FromBase64String($b64))
+      - name: Testes
+        run: cargo test --workspace
+      - name: Compilar release
+        run: cargo build --release -p modo-foco-app
+      - name: Renomear para ModoFoco.exe
+        shell: pwsh
+        run: Copy-Item target/release/modo-foco-app.exe ModoFoco.exe
+      - name: Guardar executavel
+        uses: actions/upload-artifact@v4
+        with:
+          name: ModoFoco-exe
+          path: rust/ModoFoco.exe
+          if-no-files-found: error

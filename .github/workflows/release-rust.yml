@@ -68,6 +68,11 @@ jobs:
       - name: Compilar release
         if: steps.existe.outputs.existe == 'nao'
         working-directory: rust
+        env:
+          # Versao de quatro numeros dentro do executavel: sem isto
+          # ele se diz 2.0.0.0 e a atualizacao oferece a si mesma
+          # para sempre.
+          MODO_FOCO_VERSAO: ${{ steps.versao.outputs.versao }}
         run: cargo build --release -p modo-foco-app
 
       - name: Empacotar so o executavel visivel

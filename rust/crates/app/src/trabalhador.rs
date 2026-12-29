@@ -155,6 +155,13 @@ impl Trabalhador {
         if !self.foco_anterior && cfg.foco_ativo {
             self.ultima_vigilancia = Instant::now();
             self.ultima_prioridade = Instant::now();
+            // Limitador e fundo aplicam ja no primeiro ciclo da
+            // ativacao, sem esperar o intervalo cheio (igual ao
+            // Python, cujo trabalhador do fundo dorme 2s mas comeca
+            // junto da ativacao).
+            let agora = Instant::now();
+            self.ultimo_cpu = agora.checked_sub(Duration::from_secs(2)).unwrap_or(agora);
+            self.ultimo_fundo = agora.checked_sub(Duration::from_secs(2)).unwrap_or(agora);
             self.vinculado_visto = false;
             self.vinculado_ausencias = 0;
         }

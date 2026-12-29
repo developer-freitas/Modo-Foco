@@ -149,6 +149,41 @@ pub(crate) fn nt_consultar(handle: HANDLE, classe: i32) -> Option<Vec<u8>> {
     None
 }
 
+/// Consulta de tamanho fixo conhecido, direto no buffer final, igual ao
+/// Python (`prioridade_disco_atual` consulta a classe 33 com um `c_int`
+/// de 4 bytes). Perguntar o tamanho com buffer nulo antes nao serve
+/// para classe de tamanho fixo: o Windows pode nao reportar tamanho
+/// nenhum nessa pergunta e a leitura viraria `None` para sempre, o que
+/// fazia o fundo nunca baixar a prioridade de disco (original
+/// ilegivel = nao mexe). `None` em qualquer recusa.
+pub(crate) fn nt_consultar_fixo(handle: HANDLE, classe: i32, tamanho: usize) -> Option<Vec<u8>> {
+    let mut buffer = vec![0u8; tamanho];
+    let mut retornado: u32 = 0;
+    // SAFETY: `buffer` tem `tamanho` bytes e vive ate a chamada
+    // terminar; o Windows escreve no maximo esse tanto.
+    let status = unsafe {
+        NtQueryInformationProcess(
+            handle,
+            classe,
+            buffer.as_mut_ptr().cast(),
+            tamanho as u32,
+            &mut retornado,
+        )
+    };
+    if status != 0 {
+        return None;
+    }
+    let usados = (retornado as usize).min(buffer.len());
+    if usados == 0 {
+        // Classe de tamanho fixo aceita sem reportar retorno: o buffer
+        // inteiro e o dado, como no Python, que le o c_int direto.
+        Some(buffer)
+    } else {
+        buffer.truncate(usados);
+        Some(buffer)
+    }
+}
+
 /// Define informacao do processo via ntdll. `true` so com NTSTATUS 0.
 pub(crate) fn nt_definir(handle: HANDLE, classe: i32, dado: &[u8]) -> bool {
     // SAFETY: `dado` vive ate a chamada terminar e o tamanho passado e o

@@ -1,0 +1,515 @@
+# Teste geral do Modo Foco Rust (v2), externo ao binario, um clique.
+# Sem gancho dentro do produto: dirige o executavel real pelo atalho
+# Ctrl+Alt+F e pela confirmacao, com processos descartaveis.
+# Guarda perfis/configuracoes, aplica combinacao de teste, roda os
+# itens, restaura tudo byte a byte e abre o log com o veredito.
+param([string]$Executavel = "", [switch]$SemAbrirLog)
+$ErrorActionPreference = "Continue"
+$pastaScript = $PSScriptRoot
+if (-not $pastaScript) { $pastaScript = (Get-Location).Path }
+$log = Join-Path $pastaScript "teste-geral-rust.txt"
+Set-Content -LiteralPath $log -Value "" -Encoding UTF8
+$script:passou = 0; $script:falhou = 0; $script:naoProvado = 0
+function Log($t) { $linha = "[{0}] {1}" -f (Get-Date -Format "HH:mm:ss"), $t; Write-Host $linha; Add-Content -LiteralPath $log -Value $linha -Encoding UTF8 }
+function Veredito($nome, $ok, $detalhe) {
+  if ($ok) { $script:passou++; Log "PASSOU - $nome - $detalhe" }
+  else { $script:falhou++; Log "NAO PASSOU - $nome - $detalhe" }
+}
+function NaoProvado($nome, $detalhe) { $script:naoProvado++; Log "NAO PROVADO AQUI - $nome - $detalhe" }
+function Esperar($condicao, $segundos) {
+  $fim = (Get-Date).AddSeconds($segundos)
+  while ((Get-Date) -lt $fim) { if (& $condicao) { return $true }; Start-Sleep -Milliseconds 200 }
+  return (& $condicao)
+}
+function Vivo($procId) { if (-not $procId) { return $false }; return $null -ne (Get-Process -Id $procId -ErrorAction SilentlyContinue) }
+function HashBytes($bytes) {
+  if ($null -eq $bytes) { return "(sem arquivo)" }
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  return ([BitConverter]::ToString($sha.ComputeHash($bytes))).Replace("-","").Substring(0,16)
+}
+
+Add-Type -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class AjudaTeste {
+  [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr h, EnumProc cb, IntPtr l);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowTextW(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr h, uint msg, IntPtr w, IntPtr l);
+  [DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(uint acesso, bool herda, int pid);
+  [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
+  [DllImport("kernel32.dll")] public static extern bool GetProcessAffinityMask(IntPtr h, out UIntPtr proc, out UIntPtr sys);
+  [DllImport("ntdll.dll")] public static extern int NtQueryInformationProcess(IntPtr h, int classe, ref int info, int tamanho, out int retorno);
+  public delegate bool EnumProc(IntPtr h, IntPtr l);
+  static string Texto(IntPtr h) { var s = new StringBuilder(512); GetWindowTextW(h, s, 512); return s.ToString(); }
+  public static void AtalhoFoco() {
+    keybd_event(0x11,0,0,UIntPtr.Zero); keybd_event(0x12,0,0,UIntPtr.Zero);
+    keybd_event(0x46,0,0,UIntPtr.Zero); keybd_event(0x46,0,2,UIntPtr.Zero);
+    keybd_event(0x12,0,2,UIntPtr.Zero); keybd_event(0x11,0,2,UIntPtr.Zero);
+  }
+  public static IntPtr JanelaPorTitulo(string titulo) {
+    IntPtr achou = IntPtr.Zero;
+    EnumWindows((h,l) => { if (IsWindowVisible(h) && Texto(h) == titulo) { achou = h; return false; } return true; }, IntPtr.Zero);
+    return achou;
+  }
+  public static string[] TitulosVisiveis() {
+    var lista = new List<string>();
+    EnumWindows((h,l) => { if (IsWindowVisible(h)) { var t = Texto(h); if (t.Length > 0) lista.Add(t); } return true; }, IntPtr.Zero);
+    return lista.ToArray();
+  }
+  public static bool ClicarBotao(IntPtr janela, string trecho) {
+    bool clicou = false;
+    EnumChildWindows(janela, (h,l) => {
+      var t = Texto(h).Replace("&","");
+      if (t.IndexOf(trecho, StringComparison.OrdinalIgnoreCase) >= 0) {
+        SendMessageW(h, 0x00F5, IntPtr.Zero, IntPtr.Zero); clicou = true; return false;
+      }
+      return true;
+    }, IntPtr.Zero);
+    return clicou;
+  }
+  public static long Afinidade(int pid) {
+    IntPtr h = OpenProcess(0x0400, false, pid); if (h == IntPtr.Zero) return -1;
+    UIntPtr p, s; bool ok = GetProcessAffinityMask(h, out p, out s); CloseHandle(h);
+    return ok ? (long)p.ToUInt64() : -1;
+  }
+  public static int PrioridadeDisco(int pid) {
+    IntPtr h = OpenProcess(0x0400, false, pid); if (h == IntPtr.Zero) return -99;
+    int info = -99, retorno = 0;
+    int status = NtQueryInformationProcess(h, 33, ref info, 4, out retorno);
+    CloseHandle(h);
+    return status == 0 ? info : -99;
+  }
+}
+"@
+
+# O artefato da CI chega como ModoFoco-exe.zip: extrai ao lado do teste.
+$zipArtefato = Join-Path $pastaScript "ModoFoco-exe.zip"
+$exeAoLado = Join-Path $pastaScript "ModoFoco.exe"
+if ((Test-Path -LiteralPath $zipArtefato) -and
+    (-not (Test-Path -LiteralPath $exeAoLado) -or
+     (Get-Item -LiteralPath $zipArtefato).LastWriteTime -gt (Get-Item -LiteralPath $exeAoLado).LastWriteTime)) {
+  Expand-Archive -LiteralPath $zipArtefato -DestinationPath $pastaScript -Force
+}
+# Localiza o executavel Rust de teste.
+if (-not $Executavel) {
+  foreach ($candidato in @((Join-Path $pastaScript "ModoFoco.exe"),
+      "C:\Jogos\01_Projetos_de_Desenvolvimento\ModoFoco\TesteRust\ModoFoco.exe")) {
+    if (Test-Path -LiteralPath $candidato) { $Executavel = $candidato; break }
+  }
+}
+Log "Teste geral do Modo Foco Rust - inicio $(Get-Date -Format o)"
+Log "Executavel: $Executavel"
+if (-not $Executavel -or -not (Test-Path -LiteralPath $Executavel)) {
+  Veredito "precondicao" $false "nao achei o ModoFoco.exe do Rust ao lado do teste"
+  if (-not $SemAbrirLog) { Start-Process notepad.exe $log }
+  exit 1
+}
+$dados = Join-Path $env:APPDATA "ModoFoco"
+$arquivos = @("perfis.json","prioridades.json","configuracoes.json","estado.json","icone-oculto.log")
+if (Test-Path -LiteralPath (Join-Path $dados "estado.json")) {
+  Veredito "precondicao" $false "estado.json existe: foco parece ativo. Desative o foco e rode de novo; nada foi mexido."
+  if (-not $SemAbrirLog) { Start-Process notepad.exe $log }
+  exit 1
+}
+# Outro ModoFoco aberto (Python) segura a instancia unica: nao matar.
+$outros = Get-Process -Name "ModoFoco" -ErrorAction SilentlyContinue | Where-Object {
+  try { $_.Path -and ($_.Path -ne $Executavel) } catch { $false }
+}
+if ($outros) {
+  Veredito "precondicao" $false "outro ModoFoco aberto fora da pasta de teste (provavelmente o Python). Feche ele, inclusive nos icones ocultos, e rode de novo."
+  if (-not $SemAbrirLog) { Start-Process notepad.exe $log }
+  exit 1
+}
+
+if (Get-Process -Name "spotify" -ErrorAction SilentlyContinue) {
+  Veredito "precondicao" $false "Spotify de verdade aberto: feche ele antes, porque o descartavel usa esse nome conhecido e o teste nao fecha aplicativo real seu."
+  if (-not $SemAbrirLog) { Start-Process notepad.exe $log }
+  exit 1
+}
+$backup = @{}
+foreach ($nome in $arquivos) {
+  $caminho = Join-Path $dados $nome
+  $backup[$nome] = if (Test-Path -LiteralPath $caminho) { [IO.File]::ReadAllBytes($caminho) } else { $null }
+  Log "Antes: $nome hash $(HashBytes $backup[$nome])"
+}
+function LerJson($nome) {
+  $caminho = Join-Path $dados $nome
+  if (Test-Path -LiteralPath $caminho) {
+    try { return (Get-Content -LiteralPath $caminho -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { return $null }
+  }
+  return $null
+}
+$perfisAntes = LerJson "perfis.json"
+$configAntes = LerJson "configuracoes.json"
+$nomesAntes = if ($perfisAntes) { @($perfisAntes.PSObject.Properties.Name) } else { @("(padroes do aplicativo)") }
+$selecionadoAntes = if ($configAntes -and $configAntes.perfil_foco_selecionado) { $configAntes.perfil_foco_selecionado } else { "(nenhum salvo)" }
+Log "Antes: perfis [$($nomesAntes -join ', ')] selecionado: $selecionadoAntes"
+
+$conhecidos = @(
+  "adobe desktop service.exe",
+  "arduino ide.exe",
+  "bf4.exe",
+  "bf4x86.exe",
+  "bluestacks.exe",
+  "bluestacksservices.exe",
+  "brave.exe",
+  "browser_assistant.exe",
+  "ccxprocess.exe",
+  "chatgpt.exe",
+  "chime.exe",
+  "chrome.exe",
+  "ciscowebexstart.exe",
+  "claude.exe",
+  "code.exe",
+  "codeblocks.exe",
+  "codesys.exe",
+  "codesyscontrol.exe",
+  "codesyscontrolwin.exe",
+  "codex-computer-use-swift.exe",
+  "codex.exe",
+  "copilot.exe",
+  "coresync.exe",
+  "creative cloud.exe",
+  "cursor.exe",
+  "dialpad.exe",
+  "discord.exe",
+  "discordcanary.exe",
+  "discordptb.exe",
+  "docker desktop.exe",
+  "draw.io.exe",
+  "ea app.exe",
+  "eacefsubprocess.exe",
+  "eadesktop.exe",
+  "eclipse.exe",
+  "edge.exe",
+  "element.exe",
+  "epicgameslauncher.exe",
+  "epicwebhelper.exe",
+  "excel.exe",
+  "ferdium.exe",
+  "figma.exe",
+  "figma_agent.exe",
+  "firefox.exe",
+  "fl64.exe",
+  "franz.exe",
+  "gateway.exe",
+  "gatewaysystray.exe",
+  "genshinimpact.exe",
+  "gimp-3.0.exe",
+  "githubdesktop.exe",
+  "gotomeeting.exe",
+  "guilded.exe",
+  "hd-player.exe",
+  "idman.exe",
+  "jitsi meet.exe",
+  "kakaotalk.exe",
+  "keyshot.exe",
+  "leagueclient.exe",
+  "line.exe",
+  "mattermost.exe",
+  "messenger.exe",
+  "modbusdrv.exe",
+  "ms-teams.exe",
+  "msedge.exe",
+  "mumble.exe",
+  "muse.chromehost.exe",
+  "muse.exe",
+  "mvserver.exe",
+  "notion.exe",
+  "obs64.exe",
+  "obsidian.exe",
+  "olk.exe",
+  "onedrive.exe",
+  "opera.exe",
+  "opera_gx.exe",
+  "outlook.exe",
+  "pgadmin4.exe",
+  "photoshop.exe",
+  "pidgin.exe",
+  "postman agent.exe",
+  "postman.exe",
+  "powerpnt.exe",
+  "qbittorrent.exe",
+  "qq.exe",
+  "rambox.exe",
+  "ringcentral.exe",
+  "riotclientservices.exe",
+  "robloxplayerbeta.exe",
+  "rocketchat.exe",
+  "signal.exe",
+  "skype.exe",
+  "slack.exe",
+  "solid edge.exe",
+  "spotify.exe",
+  "steam.exe",
+  "steamwebhelper.exe",
+  "studio64.exe",
+  "teams.exe",
+  "teamspeak.exe",
+  "telegram.exe",
+  "trillian.exe",
+  "ts3client_win32.exe",
+  "ts3client_win64.exe",
+  "unity hub.exe",
+  "viber.exe",
+  "vlc.exe",
+  "webex.exe",
+  "webexhost.exe",
+  "wechat.exe",
+  "whatsapp.exe",
+  "whatsapp.root.exe",
+  "winword.exe",
+  "wire.exe",
+  "zoom.exe",
+  "zulip.exe"
+)
+$perfilTeste = "Teste geral Rust (temporario)"
+$permitidos = @($conhecidos | Where-Object { $_ -ne "spotify.exe" })
+
+$temp = Join-Path $env:TEMP ("modo-foco-teste-rust-" + [Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path $temp | Out-Null
+$descartaveis = @()
+$app = $null
+$focoAtivado = $false
+try {
+  # Combinacao de teste, sem tocar nos perfis dele.
+  $perfis = if ($perfisAntes) { $perfisAntes } else { [PSCustomObject]@{} }
+  if ($perfis.PSObject.Properties[$perfilTeste]) { $perfis.PSObject.Properties.Remove($perfilTeste) }
+  $perfis | Add-Member -NotePropertyName $perfilTeste -NotePropertyValue $permitidos
+  $perfis | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $dados "perfis.json") -Encoding UTF8
+  $config = if ($configAntes) { $configAntes } else { [PSCustomObject]@{} }
+  $ajustes = [ordered]@{
+    perfil_foco_selecionado = $perfilTeste
+    limitador_cpu_ligado = $true
+    limitador_cpu_opcao = "Personalizado"
+    limitador_cpu_personalizado_percent = 6.25
+    limitador_cpu_percent = 6.25
+    limitador_cpu_gatilho_seg = 0
+    afinidade_ligada = $true
+    afinidade_nucleos_fundo = 2
+    prioridade_disco_ligada = $true
+    valvula_escape_ligada = $true
+    valvula_cpu_propria_percent = 10.0
+    reabrir_fechadas = $true
+    restaurar_ao_fechar_jogo = $false
+    ativar_ao_abrir_jogo = $false
+    perguntar_atualizacao_aberto = $false
+    limitador_ram_mb = 0
+    assistente_versao_apresentada = "2.0.0.0"
+    nao_perguntar_atalho = $true
+  }
+  foreach ($chave in $ajustes.Keys) {
+    if ($config.PSObject.Properties[$chave]) { $config.$chave = $ajustes[$chave] }
+    else { $config | Add-Member -NotePropertyName $chave -NotePropertyValue $ajustes[$chave] }
+  }
+  if ($config.PSObject.Properties["vinculos_processo"] -and $config.vinculos_processo) {
+    foreach ($exe in @("spotify.exe","desconhecido-sentinela.exe","teste-desconhecido.exe")) {
+      if ($config.vinculos_processo.PSObject.Properties[$exe]) { $config.vinculos_processo.PSObject.Properties.Remove($exe) }
+    }
+  }
+  $config | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $dados "configuracoes.json") -Encoding UTF8
+  Log "Combinacao de teste: perfil temporario permite todo conhecido menos spotify.exe descartavel; limitador 6,25% espera 0; afinidade 2 nucleos; disco ligado; valvula ligada limite 10%."
+
+  # Processos descartaveis.
+  Copy-Item "$env:SystemRoot\System32\PING.EXE" (Join-Path $temp "spotify.exe")
+  Copy-Item "$env:SystemRoot\System32\PING.EXE" (Join-Path $temp "desconhecido-sentinela.exe")
+  $conhecido = Start-Process (Join-Path $temp "spotify.exe") -ArgumentList "-t","127.0.0.1" -WindowStyle Hidden -PassThru
+  $sentinela = Start-Process (Join-Path $temp "desconhecido-sentinela.exe") -ArgumentList "-t","127.0.0.1" -WindowStyle Hidden -PassThru
+  $descartaveis += @($conhecido.Id, $sentinela.Id)
+  $node = $null
+  foreach ($candidato in @("C:\Program Files\nodejs\node.exe", (Get-Command node -ErrorAction SilentlyContinue).Source)) {
+    if ($candidato -and (Test-Path -LiteralPath $candidato)) { $node = $candidato; break }
+  }
+  $queimadores = @()
+  if ($node) {
+    Copy-Item $node (Join-Path $temp "teste-desconhecido.exe")
+    # Queimador PESADO: 4 threads por copia (~25% da maquina cada uma
+    # antes do foco, teto de 6,25%), para a queda ser provavel. Um
+    # thread so ja nasce em 6,3% (1 de 16 logicos), colado no teto, e
+    # nao prova nada. Lancado via WMI para NAO ser filho do terminal:
+    # filho de aplicativo permitido (ex.: VS Code do terminal
+    # integrado) e ajudante do perfil e, corretamente, nao e
+    # limitado nem ajustado - foi o que escondeu disco/afinidade na
+    # rodada de 2026-12-29.
+    $scriptQueimador = "const {Worker}=require('worker_threads'); for(let i=0;i<4;i++) new Worker('while(true){}',{eval:true}); setInterval(()=>{},1000);"
+    foreach ($i in 1..3) {
+      $pidQueimador = $null
+      try {
+        $linha = '"' + (Join-Path $temp "teste-desconhecido.exe") + '" -e "' + $scriptQueimador + '"'
+        $criado = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $linha }
+        if ($criado.ReturnValue -eq 0) { $pidQueimador = [int]$criado.ProcessId }
+      } catch { $pidQueimador = $null }
+      if (-not $pidQueimador) {
+        Log "WMI nao lancou o queimador $i; usando Start-Process (pode virar ajudante do perfil)."
+        $q = Start-Process (Join-Path $temp "teste-desconhecido.exe") -ArgumentList "-e",$scriptQueimador -WindowStyle Hidden -PassThru
+        $pidQueimador = $q.Id
+      }
+      $queimadores += $pidQueimador; $descartaveis += $pidQueimador
+    }
+    foreach ($id in $queimadores) {
+      $cadeia = @(); $atual = $id
+      foreach ($passo in 1..6) {
+        $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$atual" -ErrorAction SilentlyContinue
+        if (-not $proc) { break }
+        $cadeia += "$($proc.Name)($atual)"
+        if (-not $proc.ParentProcessId -or $proc.ParentProcessId -eq $atual) { break }
+        $atual = [int]$proc.ParentProcessId
+      }
+      Log "Queimador $id, cadeia de pais: $($cadeia -join ' <- ')"
+    }
+  } else { Log "Node nao encontrado: queimadores de CPU nao criados." }
+  Start-Sleep -Seconds 2
+  function MedirCpu($ids, $segundos) {
+    $antes = @{}; foreach ($id in $ids) { $p = Get-Process -Id $id -ErrorAction SilentlyContinue; if ($p) { $antes[$id] = $p.TotalProcessorTime.TotalSeconds } }
+    $relogio = [Diagnostics.Stopwatch]::StartNew(); Start-Sleep -Seconds $segundos; $relogio.Stop()
+    $logicos = [Environment]::ProcessorCount; $resultado = @{}
+    foreach ($id in $ids) {
+      $p = Get-Process -Id $id -ErrorAction SilentlyContinue
+      if ($p -and $antes.ContainsKey($id)) {
+        $resultado[$id] = (($p.TotalProcessorTime.TotalSeconds - $antes[$id]) / $relogio.Elapsed.TotalSeconds / $logicos) * 100
+      }
+    }
+    return $resultado
+  }
+  $cpuAntes = if ($queimadores.Count) { MedirCpu $queimadores 3 } else { @{} }
+  foreach ($id in $queimadores) { Log "Queimador $id antes do foco: $([Math]::Round($cpuAntes[$id],2))% de todo o processador" }
+  $discoAntes = if ($queimadores.Count) { [AjudaTeste]::PrioridadeDisco($queimadores[0]) } else { -99 }
+  $afinidadeAntes = if ($queimadores.Count) { [AjudaTeste]::Afinidade($queimadores[0]) } else { -1 }
+  Log "Antes do foco: disco do queimador $discoAntes (2 = normal), mascara de afinidade $afinidadeAntes"
+
+  # Abre o Rust real e ativa pelo atalho global.
+  Get-Process -Name "ModoFoco" -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Executavel } | Stop-Process -Force -ErrorAction SilentlyContinue
+  $app = Start-Process $Executavel -PassThru
+  $abriu = Esperar { Vivo $app.Id } 10
+  Start-Sleep -Seconds 3
+  $configLida = LerJson "configuracoes.json"
+  $perfisLidos = LerJson "perfis.json"
+  $originaisPresentes = $true
+  if ($perfisAntes) { foreach ($nome in $nomesAntes) { if (-not $perfisLidos.PSObject.Properties[$nome]) { $originaisPresentes = $false } } }
+  Veredito "perfil atual lido sem perda" ($abriu -and $originaisPresentes -and $configLida.perfil_foco_selecionado -eq $perfilTeste) "aplicativo abriu, perfis originais presentes no arquivo e perfil de teste selecionado"
+
+  [AjudaTeste]::AtalhoFoco()
+  $dialogo = [IntPtr]::Zero
+  $viuDialogo = Esperar { $script:dialogo = [AjudaTeste]::JanelaPorTitulo("Ativar foco"); $script:dialogo -ne [IntPtr]::Zero } 6
+  if (-not $viuDialogo) {
+    $janelaApp = [AjudaTeste]::JanelaPorTitulo("Modo Foco")
+    if ($janelaApp -ne [IntPtr]::Zero) { [void][AjudaTeste]::ClicarBotao($janelaApp, "ATIVAR") }
+    $viuDialogo = Esperar { $script:dialogo = [AjudaTeste]::JanelaPorTitulo("Ativar foco"); $script:dialogo -ne [IntPtr]::Zero } 6
+  }
+  if ($viuDialogo) {
+    Log "Confirmacao de ativacao apareceu; clicando Sim."
+    [void][AjudaTeste]::ClicarBotao($dialogo, "Sim")
+  } else { Log "Confirmacao de ativacao nao apareceu em 12s." }
+  $focoAtivado = Esperar { Test-Path -LiteralPath (Join-Path $dados "estado.json") } 15
+  $estado = LerJson "estado.json"
+  Veredito "ativar foco" $focoAtivado "estado.json criado: $focoAtivado"
+  if ($estado -and $estado.closed_paths) { Log "Fechados anotados para reabrir: $($estado.closed_paths -join '; ')" }
+
+  $conhecidoFechou = Esperar { -not (Vivo $conhecido.Id) } 10
+  Veredito "conhecido fora do perfil fecha" $conhecidoFechou "spotify.exe descartavel (pid $($conhecido.Id)) vivo depois de ativar: $(Vivo $conhecido.Id)"
+  Veredito "nenhum desconhecido fechado" (Vivo $sentinela.Id) "desconhecido-sentinela.exe continua vivo: $(Vivo $sentinela.Id)"
+
+  # Limitador, disco e afinidade durante o foco.
+  Start-Sleep -Seconds 8
+  if ($queimadores.Count) {
+    $cpuDurante = MedirCpu $queimadores 6
+    $somaAntes = ($cpuAntes.Values | Measure-Object -Sum).Sum
+    $somaDurante = ($cpuDurante.Values | Measure-Object -Sum).Sum
+    $tetoSomado = 6.25 * $queimadores.Count
+    foreach ($id in $queimadores) { Log "Queimador $id durante o foco: $([Math]::Round($cpuDurante[$id],2))% (antes $([Math]::Round($cpuAntes[$id],2))%, teto 6,25%)" }
+    $queimadorPesado = $somaAntes -gt $tetoSomado * 1.5
+    Veredito "limitador segura a media no limite" ($queimadorPesado -and $somaDurante -le $tetoSomado * 1.25 -and $somaDurante -lt $somaAntes * 0.75) "soma antes $([Math]::Round($somaAntes,2))%, durante $([Math]::Round($somaDurante,2))%, teto somado $tetoSomado% com faixa ate 125%; queimador pesado o bastante para provar: $queimadorPesado"
+    $discoDurante = [AjudaTeste]::PrioridadeDisco($queimadores[0])
+    $afinidadeDurante = [AjudaTeste]::Afinidade($queimadores[0])
+    $script:discoDurante = $discoDurante; $script:mascaraDurante = $afinidadeDurante
+    $bits = 0; $m = $afinidadeDurante; while ($m -gt 0) { if ($m -band 1) { $bits++ }; $m = $m -shr 1 }
+    $script:bitsDurante = $bits
+    Log "Durante o foco: disco $discoDurante (1 = baixa), mascara $afinidadeDurante com $bits processadores logicos"
+    Veredito "disco cai durante o foco" ($discoDurante -eq 1) "disco $discoAntes -> $discoDurante"
+    Veredito "afinidade prende o fundo" ($bits -ge 1 -and $bits -lt [Environment]::ProcessorCount) "mascara com $bits de $([Environment]::ProcessorCount) processadores logicos"
+  } else {
+    NaoProvado "limitador, disco e afinidade" "sem Node para criar queimador descartavel nesta maquina"
+  }
+
+  # Valvula e CPU propria: observavel sem gancho, gatilho sintetico nao.
+  $titulos = [AjudaTeste]::TitulosVisiveis()
+  $popUp = @($titulos | Where-Object { $_ -eq "Ativar foco" })
+  $configDurante = LerJson "configuracoes.json"
+  $pendentes = if ($configDurante.valvula_pendentes) { @($configDurante.valvula_pendentes).Count } else { 0 }
+  Veredito "valvula sem pop-up roubando a tela durante o foco" ($popUp.Count -eq 0 -and $focoAtivado) "nenhuma confirmacao aberta durante o foco; avisos pendentes da valvula: $pendentes"
+  NaoProvado "valvula ignora 9 e desliga na 10a" "provocar erro interno sintetico exige gancho dentro do produto, que nao existe no Rust; fica para a suite automatizada do nucleo"
+  $cpuApp = MedirCpu @($app.Id) 5
+  Log "CPU do proprio Modo Foco observada por 5s durante o foco: $([Math]::Round($cpuApp[$app.Id],2))% (limite da valvula 10%)"
+  Veredito "CPU propria abaixo do limite na observacao" ($cpuApp[$app.Id] -lt 10 -and (Test-Path -LiteralPath (Join-Path $dados "estado.json"))) "foco continuou ativo e o aplicativo ficou abaixo de 10%"
+  NaoProvado "janela completa da CPU propria (1 min + 30s, 10 de 30)" "sem gancho nao da para forcar o aplicativo a passar do limite; fica para a suite automatizada do nucleo"
+
+  # Desativa e confere restauracao.
+  [AjudaTeste]::AtalhoFoco()
+  $desativou = Esperar { -not (Test-Path -LiteralPath (Join-Path $dados "estado.json")) } 10
+  if (-not $desativou) {
+    $janelaApp = [AjudaTeste]::JanelaPorTitulo("Modo Foco")
+    if ($janelaApp -ne [IntPtr]::Zero) { [void][AjudaTeste]::ClicarBotao($janelaApp, "DESATIVAR") }
+    $desativou = Esperar { -not (Test-Path -LiteralPath (Join-Path $dados "estado.json")) } 10
+  }
+  $focoAtivado = -not $desativou
+  $reabriu = $false
+  $fimReabrir = (Get-Date).AddSeconds(5)
+  while ((Get-Date) -lt $fimReabrir) {
+    if (Get-Process -Name "spotify" -ErrorAction SilentlyContinue) { $reabriu = $true; break }
+    Start-Sleep -Milliseconds 100
+  }
+  Veredito "desativar restaura e reabre o fechado" ($desativou -and $reabriu) "estado.json removido: $desativou; spotify.exe descartavel reaberto: $reabriu"
+  Start-Sleep -Seconds 3
+  if ($queimadores.Count) {
+    $discoDepois = [AjudaTeste]::PrioridadeDisco($queimadores[0])
+    $afinidadeDepois = [AjudaTeste]::Afinidade($queimadores[0])
+    Log "Depois de desativar: disco $discoDepois, mascara $afinidadeDepois"
+    # So passa se caiu/prendeu durante E voltou depois. Voltar sem
+    # ter caido nao prova restauracao nenhuma.
+    Veredito "disco volta ao original" ($script:discoDurante -eq 1 -and $discoDepois -eq $discoAntes) "disco $discoAntes -> $($script:discoDurante) -> $discoDepois"
+    Veredito "afinidade volta ao original" ($script:bitsDurante -ge 1 -and $script:bitsDurante -lt [Environment]::ProcessorCount -and $afinidadeDepois -eq $afinidadeAntes) "mascara $afinidadeAntes -> $($script:mascaraDurante) ($($script:bitsDurante) logicos) -> $afinidadeDepois"
+  }
+  Veredito "sentinela desconhecido sobreviveu a tudo" (Vivo $sentinela.Id) "vivo no fim: $(Vivo $sentinela.Id)"
+} catch {
+  Veredito "execucao do teste" $false "erro inesperado: $($_.Exception.Message)"
+} finally {
+  # Desliga o foco se algo falhou no meio, antes de restaurar arquivo.
+  if (Test-Path -LiteralPath (Join-Path $dados "estado.json")) {
+    Log "Foco ainda ativo no fim: tentando desativar pelo atalho antes de restaurar."
+    [AjudaTeste]::AtalhoFoco()
+    [void](Esperar { -not (Test-Path -LiteralPath (Join-Path $dados "estado.json")) } 10)
+  }
+  if ($app -and (Vivo $app.Id)) { Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue }
+  foreach ($id in $descartaveis) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }
+  Get-Process -Name "spotify" -ErrorAction SilentlyContinue | Where-Object { try { $_.Path -like "$temp*" } catch { $false } } | Stop-Process -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Seconds 1
+  foreach ($nome in $arquivos) {
+    $caminho = Join-Path $dados $nome
+    if ($null -eq $backup[$nome]) {
+      if (Test-Path -LiteralPath $caminho) { Remove-Item -LiteralPath $caminho -Force }
+    } else {
+      [IO.File]::WriteAllBytes($caminho, $backup[$nome])
+    }
+  }
+  $restaurado = $true
+  foreach ($nome in $arquivos) {
+    $caminho = Join-Path $dados $nome
+    $agora = if (Test-Path -LiteralPath $caminho) { [IO.File]::ReadAllBytes($caminho) } else { $null }
+    $igual = (HashBytes $agora) -eq (HashBytes $backup[$nome])
+    Log "Depois: $nome hash $(HashBytes $agora) igual ao de antes: $igual"
+    if (-not $igual) { $restaurado = $false }
+  }
+  $perfisDepois = LerJson "perfis.json"
+  $tempSumiu = -not ($perfisDepois -and $perfisDepois.PSObject.Properties[$perfilTeste])
+  Veredito "configuracoes e perfis restaurados exatamente" ($restaurado -and $tempSumiu) "hashes iguais aos de antes e perfil temporario removido: $tempSumiu"
+  Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
+}
+Log "RESUMO: $script:passou PASSOU, $script:falhou NAO PASSOU, $script:naoProvado NAO PROVADO AQUI (suite automatizada)"
+Log "Limitacao honesta: sem gancho no binario, erro interno sintetico e janela completa da CPU propria nao se provocam de fora; o resto foi provado contra o executavel real."
+Log "Fim $(Get-Date -Format o). Log em $log"
+if (-not $SemAbrirLog) { Start-Process notepad.exe $log }

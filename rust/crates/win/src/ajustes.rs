@@ -171,7 +171,8 @@ mod imp {
     };
 
     use crate::comum::{
-        abrir_processo, abrir_processo_query, nt_consultar, nt_definir, pcwstr, texto_largo,
+        abrir_processo, abrir_processo_query, nt_consultar_fixo, nt_definir, pcwstr,
+        texto_largo,
         CLASSE_PRIORIDADE_DISCO,
     };
     use crate::puro::{guid_de_texto, guid_para_texto};
@@ -207,7 +208,7 @@ mod imp {
 
     pub(super) fn prioridade_disco_atual(pid: u32) -> Option<i32> {
         let handle = abrir_processo_query(pid)?;
-        let buffer = nt_consultar(handle.get(), CLASSE_PRIORIDADE_DISCO)?;
+        let buffer = nt_consultar_fixo(handle.get(), CLASSE_PRIORIDADE_DISCO, 4)?;
         let bytes: [u8; 4] = buffer.get(..4)?.try_into().ok()?;
         Some(i32::from_le_bytes(bytes))
     }

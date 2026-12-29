@@ -19,6 +19,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 VERSION = "1.14.0.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
+# v1.14: valvula de escape, vinculo de aplicativo, nucleos/disco e assistente.
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases?per_page=20"
 
 if getattr(sys, "frozen", False):

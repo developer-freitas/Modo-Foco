@@ -3082,11 +3082,13 @@ class TestArquivosDeTesteManuais(unittest.TestCase):
             self.assertIn(texto, fonte)
 
     def test_workflow_barra_arquivos_de_teste(self):
-        caminho = os.path.join(ROOT, "ci-cd", "release.yml")
+        caminho = os.path.join(
+            ROOT, ".github", "workflows", "release.yml")
         with open(caminho, encoding="utf-8") as fh:
             workflow = fh.read()
         for nome in ("teste-limitador", "teste-perfil",
-                     "teste-assistente", "teste-valvula"):
+                     "teste-assistente", "teste-valvula",
+                     "teste-tudo"):
             self.assertIn(nome, workflow)
 
 

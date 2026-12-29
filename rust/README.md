@@ -67,3 +67,5 @@ e compilação Windows limpa. O que falta é a prova no Windows real:
 rodar na Jolyne com o teste externo de um clique (ativar/desativar
 restaurando tudo, limitador, válvula ignorando 9 e desligando na
 10ª, disco 2 → 1 → 2). Python continua oficial até lá.
+
+Release automatica: push em rust/ publica e atualiza o site.

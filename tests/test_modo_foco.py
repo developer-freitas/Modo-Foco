@@ -176,17 +176,93 @@ class TestEstimativaEDeteccao(unittest.TestCase):
 
 
 class TestLimitador(unittest.TestCase):
-    def test_desligado_fecha_qualquer_um(self):
-        self.assertTrue(mf.over_ram_limit(10, 0))
+    def test_desligado_nao_fecha_ninguem_de_novo(self):
+        # Sem a opcao de numero maximo, a memoria e o
+        # liga/desliga: desligada, ninguem e fechado de novo.
+        self.assertFalse(mf.over_ram_limit(10, 0))
+        self.assertFalse(mf.over_ram_limit(99999, 0))
+        self.assertFalse(mf.over_ram_limit(99999, None))
+        self.assertFalse(mf.over_ram_limit(99999, "quebrado"))
 
     def test_so_fecha_acima_do_limite(self):
         self.assertFalse(mf.over_ram_limit(400, 500))
+        self.assertFalse(mf.over_ram_limit(500, 500))
         self.assertTrue(mf.over_ram_limit(600, 500))
 
-    def test_tentativas_com_limite_e_indefinido(self):
-        self.assertFalse(mf.attempts_exhausted(2, 3))
-        self.assertTrue(mf.attempts_exhausted(3, 3))
-        self.assertFalse(mf.attempts_exhausted(999, -1))
+    def test_migrar_config_sem_numero_maximo(self):
+        # Padrao antigo (maximo desligado): comportamento igual,
+        # memoria desliga junto e a chave antiga sai.
+        migrada = mf.migrar_config(
+            {"limite_fechamentos": 0, "limitador_ram_mb": 500,
+             "outra": 1})
+        self.assertEqual(migrada, {"limitador_ram_mb": 0,
+                                   "outra": 1})
+        # Tinha numero/Indefinidamente: continua fechando acima
+        # da memoria escolhida.
+        self.assertEqual(
+            mf.migrar_config({"limite_fechamentos": -1,
+                              "limitador_ram_mb": 500}),
+            {"limitador_ram_mb": 500})
+        # Memoria desligada ali era "qualquer tamanho": vira 1 MB.
+        self.assertEqual(
+            mf.migrar_config({"limite_fechamentos": 5,
+                              "limitador_ram_mb": 0}),
+            {"limitador_ram_mb": 1})
+        # Config nova, sem a chave antiga: intocada. Quebrada: {}.
+        self.assertEqual(mf.migrar_config({"limitador_ram_mb": 250}),
+                         {"limitador_ram_mb": 250})
+        self.assertEqual(mf.migrar_config(None), {})
+        self.assertEqual(
+            mf.migrar_config({"limite_fechamentos": "x",
+                              "limitador_ram_mb": 500}),
+            {"limitador_ram_mb": 0})
+
+    def test_ajudante_travado_com_pai_marcado(self):
+        groups = [{"lower": n} for n in (
+            "bf4.exe", "steam.exe", "steamwebhelper.exe",
+            "chrome.exe")]
+        # Pai marcado: ajudante direto e o ajudante dele travam;
+        # o pai e quem nao tem relacao ficam livres.
+        self.assertEqual(
+            mf.ajudantes_travados(groups, {"bf4.exe"}),
+            {"steam.exe", "steamwebhelper.exe"})
+        # So o ajudante marcado: nada trava, ele desmarca livre.
+        self.assertEqual(
+            mf.ajudantes_travados(groups, {"steamwebhelper.exe"}),
+            set())
+        # Steam marcado: webhelper trava, steam continua livre
+        # para desmarcar e soltar os dois.
+        self.assertEqual(
+            mf.ajudantes_travados(groups, {"steam.exe"}),
+            {"steamwebhelper.exe"})
+        # WebView2 de dono marcado trava junto.
+        groups.append({"lower": "webview2:discord.exe",
+                       "is_webview": True, "orphan": False,
+                       "owner": "discord.exe"})
+        groups.append({"lower": "discord.exe"})
+        self.assertIn("webview2:discord.exe",
+                      mf.ajudantes_travados(groups, {"discord.exe"}))
+        self.assertEqual(mf.ajudantes_travados(groups, set()), set())
+
+    def test_desativar_ao_fechar_qualquer_vinculado(self):
+        vinculos = {"jogo-novo.exe": "Battlefield solo",
+                    "code.exe": "Estudo",
+                    "bf4.exe": "Battlefield solo"}
+        # Qualquer vinculado ao perfil em uso, nao so jogo
+        # conhecido; vinculado a outro perfil nao desativa.
+        self.assertEqual(
+            mf.aplicativos_para_desativar_ao_fechar(
+                vinculos, "Battlefield solo"),
+            {"jogo-novo.exe", "bf4.exe"})
+        # Aplicativo da oferta aceita entra mesmo com outro
+        # perfil escolhido na oferta.
+        self.assertEqual(
+            mf.aplicativos_para_desativar_ao_fechar(
+                vinculos, "Estudo", "jogo-novo.exe"),
+            {"code.exe", "jogo-novo.exe"})
+        self.assertEqual(
+            mf.aplicativos_para_desativar_ao_fechar({}, "Estudo"),
+            set())
 
 
 class TestPrioridade(unittest.TestCase):
@@ -1480,43 +1556,6 @@ class TestExplicacoesComSetinha(unittest.TestCase):
         self.assertNotIn("cpu_limite_aplicativo", abertas)
         self.assertIn("cpu_esperar", abertas)
 
-    def test_indefinidamente_abre_aviso_ao_selecionar(self):
-        abertas = set()
-        chave = "config_aviso_indefinidamente"
-        # Selecionou "Indefinidamente": o aviso abre na hora.
-        self.assertTrue(
-            mf.registrar_escolha_fechamentos(abertas, -1))
-        self.assertIn(chave, abertas)
-        # A pessoa pode fechar na setinha...
-        self.assertFalse(mf.alternar_explicacao(abertas, chave))
-        # ...e selecionar outra opcao mantem o aviso fechado.
-        self.assertFalse(
-            mf.registrar_escolha_fechamentos(abertas, 3))
-        self.assertNotIn(chave, abertas)
-        # Selecionar "Indefinidamente" de novo reabre.
-        self.assertTrue(
-            mf.registrar_escolha_fechamentos(abertas, -1))
-        self.assertIn(chave, abertas)
-        # Sair de "Indefinidamente" fecha o aviso aberto.
-        self.assertFalse(
-            mf.registrar_escolha_fechamentos(abertas, 0))
-        self.assertNotIn(chave, abertas)
-        # Voltar para "Indefinidamente" reabre de novo.
-        self.assertTrue(
-            mf.registrar_escolha_fechamentos(abertas, -1))
-        self.assertIn(chave, abertas)
-
-    def test_indefinidamente_salvo_nasce_com_aviso_aberto(self):
-        chave = "config_aviso_indefinidamente"
-        self.assertEqual(
-            mf.explicacoes_iniciais_fechamentos(-1), {chave})
-        self.assertEqual(
-            mf.explicacoes_iniciais_fechamentos(0), set())
-        self.assertEqual(
-            mf.explicacoes_iniciais_fechamentos(5), set())
-        self.assertEqual(
-            mf.explicacoes_iniciais_fechamentos(None), set())
-
     def test_titulo_e_o_assunto_sem_palavra_explicacao(self):
         titulos = mf.TITULOS_EXPLICACOES
         # As quatro abas tem explicacao com setinha; a Ajuda
@@ -1560,7 +1599,7 @@ class TestNovidades(unittest.TestCase):
         versoes = [versao for versao, _assuntos
                    in mf.novidades_recentes()]
         self.assertEqual(
-            versoes, ["v1.13", "v1.12", "v1.11.0.37"])
+            versoes, ["v1.14", "v1.13", "v1.12"])
 
     def test_limite_de_tres(self):
         # Release nova entra no topo e a mais antiga cai fora:
@@ -1583,22 +1622,22 @@ class TestNovidades(unittest.TestCase):
                 self.assertLessEqual(len(texto), 320, titulo)
                 self.assertNotIn("explica", titulo.lower(), titulo)
 
-    def test_v113_conta_o_que_saiu_nela(self):
-        # A v1.13 e a release destes recursos: pasta so com o
-        # executavel, desinstalar e limpar separados e o
-        # minimizar novo. A v1.12 continua contada em seguida.
+    def test_v114_conta_o_que_saiu_nela(self):
+        # A v1.14 e a release destes recursos: valvula de
+        # escape, vinculo de aplicativo, nucleos/disco do
+        # fundo e assistente dentro da janela. A v1.13
+        # continua contada em seguida.
         versao, assuntos = mf.novidades_recentes()[0]
-        self.assertEqual(versao, "v1.13")
-        tudo13 = " ".join(t + " " + x for t, x in assuntos).lower()
-        self.assertIn("desinstalar", tudo13)
-        self.assertIn("limpar", tudo13)
-        self.assertIn("minimizar", tudo13)
+        self.assertEqual(versao, "v1.14")
+        tudo14 = " ".join(t + " " + x for t, x in assuntos).lower()
+        self.assertIn("válvula", tudo14)
+        self.assertIn("vinculado", tudo14)
+        self.assertIn("assistente", tudo14)
         versao, assuntos = mf.novidades_recentes()[1]
-        self.assertEqual(versao, "v1.12")
+        self.assertEqual(versao, "v1.13")
         tudo = " ".join(t + " " + x for t, x in assuntos).lower()
-        self.assertIn("exportar", tudo)
-        self.assertIn("pasta de dados", tudo)
-        self.assertIn("licença", tudo)
+        self.assertIn("desinstalar", tudo)
+        self.assertIn("minimizar", tudo)
 
     def test_link_para_o_site_na_aba_novidades(self):
         # Combinado com o usuario: embaixo da aba Novidades vai
@@ -1941,7 +1980,7 @@ class TestExportarImportarPerfil(unittest.TestCase):
              "webview2:steam.exe", "desconhecido.exe"],
             ["Jogo"])
         self.assertEqual(exportacao["formato"], "modo-foco-perfil")
-        self.assertEqual(exportacao["versao_formato"], 1)
+        self.assertEqual(exportacao["versao_formato"], 2)
         self.assertEqual(exportacao["tipo"], "foco")
         self.assertEqual(exportacao["aplicativos"],
                          ["bf4.exe", "steam.exe"])
@@ -1950,7 +1989,9 @@ class TestExportarImportarPerfil(unittest.TestCase):
         # Nada de caminho pessoal, configuracao ou estado.
         self.assertEqual(set(exportacao),
                          {"formato", "versao_formato", "tipo", "nome",
-                          "aplicativos", "prioridades_vinculadas"})
+                          "aplicativos", "prioridades_vinculadas",
+                          "aplicativos_vinculados"})
+        self.assertEqual(exportacao["aplicativos_vinculados"], [])
 
     def test_exportar_prioridade_filtra_nivel_e_app(self):
         exportacao = mf.montar_exportacao_prioridade(
@@ -1965,7 +2006,7 @@ class TestExportarImportarPerfil(unittest.TestCase):
         exportacao, erro = self._validar(mf.montar_exportacao_foco(
             "Do amigo", ["discord.exe", "Chrome.exe"], ["Jogo"]))
         self.assertIsNone(erro)
-        nome, perfis, dados = mf.aplicar_importacao(
+        nome, perfis, dados, _vinculos = mf.aplicar_importacao(
             exportacao, self.FOCO, self.PRIO)
         self.assertEqual(nome, "Do amigo")
         self.assertEqual(perfis["Do amigo"],
@@ -1979,7 +2020,7 @@ class TestExportarImportarPerfil(unittest.TestCase):
             mf.montar_exportacao_prioridade(
                 "Do amigo", {"discord.exe": "Baixa"}, ["Estudo"]))
         self.assertIsNone(erro)
-        nome, _perfis, dados = mf.aplicar_importacao(
+        nome, _perfis, dados, _vinculos = mf.aplicar_importacao(
             exportacao, self.FOCO, self.PRIO)
         self.assertEqual(dados["profiles"][nome],
                          {"discord.exe": "Baixa"})
@@ -2053,7 +2094,7 @@ class TestExportarImportarPerfil(unittest.TestCase):
         exportacao, erro = self._validar(mf.montar_exportacao_foco(
             "Estudo", ["discord.exe"]))
         self.assertIsNone(erro)
-        nome, perfis, _dados = mf.aplicar_importacao(
+        nome, perfis, _dados, _vinculos = mf.aplicar_importacao(
             exportacao, self.FOCO, self.PRIO, substituir=False)
         self.assertEqual(nome, "Estudo (2)")
         self.assertEqual(perfis["Estudo"],
@@ -2067,7 +2108,7 @@ class TestExportarImportarPerfil(unittest.TestCase):
         exportacao, erro = self._validar(mf.montar_exportacao_foco(
             "Estudo", ["discord.exe"], ["Jogo"]))
         self.assertIsNone(erro)
-        nome, perfis, dados = mf.aplicar_importacao(
+        nome, perfis, dados, _vinculos = mf.aplicar_importacao(
             exportacao, self.FOCO, self.PRIO, substituir=True)
         self.assertEqual(nome, "Estudo")
         self.assertEqual(perfis["Estudo"], ["discord.exe"])
@@ -2103,7 +2144,7 @@ class TestExportarImportarPerfil(unittest.TestCase):
     def test_juntar_varios_num_arquivo_so(self):
         arquivo = mf.montar_exportacao_perfis(self._selecionadas())
         self.assertEqual(arquivo["formato"], "modo-foco-perfis")
-        self.assertEqual(arquivo["versao_formato"], 1)
+        self.assertEqual(arquivo["versao_formato"], 2)
         self.assertEqual(len(arquivo["perfis"]), 3)
         exportacoes, erro = mf.validar_importacoes(
             arquivo, {}, {"profiles": {}}["profiles"])
@@ -2145,7 +2186,7 @@ class TestExportarImportarPerfil(unittest.TestCase):
         exportacoes, erro = mf.validar_importacoes(
             arquivo, self.FOCO, self.PRIO["profiles"])
         self.assertIsNone(erro)
-        finais, perfis, dados = mf.aplicar_importacoes(
+        finais, perfis, dados, _vinculos = mf.aplicar_importacoes(
             exportacoes, self.FOCO, self.PRIO, [False, False])
         self.assertEqual(finais, [("foco", "Jogo do amigo"),
                                   ("prioridade",
@@ -2195,7 +2236,7 @@ class TestExportarImportarPerfil(unittest.TestCase):
         self.assertIsNone(erro)
         # Guardar os dois nos dois: vinculo aponta para o nome
         # final ajustado, nao para o perfil antigo.
-        finais, perfis, dados = mf.aplicar_importacoes(
+        finais, perfis, dados, _vinculos = mf.aplicar_importacoes(
             exportacoes, self.FOCO, self.PRIO, [False, False])
         self.assertEqual(finais, [("foco", "Estudo (2)"),
                                   ("prioridade", "Jogo (2)")])
@@ -2206,7 +2247,7 @@ class TestExportarImportarPerfil(unittest.TestCase):
         self.assertEqual(dados["profiles"]["Jogo"],
                          {"bf4.exe": "Alta"})
         # Substituir nos dois: conteudo e vinculo trocam.
-        finais, perfis, dados = mf.aplicar_importacoes(
+        finais, perfis, dados, _vinculos = mf.aplicar_importacoes(
             exportacoes, self.FOCO, self.PRIO, [True, True])
         self.assertEqual(finais, [("foco", "Estudo"),
                                   ("prioridade", "Jogo")])
@@ -2216,6 +2257,81 @@ class TestExportarImportarPerfil(unittest.TestCase):
         self.assertEqual(dados["links"]["Estudo"], ["Jogo"])
         self.assertNotIn("Jogo", dados["links"].get(
             "Battlefield solo", []))
+
+    def test_exportar_leva_vinculo_de_processo_junto(self):
+        exportacoes = mf.montar_exportacoes_selecionadas(
+            self.FOCO, self.PRIO,
+            [("foco", "Battlefield solo"), ("foco", "Estudo")],
+            {"BF4.exe": "Battlefield solo",
+             "jogo-novo.exe": "Battlefield solo",
+             "code.exe": "Estudo",
+             "C:/pasta/errado.exe": "Estudo"})
+        self.assertEqual(
+            exportacoes[0]["aplicativos_vinculados"],
+            ["bf4.exe", "jogo-novo.exe"])
+        self.assertEqual(exportacoes[1]["aplicativos_vinculados"],
+                         ["code.exe"])
+
+    def test_importar_com_vinculo_e_arquivo_antigo_sem_vinculo(self):
+        # Vinculo de jogo fora da lista conhecida entra: e o
+        # caso normal do recurso.
+        dados = mf.montar_exportacao_foco(
+            "Do amigo", ["chrome.exe"], [],
+            ["jogo-novo.exe", "BF4.exe"])
+        exportacao, erro = self._validar(dados)
+        self.assertIsNone(erro)
+        self.assertEqual(exportacao["aplicativos_vinculados"],
+                         ["bf4.exe", "jogo-novo.exe"])
+        nome, _perfis, _dados, vinculos = mf.aplicar_importacao(
+            exportacao, self.FOCO, self.PRIO,
+            vinculos_processo={"code.exe": "Estudo"})
+        self.assertEqual(vinculos, {"code.exe": "Estudo",
+                                    "bf4.exe": "Do amigo",
+                                    "jogo-novo.exe": "Do amigo"})
+        # Arquivo antigo (versao 1, sem o campo) importa igual.
+        antigo = {"formato": "modo-foco-perfil",
+                  "versao_formato": 1, "tipo": "foco",
+                  "nome": "Antigo", "aplicativos": ["chrome.exe"],
+                  "prioridades_vinculadas": []}
+        exportacao, erro = self._validar(antigo)
+        self.assertIsNone(erro)
+        self.assertEqual(exportacao["aplicativos_vinculados"], [])
+
+    def test_vinculo_com_caminho_ou_fora_do_padrao_recusa(self):
+        for ruim in (["C:/Windows/System32/cmd.exe"],
+                     ["../cmd.exe"], ["sem-extensao"], [".exe"],
+                     ["ok.exe", 42], "bf4.exe"):
+            dados = mf.montar_exportacao_foco(
+                "X", ["chrome.exe"])
+            dados["aplicativos_vinculados"] = ruim
+            exportacao, erro = self._validar(dados)
+            self.assertIsNone(exportacao, ruim)
+            self.assertIn("Nada foi importado", erro)
+
+    def test_importar_vinculo_guardar_dois_nao_rouba_existente(self):
+        dados = mf.montar_exportacao_foco(
+            "Estudo", ["discord.exe"], [], ["code.exe",
+                                           "novo.exe"])
+        exportacao, erro = self._validar(dados)
+        self.assertIsNone(erro)
+        # Guardar os dois: code.exe ja vinculado ao Estudo meu
+        # continua meu; novo.exe entra para o perfil importado.
+        nome, _p, _d, vinculos = mf.aplicar_importacao(
+            exportacao, self.FOCO, self.PRIO, substituir=False,
+            vinculos_processo={"code.exe": "Estudo"})
+        self.assertEqual(nome, "Estudo (2)")
+        self.assertEqual(vinculos, {"code.exe": "Estudo",
+                                    "novo.exe": "Estudo (2)"})
+        # Substituir: vinculos do perfil trocam pelos do arquivo.
+        nome, _p, _d, vinculos = mf.aplicar_importacao(
+            exportacao, self.FOCO, self.PRIO, substituir=True,
+            vinculos_processo={"code.exe": "Estudo",
+                               "velho.exe": "Estudo",
+                               "bf4.exe": "Battlefield solo"})
+        self.assertEqual(vinculos,
+                         {"bf4.exe": "Battlefield solo",
+                          "code.exe": "Estudo",
+                          "novo.exe": "Estudo"})
 
     def test_arquivos_de_teste_valido_importa_invalido_recusa(self):
         # Conteudo igual ao dos arquivos de teste que ficam
@@ -2475,3 +2591,726 @@ class TestComportamentoJanela(unittest.TestCase):
                 fonte = fh.read().lower()
             trecho = fonte[fonte.find("minimizar fica"):]
             self.assertNotIn("whatsapp", trecho[:2000], nome)
+
+
+class TestAuditoriaConfiguracoes(unittest.TestCase):
+    """Defeitos claros da auditoria de configuracoes que se
+    barram: limpar nao pode ser anulado por copia antiga."""
+
+    def test_limpar_leva_copia_antiga_da_pasta_do_app(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as dados, \
+                tempfile.TemporaryDirectory() as app:
+            for pasta in (dados, app):
+                with open(os.path.join(pasta, "perfis.json"),
+                          "w", encoding="utf-8") as fh:
+                    fh.write("{}")
+            plano = mf.plano_limpeza_dados(dados, app)
+            self.assertIn(os.path.join(dados, "perfis.json"), plano)
+            self.assertIn(os.path.join(app, "perfis.json"), plano)
+            plano = mf.plano_desinstalacao(dados, pasta_app=app)
+            self.assertIn(os.path.join(app, "perfis.json"), plano)
+
+
+class TestValvulaEscape(unittest.TestCase):
+    def _rajada_erro(self, v, chave="x", base=0,
+                     parte="limitador"):
+        evento = None
+        for i in range(5):
+            evento = v.registrar_erro(
+                chave, base + i, impede_vigilancia=True,
+                parte=parte) or evento
+        return evento
+
+    def test_ligada_por_padrao_e_desligada_nao_age(self):
+        self.assertTrue(mf.valvula_ligada({}))
+        self.assertFalse(mf.valvula_ligada(
+            {"valvula_escape_ligada": False}))
+        v = mf.ValvulaEscape(ligada=False)
+        for i in range(60):
+            self.assertIsNone(v.registrar_erro(
+                "x", i, impede_vigilancia=True, parte="vigilancia"))
+        self.assertIsNone(v.conferir_fechamento("desconhecido.exe"))
+
+    def test_erro_ignora_9_e_desliga_na_decima(self):
+        v = mf.ValvulaEscape()
+        for i in range(60):
+            self.assertIsNone(v.registrar_erro(
+                "x", i, impede_vigilancia=False))
+        v = mf.ValvulaEscape()
+        for i in range(4):
+            self.assertIsNone(v.registrar_erro(
+                "x", i * 10, impede_vigilancia=True))
+        evento = v.registrar_erro("x", 40, impede_vigilancia=True)
+        # Primeiro problema: ignorado, nada desliga, aviso depois.
+        self.assertEqual(evento["acao"], "ignorar")
+        self.assertTrue(evento["ignorado"])
+        self.assertEqual(evento["vezes"], 1)
+        self.assertFalse(evento["grave"])
+        self.assertIn("Ignorei", evento["motivo"])
+        # Problemas 2 a 9: continua ignorando.
+        for vez in range(2, 10):
+            evento = self._rajada_erro(v, base=vez * 100)
+            self.assertEqual(evento["acao"], "ignorar")
+            self.assertEqual(evento["vezes"], vez)
+        # Decima vez do mesmo problema: desliga so o limitador.
+        evento = self._rajada_erro(v, base=1000)
+        self.assertEqual(evento["acao"], "limitador")
+        self.assertFalse(evento["ignorado"])
+        self.assertEqual(evento["vezes"], 10)
+        self.assertFalse(evento["grave"])
+        # Conta zerada: problema novo recomeca do 1.
+        evento = self._rajada_erro(v, base=2000)
+        self.assertEqual(evento["vezes"], 1)
+        # Fora da janela nao soma rajada.
+        v2 = mf.ValvulaEscape()
+        for i in range(5):
+            evento = v2.registrar_erro(
+                "x", i * 100, impede_vigilancia=True)
+        self.assertIsNone(evento)
+
+    def test_erro_da_vigilancia_decima_desliga_foco_sem_popup(self):
+        v = mf.ValvulaEscape()
+        for vez in range(1, 10):
+            evento = self._rajada_erro(
+                v, chave="g", base=vez * 100, parte="vigilancia")
+            self.assertEqual(evento["acao"], "ignorar")
+            self.assertFalse(evento["grave"])
+        evento = self._rajada_erro(
+            v, chave="g", base=1000, parte="vigilancia")
+        self.assertEqual(evento["acao"], "foco")
+        self.assertFalse(evento["grave"])
+
+    def test_erro_do_fundo_decima_desliga_afinidade_e_disco(self):
+        v = mf.ValvulaEscape()
+        for vez in range(1, 11):
+            evento = self._rajada_erro(
+                v, chave="fundo:x", base=vez * 100, parte="fundo")
+        self.assertEqual(evento["acao"], "fundo")
+        self.assertIn("poucos núcleos", evento["motivo"])
+
+    def test_problemas_diferentes_nao_somam(self):
+        v = mf.ValvulaEscape()
+        for vez in range(9):
+            self._rajada_erro(v, chave="a", base=vez * 100)
+        evento = self._rajada_erro(v, chave="b", base=1000)
+        self.assertEqual(evento["vezes"], 1)
+        self.assertEqual(evento["acao"], "ignorar")
+
+    def test_renascendo_ignora_9_desiste_na_decima(self):
+        v = mf.ValvulaEscape()
+        evento = None
+        for rajada in range(10):
+            for i in range(4):
+                self.assertIsNone(v.registrar_renascimento(
+                    "node.exe", rajada * 100 + i * 10))
+            evento = v.registrar_renascimento(
+                "node.exe", rajada * 100 + 40)
+            if rajada < 9:
+                self.assertEqual(evento["acao"], "ignorar")
+                self.assertEqual(evento["vezes"], rajada + 1)
+        self.assertEqual(evento["acao"], "desistir")
+        self.assertEqual(evento["vezes"], 10)
+        self.assertFalse(evento["grave"])
+
+    def test_recusa_so_mais_da_metade_e_decima_desliga(self):
+        v = mf.ValvulaEscape()
+        self.assertIsNone(v.registrar_recusas_teto(1, 4))
+        self.assertIsNone(v.registrar_recusas_teto(2, 4))
+        self.assertIsNone(v.registrar_recusas_teto(0, 0))
+        # Recusa isolada e normal: 1 de 1 e 2 de 2 nao contam.
+        self.assertIsNone(v.registrar_recusas_teto(1, 1))
+        self.assertIsNone(v.registrar_recusas_teto(2, 2))
+        for vez in range(1, 10):
+            evento = v.registrar_recusas_teto(3, 4)
+            self.assertEqual(evento["acao"], "ignorar")
+            self.assertEqual(evento["vezes"], vez)
+            # Mesmo episodio persistente nao conta de novo a
+            # cada ciclo: so episodio novo soma.
+            self.assertIsNone(v.registrar_recusas_teto(3, 4))
+            self.assertIsNone(v.registrar_recusas_teto(0, 4))
+        evento = v.registrar_recusas_teto(3, 4)
+        self.assertEqual(evento["acao"], "limitador")
+        self.assertEqual(evento["vezes"], 10)
+
+    def test_cpu_propria_janela_10_de_30_desliga_na_hora(self):
+        # Desenho do Josue: ligou o foco, espera 1 minuto,
+        # verifica 30 segundos a cada segundo; 10 de 30 acima
+        # do limite desliga na hora, sem 10 problemas ignorados.
+        v = mf.ValvulaEscape()
+        self.assertIsNone(v.registrar_cpu_propria(50, 0))
+        self.assertIsNone(v.registrar_cpu_propria(50, 59))
+        for segundo in range(9):
+            self.assertIsNone(
+                v.registrar_cpu_propria(15, 60 + segundo))
+        evento = v.registrar_cpu_propria(15, 69)
+        self.assertEqual(evento["acao"], "foco")
+        self.assertTrue(evento["grave"])
+        self.assertFalse(evento["ignorado"])
+        self.assertEqual(evento["vezes"], 10)
+        self.assertIn("10 de 10 verificações", evento["motivo"])
+        # Janela com 9 de 30 nao desliga; espera 1 minuto e a
+        # janela seguinte comeca limpa.
+        v2 = mf.ValvulaEscape()
+        v2.registrar_cpu_propria(5, 0)
+        for segundo in range(30):
+            uso = 15 if segundo < 9 else 2
+            self.assertIsNone(
+                v2.registrar_cpu_propria(uso, 60 + segundo))
+        self.assertIsNone(v2.registrar_cpu_propria(50, 120))
+        self.assertIsNone(v2.registrar_cpu_propria(50, 149))
+        for segundo in range(9):
+            self.assertIsNone(
+                v2.registrar_cpu_propria(15, 150 + segundo))
+        self.assertEqual(
+            v2.registrar_cpu_propria(15, 159)["acao"], "foco")
+        # Amostra mais rapida que 1 por segundo nao conta duas.
+        v3 = mf.ValvulaEscape()
+        v3.registrar_cpu_propria(15, 0)
+        for fracao in range(40):
+            evento = v3.registrar_cpu_propria(
+                15, 60 + fracao * 0.25)
+        self.assertIsNone(evento)
+        # Limite escolhido vale; faixa sensata 1 a 50, padrao 10.
+        v4 = mf.ValvulaEscape(limite_cpu_percent=20)
+        v4.registrar_cpu_propria(15, 0)
+        for segundo in range(30):
+            self.assertIsNone(
+                v4.registrar_cpu_propria(15, 60 + segundo))
+        self.assertEqual(mf.valvula_cpu_percent({}), 10.0)
+        self.assertEqual(mf.valvula_cpu_percent(
+            {"valvula_cpu_propria_percent": "7,5"}), 7.5)
+        self.assertEqual(mf.clamp_valvula_cpu_percent(0), 1.0)
+        self.assertEqual(mf.clamp_valvula_cpu_percent(99), 50.0)
+        self.assertEqual(mf.clamp_valvula_cpu_percent("x"), 10.0)
+        # Desligada, janela nenhuma age.
+        v5 = mf.ValvulaEscape(ligada=False)
+        for quando in (0, 60, 61, 200):
+            self.assertIsNone(v5.registrar_cpu_propria(90, quando))
+
+    def test_fechamento_fora_da_lista_ignora_9_decima_desliga(self):
+        v = mf.ValvulaEscape()
+        self.assertIsNone(v.conferir_fechamento("chrome.exe"))
+        self.assertIsNone(v.conferir_fechamento("webview2:claude.exe"))
+        for vez in range(1, 10):
+            evento = v.conferir_fechamento("jogo-novo.exe")
+            self.assertEqual(evento["acao"], "ignorar")
+            self.assertTrue(evento["ignorado"])
+            self.assertEqual(evento["vezes"], vez)
+            self.assertIn("jogo-novo.exe", evento["motivo"])
+            self.assertIn("Não fechei", evento["motivo"])
+        evento = v.conferir_fechamento("jogo-novo.exe")
+        self.assertEqual(evento["acao"], "tudo")
+        self.assertEqual(evento["vezes"], 10)
+        self.assertFalse(evento["grave"])
+        self.assertFalse(mf.pode_fechar_pela_valvula("explorer.exe"))
+
+    def test_registro_linhas(self):
+        self.assertIn("nunca precisou",
+                      mf.linhas_registro_valvula([])[0])
+        linhas = mf.linhas_registro_valvula(
+            [{"quando": 0, "motivo": "ignorei o problema"}])
+        self.assertIn("ignorei o problema", linhas[0])
+
+
+class TestVinculoProcesso(unittest.TestCase):
+    def test_normaliza_e_recusa_caminho_e_perfil_sumido(self):
+        vinculos = mf.normalizar_vinculos_processo(
+            {"BF4.EXE": "Battlefield solo",
+             "C:/jogos/x.exe": "Battlefield solo",
+             "y.exe": "Perfil que nao existe",
+             "semextensao": "Battlefield solo"},
+            ["Battlefield solo"])
+        self.assertEqual(vinculos, {"bf4.exe": "Battlefield solo"})
+
+    def test_pergunta_toda_vez_que_abrir(self):
+        vinculos = {"bf4.exe": "Battlefield solo"}
+        # Primeira foto: ja estava aberto, nao oferece.
+        self.assertEqual(mf.vinculos_que_abriram(
+            None, {"bf4.exe"}, vinculos), [])
+        self.assertEqual(mf.vinculos_que_abriram(
+            set(), {"bf4.exe"}, vinculos),
+            [("bf4.exe", "Battlefield solo")])
+        # Continuou aberto: nao repete. Fechou e abriu: pergunta.
+        self.assertEqual(mf.vinculos_que_abriram(
+            {"bf4.exe"}, {"bf4.exe"}, vinculos), [])
+        self.assertEqual(mf.vinculos_que_abriram(
+            set(), {"bf4.exe"}, vinculos),
+            [("bf4.exe", "Battlefield solo")])
+
+    def test_prioridade_ligada_vem_junto(self):
+        dados = {"profiles": {"Jogo": {}, "Estudo": {}},
+                 "links": {"Battlefield solo": ["Jogo", "Sumido"]}}
+        self.assertEqual(
+            mf.prioridades_ligadas_ao_perfil(
+                dados, "Battlefield solo"), ["Jogo"])
+
+
+class TestAfinidadeDisco(unittest.TestCase):
+    def test_opcoes_pelos_nucleos_reais(self):
+        self.assertEqual(mf.opcoes_nucleos_fundo(8),
+                         [1, 2, 3, 4, 5, 6, 7])
+        self.assertEqual(mf.opcoes_nucleos_fundo(1), [1])
+        self.assertEqual(mf.clamp_nucleos_fundo(99, 8), 7)
+        self.assertEqual(mf.clamp_nucleos_fundo(0, 8), 1)
+        self.assertEqual(mf.clamp_nucleos_fundo("x", 8), 2)
+
+    def test_mascara_nunca_ocupa_tudo_nem_inventa(self):
+        # 8 fisicos, 16 logicos, 2 nucleos de fundo = 4 logicos.
+        mascara = mf.mascara_nucleos_fundo(2, 8, 16)
+        self.assertEqual(bin(mascara).count("1"), 4)
+        self.assertEqual(mascara, 0b1111 << 12)
+        mascara = mf.mascara_nucleos_fundo(7, 8, 16)
+        self.assertLess(bin(mascara).count("1"), 16)
+        self.assertEqual(mf.mascara_nucleos_fundo(2, 1, 1), 1)
+
+
+class TestAssistenteInicial(unittest.TestCase):
+    def test_instalacao_pura_ve_tudo(self):
+        etapas = mf.etapas_assistente(None, instalacao_pura=True)
+        self.assertEqual(len(etapas), len(mf.ETAPAS_ASSISTENTE))
+
+    def test_atualizacao_ve_so_o_que_mudou(self):
+        etapas = mf.etapas_assistente("1.13.0.0")
+        chaves = [e["chave"] for e in etapas]
+        self.assertEqual(
+            chaves,
+            ["vinculo_processo", "vinculo_prioridade",
+             "afinidade", "prioridade_disco",
+             "valvula_ligar", "valvula_protecoes",
+             "valvula_fechamento", "valvula_registro"])
+
+    def test_ja_viu_tudo_nao_incomoda(self):
+        self.assertEqual(mf.etapas_assistente("1.14.0.0"), [])
+        self.assertEqual(mf.etapas_assistente("9.0.0.0"), [])
+
+    def test_versao_guardada_nao_repete(self):
+        etapas = mf.etapas_assistente("1.13.0.0")
+        # Build ainda na versao antiga apresentando recurso da
+        # proxima nao grava versao futura: a apresentacao de
+        # verdade acontece quando a versao nova sair.
+        guardada = mf.versao_apresentada_apos(
+            etapas, versao_atual="1.13.0.0")
+        self.assertEqual(guardada, "1.13.0.0")
+        guardada = mf.versao_apresentada_apos(
+            etapas, versao_atual="1.14.0.0")
+        self.assertEqual(mf.etapas_assistente(guardada), [])
+
+
+class TestAssistenteDentroDaJanela(unittest.TestCase):
+    """Pedido do Josue: assistente dentro da propria janela, na
+    frente do aplicativo, nunca janela separada nem aba nova."""
+
+    def test_sem_janela_separada(self):
+        import inspect
+        fonte = inspect.getsource(mf.ModoFoco._abrir_assistente)
+        self.assertNotIn("Toplevel", fonte)
+        # Painel filho da janela principal, sobre as abas.
+        self.assertIn("tk.Frame(\n            self,", fonte)
+        self.assertIn("painel.place(", fonte)
+        self.assertIn("painel.lift()", fonte)
+
+    def test_botoes_e_comportamento_mantidos(self):
+        import inspect
+        fonte = inspect.getsource(mf.ModoFoco._abrir_assistente)
+        for texto in ("Pular assistente", "Pular etapa",
+                      "Continuar", "Concluir",
+                      "assistente_versao_apresentada",
+                      "self.notebook.select(aba)"):
+            self.assertIn(texto, fonte)
+
+    def test_toda_etapa_mostra_uma_aba_que_existe(self):
+        abas = {"Foco", "Prioridade", "Limitador de CPU",
+                "Válvula de escape", "Configurações",
+                "Novidades", "Ajuda"}
+        for etapa in mf.ETAPAS_ASSISTENTE:
+            self.assertIn(etapa["aba"], abas, etapa["chave"])
+            self.assertTrue(etapa["titulo"].strip())
+            self.assertTrue(etapa["texto"].strip())
+
+
+class TestAtalhoDentroDaJanela(unittest.TestCase):
+    """Pedido do Josue: pergunta do atalho tambem dentro da
+    propria janela, igual ao assistente, um de cada vez."""
+
+    def test_sem_janela_separada(self):
+        import inspect
+        fonte = inspect.getsource(mf.ModoFoco.ask_shortcut)
+        self.assertNotIn("Toplevel", fonte)
+        self.assertIn("tk.Frame(\n            self,", fonte)
+        self.assertIn("painel.place(", fonte)
+        self.assertIn("painel.lift()", fonte)
+
+    def test_botoes_e_comportamento_mantidos(self):
+        import inspect
+        fonte = inspect.getsource(mf.ModoFoco.ask_shortcut)
+        for texto in ('"Sim"', '"Não"',
+                      '"Não perguntar novamente"',
+                      "Área de Trabalho"):
+            self.assertIn(texto, fonte)
+        resposta = inspect.getsource(mf.ModoFoco._resposta_atalho)
+        self.assertIn("nao_perguntar_atalho", resposta)
+        self.assertIn("write_shortcut", resposta)
+
+    def test_um_de_cada_vez_assistente_primeiro(self):
+        import inspect
+        abertura = inspect.getsource(mf.ModoFoco.__init__)
+        self.assertLess(
+            abertura.index("_assistente_inicial_se_preciso"),
+            abertura.index("offer_desktop_shortcut"))
+        atalho = inspect.getsource(mf.ModoFoco.ask_shortcut)
+        self.assertIn("_fila_paineis_internos", atalho)
+        self.assertIn("_proximo_painel_interno", atalho)
+        assistente = inspect.getsource(mf.ModoFoco._abrir_assistente)
+        self.assertIn("_fila_paineis_internos", assistente)
+        self.assertIn("_proximo_painel_interno", assistente)
+
+
+class TestAssistenteItemPorItem(unittest.TestCase):
+    """Desenho do Josue: Continuar explica a proxima coisa da
+    mesma aba, um item por vez; Pular etapa pula a aba inteira;
+    Pular assistente encerra tudo."""
+
+    def test_continuar_avanca_item_dentro_da_aba(self):
+        itens = mf.etapas_assistente(None, instalacao_pura=True)
+        destino = mf.proximo_item_assistente(itens, 0)
+        self.assertEqual(destino, 1)
+        self.assertEqual(itens[destino]["aba"], itens[0]["aba"])
+        self.assertNotEqual(itens[destino]["chave"],
+                            itens[0]["chave"])
+        # Ultimo item: Continuar conclui.
+        self.assertIsNone(
+            mf.proximo_item_assistente(itens, len(itens) - 1))
+
+    def test_pular_etapa_salta_a_aba_inteira(self):
+        itens = mf.etapas_assistente(None, instalacao_pura=True)
+        destino = mf.pular_aba_assistente(itens, 0)
+        self.assertEqual(itens[0]["aba"], "Foco")
+        self.assertEqual(itens[destino]["aba"], "Prioridade")
+        # Pulou todos os itens da Foco de uma vez.
+        self.assertEqual(
+            destino,
+            sum(1 for i in itens if i["aba"] == "Foco"))
+        # Na ultima aba, pular encerra.
+        self.assertIsNone(
+            mf.pular_aba_assistente(itens, len(itens) - 1))
+
+    def test_pular_na_atualizacao_tambem_salta_a_aba(self):
+        itens = mf.etapas_assistente("1.13.0.0")
+        destino = mf.pular_aba_assistente(itens, 0)
+        self.assertEqual(itens[destino]["aba"],
+                         "Limitador de CPU")
+        destino = mf.pular_aba_assistente(itens, destino)
+        self.assertEqual(itens[destino]["aba"],
+                         "Válvula de escape")
+        self.assertIsNone(mf.pular_aba_assistente(itens, destino))
+
+    def test_posicao_na_aba(self):
+        itens = mf.etapas_assistente(None, instalacao_pura=True)
+        posicao, total = mf.posicao_na_aba_assistente(itens, 0)
+        self.assertEqual(posicao, 1)
+        self.assertEqual(
+            total, sum(1 for i in itens if i["aba"] == "Foco"))
+        self.assertGreaterEqual(total, 5)
+
+    def test_cobre_todas_as_abas_e_pecas_novas(self):
+        itens = mf.etapas_assistente(None, instalacao_pura=True)
+        self.assertEqual(
+            {i["aba"] for i in itens},
+            {"Foco", "Prioridade", "Limitador de CPU",
+             "Válvula de escape", "Configurações",
+             "Novidades", "Ajuda"})
+        chaves = {i["chave"] for i in itens}
+        for chave in ("vinculo_processo", "vinculo_prioridade",
+                      "afinidade", "prioridade_disco",
+                      "valvula_ligar", "valvula_fechamento",
+                      "foco_ativar", "config_limpar_desinstalar"):
+            self.assertIn(chave, chaves)
+        # Itens da mesma aba vem juntos: pular a aba nao volta
+        # para ela depois.
+        vistas = []
+        for item in itens:
+            if not vistas or vistas[-1] != item["aba"]:
+                self.assertNotIn(item["aba"], vistas)
+                vistas.append(item["aba"])
+
+    def test_botoes_ligados_na_navegacao_certa(self):
+        import inspect
+        fonte = inspect.getsource(mf.ModoFoco._abrir_assistente)
+        self.assertIn("proximo_item_assistente", fonte)
+        self.assertIn("pular_aba_assistente", fonte)
+        self.assertIn(
+            'pular_etapa = botao("Pular etapa", pular_aba)', fonte)
+        self.assertIn(
+            'pular_tudo = botao("Pular assistente", encerrar)',
+            fonte)
+
+
+class TestArquivosDeTesteManuais(unittest.TestCase):
+    """Testes manuais do Josue: arquivo unico, fora da
+    instalacao, sem tocar em dado real."""
+
+    def _fonte(self, nome):
+        caminho = os.path.join(ROOT, nome)
+        self.assertTrue(os.path.exists(caminho), nome)
+        with open(caminho, encoding="utf-8") as fh:
+            return fh.read()
+
+    def test_teste_assistente_isolado(self):
+        fonte = self._fonte("teste-assistente-inicial.pyw")
+        self.assertIn("APPDATA", fonte)
+        self.assertIn("mkdtemp", fonte)
+        for texto in ("Pular etapa", "Pular assistente",
+                      "Continuar", "Reapresentar tudo",
+                      "proximo_item_assistente",
+                      "pular_aba_assistente"):
+            self.assertIn(texto, fonte)
+
+    def test_teste_valvula_e_disco_completo(self):
+        fonte = self._fonte("teste-valvula-e-disco.pyw")
+        self.assertIn("APPDATA", fonte)
+        for texto in ("ValvulaEscape", "registrar_erro",
+                      "registrar_renascimento",
+                      "registrar_recusas_teto",
+                      "registrar_cpu_propria",
+                      "conferir_fechamento",
+                      "prioridade_disco_atual",
+                      "definir_prioridade_disco",
+                      "SIMULADO", "PASSOU", "NÃO PASSOU",
+                      "teste-valvula-e-disco.txt", "startfile",
+                      "matar_filhos"):
+            self.assertIn(texto, fonte)
+
+    def test_workflow_barra_arquivos_de_teste(self):
+        caminho = os.path.join(ROOT, "ci-cd", "release.yml")
+        with open(caminho, encoding="utf-8") as fh:
+            workflow = fh.read()
+        for nome in ("teste-limitador", "teste-perfil",
+                     "teste-assistente", "teste-valvula"):
+            self.assertIn(nome, workflow)
+
+
+class TestGanchoTesteValvulaReal(unittest.TestCase):
+    """Gancho do teste real: so com o arquivo de teste ao lado,
+    comando fresco de lista fechada, restaurar limitado."""
+
+    def _comando(self, **extra):
+        dados = {"magia": mf.TESTE_VALVULA_MAGIA,
+                 "acao": "erro_limitador",
+                 "nonce": "12345678abcdef", "quando": 1000.0}
+        dados.update(extra)
+        return dados
+
+    def test_so_acorda_com_arquivo_de_teste_ao_lado(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as pasta:
+            self.assertFalse(
+                mf.gancho_teste_valvula_ativo(pasta))
+            with open(os.path.join(
+                    pasta, mf.TESTE_VALVULA_ARQUIVO), "w") as fh:
+                fh.write("teste")
+            self.assertTrue(mf.gancho_teste_valvula_ativo(pasta))
+
+    def test_comando_valido_e_recusas(self):
+        self.assertEqual(
+            mf.validar_comando_teste_valvula(self._comando(), 1010),
+            "erro_limitador")
+        for ruim in (self._comando(magia="outra"),
+                     self._comando(acao="apagar_tudo"),
+                     self._comando(nonce="curto"),
+                     self._comando(quando=0),
+                     self._comando(quando="ontem"),
+                     None, "texto"):
+            self.assertIsNone(
+                mf.validar_comando_teste_valvula(ruim, 1010), ruim)
+
+    def test_restaurar_so_tres_chaves_e_registro_limitado(self):
+        bom = {"config_restaurar": {
+                   "limitador_cpu_ligado": True,
+                   "prioridade_disco_ligada": False,
+                   "valvula_escape_ligada": True},
+               "registro_antes": [{"quando": 1, "tipo": "x",
+                                   "motivo": "m", "grave": True}],
+               "pendentes_antes": ["aviso"]}
+        limpo = mf.restaurar_config_teste_valido(bom)
+        self.assertTrue(limpo["config"]["limitador_cpu_ligado"])
+        self.assertEqual(limpo["pendentes"], ["aviso"])
+        for ruim in ({}, {"config_restaurar": {
+                          "limitador_cpu_ligado": "sim"}},
+                     dict(bom, registro_antes=[{}] * 51),
+                     dict(bom, pendentes_antes=["x"] * 11)):
+            self.assertIsNone(
+                mf.restaurar_config_teste_valido(ruim), ruim)
+
+    def test_arquivo_de_teste_real_completo(self):
+        caminho = os.path.join(ROOT, "teste-valvula-real.pyw")
+        self.assertTrue(os.path.exists(caminho))
+        with open(caminho, encoding="utf-8") as fh:
+            fonte = fh.read()
+        for texto in ("askokcancel", "erro_limitador",
+                      "erro_vigilancia", "fechamento_fora",
+                      "restaurar_config", "prioridade_disco_atual",
+                      "teste-valvula-real.txt", "startfile",
+                      "matar_filho", "PASSOU", "NÃO PASSOU"):
+            self.assertIn(texto, fonte)
+
+
+class TestTesteUmClique(unittest.TestCase):
+    """Um clique: snapshot limitado, gancho acorda com o
+    arquivo novo e o arquivo faz tudo sozinho."""
+
+    def test_gancho_acorda_com_arquivo_um_clique(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as pasta:
+            self.assertFalse(
+                mf.gancho_teste_valvula_ativo(pasta))
+            with open(os.path.join(
+                    pasta, mf.TESTE_UM_CLIQUE_ARQUIVO), "w") as fh:
+                fh.write("teste")
+            self.assertTrue(mf.gancho_teste_valvula_ativo(pasta))
+
+    def test_acoes_novas_na_lista_fechada(self):
+        for acao in ("preparar_teste", "religar_teste",
+                     "desativar_teste", "restaurar_tudo"):
+            dados = {"magia": mf.TESTE_VALVULA_MAGIA,
+                     "acao": acao, "nonce": "12345678abcdef",
+                     "quando": 1000.0}
+            self.assertEqual(
+                mf.validar_comando_teste_valvula(dados, 1010),
+                acao)
+
+    def test_snapshot_so_chaves_da_lista(self):
+        bom = {"config_antes": {
+                   "limitador_cpu_ligado": True,
+                   "limitador_cpu_percent": 6.2,
+                   "limitador_cpu_opcao": "Personalizado",
+                   "perfil_foco_selecionado": None},
+               "registro_antes": [], "pendentes_antes": [],
+               "perfil_antes": "Estudo"}
+        limpo = mf.config_teste_um_clique_valida(bom)
+        self.assertTrue(limpo["config"]["limitador_cpu_ligado"])
+        self.assertIsNone(
+            limpo["config"]["perfil_foco_selecionado"])
+        self.assertEqual(limpo["perfil"], "Estudo")
+        for ruim in (
+                {},
+                {"config_antes": {
+                    "limitador_cpu_ligado": "sim"},
+                 "registro_antes": [], "pendentes_antes": []},
+                {"config_antes": {
+                    "limitador_cpu_percent": 99999},
+                 "registro_antes": [], "pendentes_antes": []},
+                dict(bom, registro_antes=[{}] * 51),
+                dict(bom, perfil_antes="x" * 201)):
+            self.assertIsNone(
+                mf.config_teste_um_clique_valida(ruim), ruim)
+
+    def test_arquivo_um_clique_completo(self):
+        caminho = os.path.join(ROOT, "teste-tudo-um-clique.pyw")
+        self.assertTrue(os.path.exists(caminho))
+        with open(caminho, encoding="utf-8") as fh:
+            fonte = fh.read()
+        for texto in ("preparar_teste", "religar_teste",
+                      "desativar_teste", "restaurar_tudo",
+                      "erro_limitador", "erro_vigilancia",
+                      "fechamento_fora", "cpu_propria",
+                      "prioridade_disco_atual",
+                      "teste-tudo-um-clique.txt", "startfile",
+                      "matar_filho", "PASSOU", "NÃO PASSOU",
+                      "garantir_aplicativo",
+                      "restaurar_pendente_antigo"):
+            self.assertIn(texto, fonte)
+        # Um clique de verdade: nenhum dialogo pedindo
+        # confirmacao item a item.
+        self.assertNotIn("askokcancel", fonte)
+        self.assertNotIn("askyesno", fonte)
+
+    def test_abertura_adiada_so_com_marca_e_arquivo(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as pasta:
+            ambiente = {mf.TESTE_UM_CLIQUE_AMBIENTE: "1"}
+            # Marca sozinha nao adia assistente de ninguem.
+            self.assertFalse(mf.teste_um_clique_adiar_abertura(
+                ambiente, pasta))
+            with open(os.path.join(
+                    pasta, mf.TESTE_UM_CLIQUE_ARQUIVO), "w") as fh:
+                fh.write("teste")
+            self.assertTrue(mf.teste_um_clique_adiar_abertura(
+                ambiente, pasta))
+            self.assertFalse(mf.teste_um_clique_adiar_abertura(
+                {}, pasta))
+
+    def test_assistente_pendente_adiado_sem_gravar(self):
+        # Cenario da Jolyne: instalacao com assistente
+        # pendente, teste abre e nao pode ficar parado nele
+        # nem gravar versao apresentada.
+        app = types.SimpleNamespace(
+            _abertura_adiada_teste=True,
+            _assistente_adiado_teste=False,
+            focus_active=False, config={},
+            _instalacao_pura=True)
+        mf.ModoFoco._assistente_inicial_se_preciso(app)
+        self.assertTrue(app._assistente_adiado_teste)
+        self.assertNotIn("assistente_versao_apresentada",
+                         app.config)
+
+    def test_cartao_aberto_sai_sem_responder_e_volta_depois(self):
+        fechados = []
+        agendados = []
+        app = types.SimpleNamespace(
+            _abertura_adiada_teste=False,
+            _fila_paineis_internos=[lambda: None],
+            _painel_assistente=object(),
+            _painel_atalho=object(),
+            _assistente_adiado_teste=False,
+            _atalho_adiado_teste=False,
+            _copias_adiadas_teste=False,
+            _pendentes_adiados_teste=False,
+            _aviso_pasta_adiado_teste=False,
+            _atualizacao_adiada_teste=None,
+            _fechar_assistente_sem_gravar=lambda: fechados.append(
+                "assistente"),
+            _fechar_atalho_sem_responder=lambda: fechados.append(
+                "atalho"),
+            write_log=lambda _texto: None,
+            after=lambda atraso, funcao, *args: agendados.append(
+                (atraso, funcao)))
+        # Os fechadores de verdade limpam os paineis; aqui o
+        # registro da chamada e a prova do caminho.
+        mf.ModoFoco._adiar_cartoes_abertura_teste(app)
+        self.assertTrue(app._abertura_adiada_teste)
+        self.assertEqual(fechados, ["assistente", "atalho"])
+        self.assertEqual(app._fila_paineis_internos, [])
+        self.assertTrue(app._assistente_adiado_teste)
+        self.assertTrue(app._atalho_adiado_teste)
+        app._assistente_inicial_se_preciso = lambda: None
+        app.offer_desktop_shortcut = lambda: None
+        app._oferecer_limpeza_copias_antigas = lambda: None
+        app._mostrar_pendentes_valvula = lambda: None
+        app.offer_update = lambda *args: None
+        app._proxima_oferta_vinculo = lambda: None
+        mf.ModoFoco._liberar_cartoes_abertura_teste(app)
+        self.assertFalse(app._abertura_adiada_teste)
+        funcoes = [funcao for _atraso, funcao in agendados]
+        self.assertIn(app._assistente_inicial_se_preciso, funcoes)
+        self.assertIn(app.offer_desktop_shortcut, funcoes)
+
+    def test_filho_recebe_appdata_real_e_espera_declarada(self):
+        caminho = os.path.join(ROOT, "teste-tudo-um-clique.pyw")
+        with open(caminho, encoding="utf-8") as fh:
+            fonte = fh.read()
+        # Causa raiz do defeito: o filho herdava o APPDATA
+        # simulado do teste, abria como instalacao nova, parava
+        # no assistente e o gancho lia outra pasta.
+        self.assertIn('ambiente["APPDATA"] = _APPDATA_REAL',
+                      fonte)
+        self.assertIn(
+            "ambiente[mf.TESTE_UM_CLIQUE_AMBIENTE] = \"1\"",
+            fonte)
+        self.assertIn("env=ambiente", fonte)
+        self.assertIn('"um_clique": True', fonte)
+        self.assertIn('"liberar_abertura"', fonte)
+        # Espera maior e declarada, nao desistir calado.
+        self.assertIn("120,", fonte)
+        self.assertIn("Ainda esperando", fonte)
+        self.assertIn("processo=processo", fonte)

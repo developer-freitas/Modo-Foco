@@ -18,7 +18,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-VERSION = "1.13.0.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
+VERSION = "1.14.0.0"  # MAJOR.MINOR.PATCH.BUILD; BUILD entra no CI
 UPDATE_API = "https://api.github.com/repos/developer-freitas/Modo-Foco/releases?per_page=20"
 
 if getattr(sys, "frozen", False):
@@ -350,7 +350,7 @@ def plano_remocao_completa(pasta_dados, apagar_dados=False,
     return plano
 
 
-def plano_limpeza_dados(pasta_dados):
+def plano_limpeza_dados(pasta_dados, pasta_app=None):
     """O que o botao Limpar pode mandar para a Lixeira.
 
     So os arquivos de dado conhecidos dentro da pasta de
@@ -361,17 +361,27 @@ def plano_limpeza_dados(pasta_dados):
         return []
     pasta_dados = os.path.abspath(pasta_dados)
     plano = []
-    for nome in ARQUIVOS_DADOS:
-        caminho = os.path.join(pasta_dados, nome)
-        if os.path.exists(caminho) and caminho not in plano:
-            plano.append(caminho)
+    pastas = [pasta_dados]
+    if pasta_app and os.path.abspath(pasta_app) != pasta_dados:
+        # Copia antiga na pasta do aplicativo migraria de volta
+        # na proxima abertura e anularia o "como novo".
+        pastas.append(os.path.abspath(pasta_app))
+    for pasta in pastas:
+        for nome in ARQUIVOS_DADOS:
+            caminho = os.path.join(pasta, nome)
+            if os.path.exists(caminho) and caminho not in plano:
+                plano.append(caminho)
     return plano
 
 
-def plano_desinstalacao(pasta_dados, atalhos=()):
+def plano_desinstalacao(pasta_dados, atalhos=(), pasta_app=None):
     """Desinstalar de verdade: pecas, atalhos e todos os dados."""
-    return plano_remocao_completa(
+    plano = plano_remocao_completa(
         pasta_dados, apagar_dados=True, atalhos=atalhos)
+    for caminho in plano_limpeza_dados(pasta_dados, pasta_app):
+        if caminho not in plano:
+            plano.append(caminho)
+    return plano
 
 
 def executavel_para_desinstalar(caminho):
@@ -593,6 +603,7 @@ FUNCOES_CTYPES = {
         "QueryFullProcessImageNameW", "ProcessIdToSessionId",
         "LocalFree", "GetLogicalProcessorInformationEx",
         "TerminateProcess", "SetPriorityClass", "GlobalMemoryStatusEx",
+        "GetProcessAffinityMask", "SetProcessAffinityMask",
         "GetModuleHandleW", "Process32FirstW", "Process32NextW",
         "GetLastError",
     ),
@@ -611,7 +622,8 @@ FUNCOES_CTYPES = {
         "PostMessageW",
     ),
     "psapi": ("GetProcessMemoryInfo",),
-    "ntdll": ("NtQueryInformationProcess",),
+    "ntdll": ("NtQueryInformationProcess",
+              "NtSetInformationProcess"),
     "shell32": ("Shell_NotifyIconW", "SHFileOperationW"),
     "version": (
         "GetFileVersionInfoSizeW", "GetFileVersionInfoW",
@@ -677,6 +689,11 @@ def _configurar_assinaturas():
                 [ponteiro, wt.UINT], wt.BOOL)
     _assinatura(kernel32, "SetPriorityClass",
                 [ponteiro, wt.DWORD], wt.BOOL)
+    _assinatura(kernel32, "GetProcessAffinityMask",
+                [ponteiro, ctypes.POINTER(ctypes.c_size_t),
+                 ctypes.POINTER(ctypes.c_size_t)], wt.BOOL)
+    _assinatura(kernel32, "SetProcessAffinityMask",
+                [ponteiro, ctypes.c_size_t], wt.BOOL)
     _assinatura(kernel32, "GlobalMemoryStatusEx", [ponteiro], wt.BOOL)
     _assinatura(kernel32, "GetModuleHandleW", [wt.LPCWSTR], ponteiro)
     _assinatura(kernel32, "Process32FirstW",
@@ -698,6 +715,9 @@ def _configurar_assinaturas():
     _assinatura(ntdll, "NtQueryInformationProcess",
                 [ponteiro, ctypes.c_int, ponteiro, wt.ULONG,
                  ctypes.POINTER(wt.ULONG)], ctypes.c_long)
+    _assinatura(ntdll, "NtSetInformationProcess",
+                [ponteiro, ctypes.c_int, ponteiro, wt.ULONG],
+                ctypes.c_long)
     _assinatura(shell32, "Shell_NotifyIconW",
                 [wt.DWORD, ponteiro], wt.BOOL)
     _assinatura(shell32, "SHFileOperationW",
@@ -883,7 +903,7 @@ def linked_levels(data, focus_profile):
 # com o motivo, sem importar metade.
 FORMATO_PERFIL = "modo-foco-perfil"
 FORMATO_PERFIS = "modo-foco-perfis"
-VERSAO_FORMATO_PERFIL = 1
+VERSAO_FORMATO_PERFIL = 2
 # Aplicativo que pode entrar num perfil: o conhecido da lista
 # fechada mais os ajudantes/dependencias que o proprio aplicativo
 # marca junto (leagueclientux.exe e afins). Fora disso, nao entra:
@@ -913,9 +933,27 @@ def _aplicativos_exportaveis(aplicativos):
     return sorted(vistos)
 
 
+def _aplicativos_vinculados_exportaveis(aplicativos):
+    """Vinculos de processo exportaveis: nome simples de .exe,
+    sem caminho, minusculo, sem repetir, ordenado. Aplicativo
+    vinculado pode ser jogo novo fora da lista conhecida: quem
+    manda e o vinculo que a pessoa fez, nao a lista fechada."""
+    vistos = []
+    for nome in aplicativos or []:
+        nome = str(nome).strip().lower()
+        if (len(nome) > 4 and nome.endswith(".exe")
+                and "/" not in nome and "\\" not in nome
+                and ":" not in nome and nome not in vistos):
+            vistos.append(nome)
+    return sorted(vistos)
+
+
 def montar_exportacao_foco(nome, aplicativos,
-                           prioridades_vinculadas=()):
-    """Arquivo de perfil de foco pronto para salvar e mandar."""
+                           prioridades_vinculadas=(),
+                           aplicativos_vinculados=()):
+    """Arquivo de perfil de foco pronto para salvar e mandar,
+    com os vinculos de processo dele junto: o amigo importa e
+    o aplicativo vinculado ja oferece este perfil ao abrir."""
     return {
         "formato": FORMATO_PERFIL,
         "versao_formato": VERSAO_FORMATO_PERFIL,
@@ -924,6 +962,9 @@ def montar_exportacao_foco(nome, aplicativos,
         "aplicativos": _aplicativos_exportaveis(aplicativos),
         "prioridades_vinculadas": [str(p)
                                    for p in prioridades_vinculadas],
+        "aplicativos_vinculados":
+            _aplicativos_vinculados_exportaveis(
+                aplicativos_vinculados),
     }
 
 
@@ -955,13 +996,18 @@ def montar_exportacao_perfis(exportacoes):
 
 
 def montar_exportacao_de_perfil(tipo, nome, perfis_foco,
-                                dados_prioridade):
-    """Exportacao de um perfil salvo, de foco ou de prioridade."""
+                                dados_prioridade,
+                                vinculos_processo=None):
+    """Exportacao de um perfil salvo, de foco ou de prioridade.
+    Perfil de foco leva junto os aplicativos vinculados a ele."""
     links = (dados_prioridade or {}).get("links", {})
     if tipo == "foco":
+        vinculados = [exe for exe, perfil
+                      in (vinculos_processo or {}).items()
+                      if perfil == nome]
         return montar_exportacao_foco(
             nome, (perfis_foco or {}).get(nome, []),
-            links.get(nome, []))
+            links.get(nome, []), vinculados)
     ligados = [foco for foco, prios in links.items()
                if nome in prios]
     return montar_exportacao_prioridade(
@@ -971,7 +1017,8 @@ def montar_exportacao_de_perfil(tipo, nome, perfis_foco,
 
 
 def montar_exportacoes_selecionadas(perfis_foco, dados_prioridade,
-                                    selecionados):
+                                    selecionados,
+                                    vinculos_processo=None):
     """Exportacoes dos perfis marcados, na ordem da selecao.
 
     Perfil que nao existe mais e pulado: a tela so oferece perfil
@@ -980,11 +1027,13 @@ def montar_exportacoes_selecionadas(perfis_foco, dados_prioridade,
     for tipo, nome in selecionados or []:
         if tipo == "foco" and nome in (perfis_foco or {}):
             exportacoes.append(montar_exportacao_de_perfil(
-                tipo, nome, perfis_foco, dados_prioridade))
+                tipo, nome, perfis_foco, dados_prioridade,
+                vinculos_processo))
         elif tipo == "prioridade" and nome in (
                 (dados_prioridade or {}).get("profiles", {})):
             exportacoes.append(montar_exportacao_de_perfil(
-                tipo, nome, perfis_foco, dados_prioridade))
+                tipo, nome, perfis_foco, dados_prioridade,
+                vinculos_processo))
     return exportacoes
 
 
@@ -1041,6 +1090,42 @@ def _validar_vinculos_importados(vinculos, existentes, rotulo):
     return resultado, None
 
 
+def _validar_aplicativos_vinculados_importados(valor):
+    """Vinculos de processo do arquivo, ou o motivo da recusa.
+
+    Arquivo antigo sem o campo importa igual (lista vazia).
+    Vinculo e so nome simples de .exe, sem caminho: caminho no
+    arquivo seria informacao da maquina de quem exportou e nao
+    entra. Aplicativo fora da lista conhecida PODE vincular:
+    jogo novo vinculado e o caso normal deste recurso."""
+    if valor is None:
+        return [], None
+    if not isinstance(valor, list):
+        return None, ("O arquivo tem vínculo de aplicativo em "
+                      "formato errado. Nada foi importado.")
+    if len(valor) > LIMITE_VINCULOS_PERFIL:
+        return None, ("O arquivo traz vínculo de aplicativo "
+                      "demais para um perfil só. Nada foi "
+                      "importado.")
+    resultado = []
+    for bruto in valor:
+        if not isinstance(bruto, str) or not bruto.strip():
+            return None, ("O arquivo tem vínculo de aplicativo "
+                          "sem nome. Nada foi importado.")
+        nome = bruto.strip().lower()
+        if (len(nome) <= 4 or len(nome) > LIMITE_NOME_APLICATIVO
+                or not nome.endswith(".exe") or "/" in nome
+                or "\\" in nome or ":" in nome
+                or not entrada_texto_valida(nome)):
+            return None, (
+                f"O vínculo '{nome[:60]}' no arquivo não parece "
+                "nome de aplicativo. Vínculo é só o nome, tipo "
+                "bf4.exe, sem caminho. Nada foi importado.")
+        if nome not in resultado:
+            resultado.append(nome)
+    return sorted(resultado), None
+
+
 def _validar_versao_formato_perfil(dados):
     versao = dados.get("versao_formato")
     if not isinstance(versao, int) or isinstance(versao, bool) \
@@ -1075,7 +1160,8 @@ def validar_importacao(dados, perfis_foco_existentes,
     if tipo not in ("foco", "prioridade"):
         return None, "O arquivo não diz se o perfil é de foco ou de prioridade."
     campos = ({"formato", "versao_formato", "tipo", "nome",
-               "aplicativos", "prioridades_vinculadas"}
+               "aplicativos", "prioridades_vinculadas",
+               "aplicativos_vinculados"}
               if tipo == "foco" else
               {"formato", "versao_formato", "tipo", "nome",
                "niveis", "perfis_foco_vinculados"})
@@ -1106,7 +1192,13 @@ def validar_importacao(dados, perfis_foco_existentes,
             "vínculo com perfil de prioridade")
         if erro:
             return None, erro
-        return montar_exportacao_foco(nome, validados, vinculos), None
+        aplicativos_vinculados, erro = \
+            _validar_aplicativos_vinculados_importados(
+                dados.get("aplicativos_vinculados"))
+        if erro:
+            return None, erro
+        return montar_exportacao_foco(
+            nome, validados, vinculos, aplicativos_vinculados), None
     niveis = dados.get("niveis")
     if not isinstance(niveis, dict):
         return None, "O arquivo não traz os níveis de prioridade do perfil."
@@ -1150,11 +1242,40 @@ def nome_disponivel(nome, existentes):
     return f"{nome} ({numero})"
 
 
+def _aplicar_vinculos_processo_importados(
+        exportacoes, finais, substituicoes, vinculos_existentes):
+    """Vinculos de processo depois da importacao, em copia.
+
+    Substituir: os vinculos do perfil trocam pelos do arquivo,
+    e aplicativo vinculado no arquivo passa a apontar para ele.
+    Guardar os dois: vinculo que ja existe nao e roubado; so
+    entra aplicativo ainda sem vinculo, apontando para o perfil
+    novo com nome ajustado."""
+    vinculos = {str(exe).lower(): perfil for exe, perfil
+                in (vinculos_existentes or {}).items()}
+    for exportacao, substituir, (_tipo, nome_final) in zip(
+            exportacoes, substituicoes, finais):
+        if exportacao["tipo"] != "foco":
+            continue
+        aplicativos = exportacao.get("aplicativos_vinculados") or []
+        if substituir:
+            vinculos = {exe: perfil for exe, perfil
+                        in vinculos.items()
+                        if perfil != nome_final}
+            for exe in aplicativos:
+                vinculos[exe] = nome_final
+        else:
+            for exe in aplicativos:
+                vinculos.setdefault(exe, nome_final)
+    return vinculos
+
+
 def aplicar_importacao(exportacao, perfis_foco, dados_prioridade,
-                       substituir=False):
+                       substituir=False, vinculos_processo=None):
     """Aplica perfil ja validado, sem tocar nos originais.
 
-    Devolve (nome_final, novos_perfis_foco, novos_dados_prioridade).
+    Devolve (nome_final, novos_perfis_foco,
+    novos_dados_prioridade, novos_vinculos_processo).
     Nome que ja existe: substituir=True troca o conteudo e os
     vinculos; substituir=False guarda os dois, com nome ajustado.
     Quem decide e a pessoa, na tela, nunca o aplicativo sozinho."""
@@ -1169,7 +1290,10 @@ def aplicar_importacao(exportacao, perfis_foco, dados_prioridade,
         perfis[nome_final] = list(exportacao["aplicativos"])
         dados["links"][nome_final] = list(
             exportacao["prioridades_vinculadas"])
-        return nome_final, perfis, dados
+        vinculos = _aplicar_vinculos_processo_importados(
+            [exportacao], [("foco", nome_final)], [substituir],
+            vinculos_processo)
+        return nome_final, perfis, dados, vinculos
     nome_final = nome if substituir else nome_disponivel(
         nome, dados["profiles"])
     dados["profiles"][nome_final] = dict(exportacao["niveis"])
@@ -1178,7 +1302,9 @@ def aplicar_importacao(exportacao, perfis_foco, dados_prioridade,
             ligados.remove(nome_final)
     for perfil_foco in exportacao["perfis_foco_vinculados"]:
         dados["links"].setdefault(perfil_foco, []).append(nome_final)
-    return nome_final, perfis, dados
+    vinculos = {str(exe).lower(): perfil for exe, perfil
+                in (vinculos_processo or {}).items()}
+    return nome_final, perfis, dados, vinculos
 
 
 def validar_importacoes(dados, perfis_foco_existentes,
@@ -1261,15 +1387,16 @@ def validar_importacoes(dados, perfis_foco_existentes,
 
 
 def aplicar_importacoes(exportacoes, perfis_foco, dados_prioridade,
-                        substituicoes):
+                        substituicoes, vinculos_processo=None):
     """Aplica lote ja validado, sem tocar nos originais.
 
     substituicoes e uma lista, na mesma ordem dos perfis, dizendo
     por perfil se nome repetido substitui (True) ou guarda os
     dois com nome ajustado (False). Vinculo para perfil que veio
     no mesmo lote aponta para o nome final dele, mesmo se ele
-    ganhou nome ajustado. Devolve (nomes_finais, perfis, dados),
-    com nomes_finais como [(tipo, nome_final), ...]."""
+    ganhou nome ajustado. Devolve (nomes_finais, perfis, dados,
+    vinculos_processo), com nomes_finais como
+    [(tipo, nome_final), ...]."""
     perfis = copy.deepcopy(perfis_foco)
     dados = copy.deepcopy(dados_prioridade)
     dados.setdefault("profiles", {})
@@ -1318,7 +1445,9 @@ def aplicar_importacoes(exportacoes, perfis_foco, dados_prioridade,
                 ligados = dados["links"].setdefault(origem, [])
                 if nome_final not in ligados:
                     ligados.append(nome_final)
-    return finais, perfis, dados
+    vinculos = _aplicar_vinculos_processo_importados(
+        exportacoes, finais, substituicoes, vinculos_processo)
+    return finais, perfis, dados, vinculos
 
 
 def nome_arquivo_perfil(tipo, nome):
@@ -1741,11 +1870,9 @@ def largura_texto_reativo(largura_janela, margem=54):
 TITULOS_EXPLICACOES = {
     "foco_pode_rodar": "O que pode rodar",
     "config_reabrir": "Reabrir ao desativar",
-    "config_jogo_fechar": "Quando o jogo fechar",
+    "config_aplicativo_fechar": "Quando o aplicativo fechar",
     "config_atualizacao": "Perguntas de atualização",
     "config_memoria_voltar": "Memória de quem voltar",
-    "config_fechamentos": "Quantas vezes fechar de novo",
-    "config_aviso_indefinidamente": "Aviso do Indefinidamente",
     "config_jogo_abrir": "Quando um jogo abrir",
     "config_icones_ocultos": "Ícones ocultos",
     "config_copias_antigas": "Cópias antigas na pasta",
@@ -1761,6 +1888,17 @@ TITULOS_EXPLICACOES = {
     "prioridade_perfis_ligados": "Perfis de foco ligados",
     "foco_compartilhar": "Compartilhar perfil",
     "prioridade_compartilhar": "Compartilhar perfil",
+    "foco_vinculo_processo": "Abrir um aplicativo e oferecer o perfil",
+    "valvula_como_trabalha": "Como a válvula trabalha",
+    "valvula_erro_interno": "Erro interno repetido",
+    "valvula_renascendo": "Aplicativo que abre de novo sem parar",
+    "valvula_windows_recusando": "Windows recusando o limite",
+    "valvula_cpu_propria": "O próprio Modo Foco pesando",
+    "valvula_fechamento_fora": "Nunca fechar fora da lista conhecida",
+    "valvula_registro": "O que a válvula já fez",
+    "cpu_afinidade": "Núcleos só para o fundo",
+    "cpu_prioridade_disco": "Fila do disco",
+    "config_assistente": "Assistente inicial",
 }
 
 
@@ -1784,37 +1922,6 @@ def alternar_explicacao(abertas, chave):
     return chave in abertas
 
 
-def registrar_escolha_fechamentos(abertas, limite):
-    """Selecionar "Indefinidamente" abre o aviso na hora.
-
-    A pessoa pode fechar depois na setinha, e ele continua
-    fechado ate ela selecionar "Indefinidamente" de novo.
-    Selecionar qualquer outra opcao fecha o aviso."""
-    try:
-        limite = int(limite)
-    except (TypeError, ValueError):
-        limite = 0
-    if limite == -1:
-        abertas.add("config_aviso_indefinidamente")
-    else:
-        abertas.discard("config_aviso_indefinidamente")
-    return "config_aviso_indefinidamente" in abertas
-
-
-def explicacoes_iniciais_fechamentos(limite):
-    """Aviso que ja nasce aberto ao abrir o aplicativo.
-
-    Se "Indefinidamente" ja estava salvo, a escolha perigosa
-    ja esta valendo: o aviso nasce aberto, nao escondido."""
-    try:
-        limite = int(limite)
-    except (TypeError, ValueError):
-        limite = 0
-    if limite == -1:
-        return {"config_aviso_indefinidamente"}
-    return set()
-
-
 # Novidades das ultimas versoes, embutidas no aplicativo: a aba
 # Novidades nao consulta a internet. Cada versao e (versao,
 # assuntos), e cada assunto e (titulo, texto curto), na mesma
@@ -1833,6 +1940,29 @@ def abrir_site_modo_foco():
 
 
 NOVIDADES = (
+    ("v1.14", (
+        ("Válvula de escape",
+         "Aba própria, ligada por padrão. Se algo der problema, "
+         "ela ignora o que ia dar errado, registra e avisa "
+         "depois, sem roubar sua tela. Só na décima vez do "
+         "mesmo problema ela desliga a parte com problema."),
+        ("Aplicativo vinculado ao perfil",
+         "Vincule um aplicativo a um perfil: quando ele abrir "
+         "com o Modo Foco aberto, ele oferece o perfil "
+         "vinculado, perguntando toda vez, com a prioridade "
+         "ligada já marcada junto."),
+        ("Núcleos e disco do fundo",
+         "Na aba Limitador de CPU, duas opções novas desligadas "
+         "por padrão: mandar o fundo para poucos núcleos, "
+         "você escolhe quantos, e baixar a prioridade de "
+         "disco dele. Valem só durante o foco e restauram ao "
+         "desativar."),
+        ("Assistente dentro da janela",
+         "Na primeira abertura, um cartão dentro do próprio "
+         "Modo Foco explica cada coisa, aba por aba. Continuar "
+         "avança item a item, pular etapa pula a aba inteira. "
+         "Atualização mostra só o que chegou de novo."),
+    )),
     ("v1.13", (
         ("Pasta só com o executável",
          "Na pasta visível fica só o ModoFoco.exe. As peças "
@@ -1870,28 +2000,6 @@ NOVIDADES = (
          "Uso pessoal continua grátis e o código continua "
          "aberto para ler, estudar e contribuir. Uso comercial "
          "só com permissão do autor."),
-    )),
-    ("v1.11.0.37", (
-        ("Limitador de CPU de verdade",
-         "Quem passar do limite fica segurado nele, com limite "
-         "por aplicativo em porcentagem (ex.: 6,2%) e cada cópia "
-         "do mesmo programa com o próprio limite. Esperar antes "
-         "de limitar agora aceita zero."),
-        ("Quem foi limitado fica na lista",
-         "A aba do limitador mantém, durante toda a ativação do "
-         "foco, a lista de quem foi limitado, mesmo depois de "
-         "acalmar ou fechar."),
-        ("Reabrir com o foco ativo",
-         "Fechar e abrir o aplicativo com o foco ligado religa a "
-         "vigilância e o limitador. Se algo der errado por "
-         "dentro, o motivo aparece escrito na aba, sem derrubar "
-         "o limitador calado."),
-        ("Tela mais simples",
-         "Os textos quebram linha conforme a janela, sem cortar, "
-         "as explicações ficam atrás de setinha com o nome do "
-         "assunto e a linguagem ficou simples. O aviso do "
-         "Indefinidamente abre sozinho ao escolher a opção e "
-         "fecha ao sair dela."),
     )),
 )
 
@@ -2054,14 +2162,46 @@ def newly_started_games(previous, current):
 
 
 def over_ram_limit(memory_mb, limit_mb):
-    """Limitador de RAM: 0 ou menos = desligado, fecha qualquer um.
-    Ligado, so fecha quem passar do limite."""
-    return limit_mb <= 0 or memory_mb > limit_mb
+    """Fechar de novo quem voltar: esta opcao e o liga/desliga.
+
+    Desligado (0 ou menos) = ninguem e fechado de novo. Com
+    valor, so fecha quem voltar usando mais memoria que ele,
+    quantas vezes voltar: nao existe mais numero maximo de
+    fechamentos nas Configuracoes, esse papel e da valvula de
+    escape. Valor que nao da para ler conta como desligado."""
+    try:
+        limit_mb = float(limit_mb)
+    except (TypeError, ValueError):
+        return False
+    return limit_mb > 0 and memory_mb > limit_mb
 
 
-def attempts_exhausted(count, max_attempts):
-    """-1 = indefinido, nunca desiste. Senao, desiste ao atingir."""
-    return max_attempts >= 0 and count >= max_attempts
+def migrar_config(config):
+    """Configuracao salva de versao antiga, sem quebrar nada.
+
+    A opcao \"Fechar o mesmo aplicativo no maximo\" saiu das
+    Configuracoes. Quem tinha ela Desligado (o padrao) nao
+    tinha fechamento de novo: a opcao de memoria desliga junto,
+    para o comportamento continuar o mesmo. Quem tinha numero
+    ou Indefinidamente continua fechando quem voltar acima da
+    memoria escolhida; memoria Desligado ali queria dizer
+    \"qualquer tamanho\", e vira 1 MB, o menor valor que a tela
+    aceita. A chave antiga sai da memoria e do arquivo no
+    proximo salvar."""
+    if not isinstance(config, dict):
+        return {}
+    config = dict(config)
+    if "limite_fechamentos" in config:
+        limite = config.pop("limite_fechamentos")
+        try:
+            limite = int(limite)
+        except (TypeError, ValueError):
+            limite = 0
+        if limite == 0:
+            config["limitador_ram_mb"] = 0
+        elif not config.get("limitador_ram_mb"):
+            config["limitador_ram_mb"] = 1
+    return config
 
 
 _publisher_cache = {}
@@ -2187,6 +2327,25 @@ def grupos_que_vao_junto(lower, groups):
                 fila.append(proximo)
     return [g for g in groups
             if g["lower"] in vistos and g["lower"] != lower]
+
+
+def ajudantes_travados(groups, marcados):
+    """Ajudantes cuja caixinha fica travada: dependencia de
+    aplicativo marcado e WebView2 de dono marcado. Marcar o pai
+    marca o ajudante junto, entao desmarcar o ajudante sozinho
+    nao faz sentido: a caixinha trava e so solta desmarcando o
+    pai. Relacao e dirigida (pai -> ajudante), sem trava dos
+    dois lados prendendo a pessoa."""
+    marcados = {str(n).lower() for n in (marcados or ())}
+    travados = set()
+    for pai in marcados:
+        travados |= with_dependencies([pai]) - {pai}
+    for group in groups or ():
+        if (group.get("is_webview") and not group.get("orphan")
+                and group.get("owner") in marcados):
+            travados.add(group["lower"])
+    presentes = {g["lower"] for g in groups or ()}
+    return travados & presentes
 
 
 def linhas_filhos(group, groups):
@@ -3351,6 +3510,951 @@ def estado_para_retomar(state):
     return {str(name).lower() for name in allowed}
 
 
+# ------------------------------------------------------------------
+# Valvula de escape, vinculo de processo, afinidade, disco e
+# assistente inicial. Logica pura primeiro (testavel sem janela):
+# quem decide e numero fechado com o usuario, nao palpite.
+# ------------------------------------------------------------------
+VALVULA_ERROS_LIMITE = 5
+VALVULA_JANELA_SEG = 120
+VALVULA_RENASCIMENTOS_LIMITE = 5
+VALVULA_CPU_PROPRIA_PERCENT = 10.0
+VALVULA_CPU_PROPRIA_PERCENT_MIN = 1.0
+VALVULA_CPU_PROPRIA_PERCENT_MAX = 50.0
+# Janela de verificacao do peso proprio, desenho do Josue:
+# ligou o foco, espera 1 minuto, verifica por 30 segundos a
+# cada segundo; 10 verificacoes acima do limite nessa janela
+# desligam o foco na hora, com aviso. Terminou a janela sem
+# bater, espera 1 minuto de novo e refaz.
+VALVULA_CPU_ESPERA_SEG = 60
+VALVULA_CPU_JANELA_SEG = 30
+VALVULA_CPU_ACIMA_LIMITE = 10
+
+
+def clamp_valvula_cpu_percent(valor, padrao=VALVULA_CPU_PROPRIA_PERCENT):
+    """Limite do peso proprio entre 1% e 50%: abaixo de 1% o uso
+    normal da janela dispararia a toa; acima de 50% a protecao
+    nao protegeria nada. Valor que nao da para ler volta ao
+    padrao de 10%."""
+    try:
+        valor = float(str(valor).replace(",", "."))
+    except (TypeError, ValueError):
+        valor = padrao
+    return max(VALVULA_CPU_PROPRIA_PERCENT_MIN,
+               min(VALVULA_CPU_PROPRIA_PERCENT_MAX, valor))
+
+
+def valvula_cpu_percent(config):
+    """Limite escolhido nas configuracoes, padrao 10%."""
+    return clamp_valvula_cpu_percent(
+        (config or {}).get("valvula_cpu_propria_percent"))
+# Desenho novo do Josue: a valvula ignora o que ia dar errado e
+# avisa depois, sem estragar a experiencia. So na decima vez do
+# mesmo problema ela desliga a parte com problema, porque
+# continuar ignorando viraria esconder defeito.
+VALVULA_IGNORADOS_LIMITE = 10
+
+
+def valvula_ligada(config):
+    """Ligada por padrao: seguranca nasce ligada."""
+    return bool((config or {}).get("valvula_escape_ligada", True))
+
+
+def pode_fechar_pela_valvula(nome):
+    """Conferencia ANTES de fechar: so lista conhecida (ou o grupo
+    de paginas dentro de aplicativo, que ja nasce por dono).
+    Jogo desconhecido nunca fecha; isto e trava contra defeito
+    nosso, nao comportamento normal."""
+    lower = str(nome or "").lower()
+    if lower.startswith("webview2:"):
+        return True
+    return lower in CLOSEABLE and lower not in PROTECTED
+
+
+class ValvulaEscape:
+    """Ignora e avisa depois, com os numeros fechados pelo Josue.
+
+    Problema detectado nao desliga nada de imediato: a valvula
+    ignora o que ia dar errado (nao fecha fora da lista, nao
+    desliga foco nem limitador), registra e deixa o aviso
+    esperando na telinha de registro e nos pendentes, para o
+    usuario ver depois: tentou tal coisa, nao conseguiu, foi
+    ignorado. So quando o MESMO problema se repete
+    VALVULA_IGNORADOS_LIMITE vezes ela desliga a parte com
+    problema e avisa, porque ignorar para sempre esconderia o
+    defeito. Abaixo disso, ignora e registra. Nenhum evento
+    rouba a tela no meio da partida: grave nao existe mais como
+    pop-up na hora; o aviso espera desativar o foco ou reabrir.
+
+    Gatilhos (o que conta como um problema): erro interno 5x em
+    120s impedindo o trabalho, renascimento 5x em 120s, recusa
+    de teto em mais da metade num ciclo, tentativa de fechar
+    fora da lista. Excecao: o peso do proprio Modo Foco nao
+    espera 10 problemas ignorados. Ele e verificado em janela
+    (espera 1 minuto, verifica 30 segundos a cada segundo) e
+    10 verificacoes acima do limite na janela desligam o foco
+    na hora, com aviso, porque peso atrapalha na hora.
+    Evento: {tipo, acao, grave, ignorado, vezes, motivo}; acao
+    "ignorar" abaixo do limite, senao "limitador", "foco",
+    "tudo" ou "desistir". Desligada, nenhuma protecao age."""
+
+    def __init__(self, ligada=True,
+                 limite_cpu_percent=VALVULA_CPU_PROPRIA_PERCENT):
+        self.ligada = bool(ligada)
+        self.limite_cpu_percent = clamp_valvula_cpu_percent(
+            limite_cpu_percent)
+        self._erros = {}
+        self._renascimentos = {}
+        self._cpu_ciclo_inicio = None
+        self._cpu_amostras = 0
+        self._cpu_acima = 0
+        self._cpu_ultima_amostra = None
+        self._ignorados = {}
+        self._recusas_episodio = False
+
+    def _contar(self, mapa, chave, agora, limite):
+        tempos = [t for t in mapa.get(chave, [])
+                  if agora - t <= VALVULA_JANELA_SEG]
+        tempos.append(agora)
+        mapa[chave] = tempos
+        return len(tempos) >= limite
+
+    def _evento(self, chave_problema, tipo, acao_final, descricao,
+                desligou):
+        """Conta o problema: abaixo de 10 ignora e registra; na
+        decima desliga a parte com problema e zera a conta, para
+        quem religar comecar limpo."""
+        vezes = self._ignorados.get(chave_problema, 0) + 1
+        if vezes < VALVULA_IGNORADOS_LIMITE:
+            self._ignorados[chave_problema] = vezes
+            return {"tipo": tipo, "acao": "ignorar",
+                    "grave": False, "ignorado": True,
+                    "vezes": vezes,
+                    "motivo": (f"{descricao} Ignorei e continuei "
+                               f"rodando ({vezes} de "
+                               f"{VALVULA_IGNORADOS_LIMITE}); nada "
+                               "foi desligado. Se o mesmo problema "
+                               f"chegar a {VALVULA_IGNORADOS_LIMITE} "
+                               "vezes, desligo a parte com "
+                               "problema e aviso.")}
+        self._ignorados.pop(chave_problema, None)
+        return {"tipo": tipo, "acao": acao_final,
+                "grave": False, "ignorado": False,
+                "vezes": vezes,
+                "motivo": (f"{descricao} O mesmo problema chegou "
+                           f"a {VALVULA_IGNORADOS_LIMITE} vezes, "
+                           f"então {desligou} Continuar ignorando "
+                           "esconderia o defeito.")}
+
+    def registrar_erro(self, chave, agora, impede_vigilancia=False,
+                       parte="limitador"):
+        if not self.ligada or not impede_vigilancia:
+            return None
+        if not self._contar(self._erros, str(chave), agora,
+                            VALVULA_ERROS_LIMITE):
+            return None
+        self._erros[str(chave)] = []
+        acoes = {"vigilancia": ("foco",
+                                "desliguei o foco inteiro."),
+                 "fundo": ("fundo",
+                           "desliguei mandar o fundo para poucos "
+                           "núcleos e baixar a prioridade de "
+                           "disco dele.")}
+        acao, desligou = acoes.get(
+            parte, ("limitador",
+                    "desliguei só o limitador de CPU."))
+        return self._evento(
+            ("erro", parte, str(chave)), "erro_interno",
+            acao,
+            (f"O mesmo erro interno se repetiu "
+             f"{VALVULA_ERROS_LIMITE} vezes em "
+             f"{VALVULA_JANELA_SEG} segundos e estava impedindo "
+             "o trabalho."),
+            desligou)
+
+    def registrar_renascimento(self, nome, agora):
+        if not self.ligada:
+            return None
+        base = nome_base_cpu(str(nome)).lower()
+        if not self._contar(self._renascimentos, base, agora,
+                            VALVULA_RENASCIMENTOS_LIMITE):
+            return None
+        self._renascimentos[base] = []
+        return self._evento(
+            ("renasce", base), "renascendo", "desistir",
+            (f"{nome} fechou e voltou "
+             f"{VALVULA_RENASCIMENTOS_LIMITE} vezes em "
+             f"{VALVULA_JANELA_SEG} segundos."),
+            "o limitador desistiu dele desta vez, sem brigar.")
+
+    def registrar_recusas_teto(self, recusas, total):
+        if not self.ligada:
+            return None
+        try:
+            recusas, total = int(recusas), int(total)
+        except (TypeError, ValueError):
+            return None
+        if total < 3 or recusas * 2 <= total:
+            # Recusa isolada (1 de 1, 2 de 3) e normal e nao
+            # conta problema; episodio acabou, proximo conta.
+            self._recusas_episodio = False
+            return None
+        if self._recusas_episodio:
+            return None
+        self._recusas_episodio = True
+        return self._evento(
+            "recusas", "windows_recusando", "limitador",
+            ("O Windows recusou o limite de CPU em mais da "
+             "metade dos aplicativos de uma vez."),
+            "desliguei só o limitador; o foco continua.")
+
+    def registrar_cpu_propria(self, uso_percent, agora,
+                              limite_percent=None):
+        """Janela de verificacao do peso proprio.
+
+        Ciclo de 90 segundos a partir da ativacao do foco:
+        60 de espera sem contar nada, 30 de janela com uma
+        verificacao por segundo. Na janela, 10 verificacoes
+        acima do limite desligam o foco NA HORA, com aviso
+        grave, sem passar pela conta de problemas ignorados.
+        Janela que termina sem bater recomeca o ciclo: mais
+        60 de espera e outra janela. Amostra fora da janela,
+        ou mais rapida que 1 por segundo, nao conta."""
+        if not self.ligada:
+            self._cpu_ciclo_inicio = None
+            self._cpu_amostras = 0
+            self._cpu_acima = 0
+            self._cpu_ultima_amostra = None
+            return None
+        try:
+            uso = float(uso_percent)
+            agora = float(agora)
+        except (TypeError, ValueError):
+            return None
+        limite = clamp_valvula_cpu_percent(
+            self.limite_cpu_percent if limite_percent is None
+            else limite_percent)
+        ciclo = VALVULA_CPU_ESPERA_SEG + VALVULA_CPU_JANELA_SEG
+        if self._cpu_ciclo_inicio is None:
+            self._cpu_ciclo_inicio = agora
+            self._cpu_amostras = 0
+            self._cpu_acima = 0
+            self._cpu_ultima_amostra = None
+            return None
+        # Ciclo vencido (janela terminou ou o trabalhador
+        # dormiu): avanca para o ciclo atual sem contar o
+        # passado, e a janela nova comeca limpa.
+        while agora - self._cpu_ciclo_inicio >= ciclo:
+            self._cpu_ciclo_inicio += ciclo
+            self._cpu_amostras = 0
+            self._cpu_acima = 0
+            self._cpu_ultima_amostra = None
+        decorrido = agora - self._cpu_ciclo_inicio
+        if decorrido < VALVULA_CPU_ESPERA_SEG:
+            return None
+        if (self._cpu_ultima_amostra is not None
+                and agora - self._cpu_ultima_amostra < 1.0):
+            return None
+        self._cpu_ultima_amostra = agora
+        self._cpu_amostras += 1
+        if uso > limite:
+            self._cpu_acima += 1
+        if self._cpu_acima < VALVULA_CPU_ACIMA_LIMITE:
+            return None
+        acima = self._cpu_acima
+        amostras = self._cpu_amostras
+        # Desligou: o proximo foco comeca ciclo novo do zero.
+        self._cpu_ciclo_inicio = None
+        self._cpu_amostras = 0
+        self._cpu_acima = 0
+        self._cpu_ultima_amostra = None
+        limite_texto = (f"{limite:.0f}" if limite == int(limite)
+                        else f"{limite:.1f}".replace(".", ","))
+        return {"tipo": "cpu_propria", "acao": "foco",
+                "grave": True, "ignorado": False,
+                "vezes": acima,
+                "motivo": (
+                    f"O próprio Modo Foco passou de "
+                    f"{limite_texto}% do processador em {acima} "
+                    f"de {amostras} verificações na janela de "
+                    f"{VALVULA_CPU_JANELA_SEG} segundos. Peso "
+                    "atrapalha na hora, então desliguei o foco "
+                    "inteiro e avisei, sem esperar repetir. "
+                    "Quem deveria liberar o PC não pode virar "
+                    "o peso.")}
+
+    def conferir_fechamento(self, nome):
+        """None = pode fechar. Evento ignorado = fora da lista:
+        nao fecha aquele aplicativo, continua o resto e avisa
+        depois. Na decima tentativa do mesmo nome, desliga tudo
+        e avisa. Jogo desconhecido nunca e fechado."""
+        if pode_fechar_pela_valvula(nome):
+            return None
+        if not self.ligada:
+            return None
+        return self._evento(
+            ("fechamento", str(nome).lower()),
+            "fechamento_fora_da_lista", "tudo",
+            (f"Algo tentou fechar {nome}, que não está na lista "
+             "de aplicativos conhecidos. Não fechei nada dele. "
+             "Isso nunca deveria acontecer; é defeito nosso."),
+            "desliguei o foco inteiro.")
+
+
+# --------------------------------------------------------------
+# Gancho do teste real da valvula (teste-valvula-real.pyw)
+# --------------------------------------------------------------
+# Existe para o Josue ver a valvula desligando foco e limitador
+# de verdade, no aplicativo aberto, sem simulacao isolada. So
+# acorda se o arquivo de teste estiver na mesma pasta do
+# aplicativo: instalacao comum nao tem esse arquivo, entao
+# usuario comum nunca alcanca o gancho. Comando e de uso unico
+# (apagado antes de executar), com validade curta e acoes de
+# uma lista fechada. Removivel: apagar o arquivo de teste
+# desliga o gancho na hora; tirar este bloco e o poll no
+# __init__ remove o mecanismo inteiro.
+TESTE_VALVULA_ARQUIVO = "teste-valvula-real.pyw"
+TESTE_UM_CLIQUE_ARQUIVO = "teste-tudo-um-clique.pyw"
+# O teste de um clique abre o aplicativo com esta marca no
+# ambiente: assistente e demais cartoes de abertura ficam
+# adiados naquela abertura, sem gravar versao apresentada e
+# sem roubar a apresentacao real depois do teste.
+TESTE_UM_CLIQUE_AMBIENTE = "MODO_FOCO_TESTE_UM_CLIQUE"
+TESTE_VALVULA_MAGIA = "teste-valvula-real-v1"
+TESTE_VALVULA_COMANDO = "teste-valvula-comando.json"
+TESTE_VALVULA_RESPOSTA = "teste-valvula-resposta.json"
+TESTE_VALVULA_ACOES = ("estado", "erro_limitador",
+                       "erro_vigilancia", "fechamento_fora",
+                       "cpu_propria", "restaurar_config",
+                       "preparar_teste", "religar_teste",
+                       "desativar_teste", "restaurar_tudo")
+# Perfil temporario do teste de um clique: vive so na memoria,
+# nunca vai para perfis.json, e permite todo aplicativo
+# conhecido para a ativacao nao fechar nada real do usuario.
+TESTE_PERFIL_TEMPORARIO = "Teste um clique (temporário)"
+# Chaves que o teste de um clique guarda, troca e restaura.
+# Fora desta lista, o gancho nao aceita nada.
+TESTE_CONFIG_BOOL = (
+    "limitador_cpu_ligado", "afinidade_ligada",
+    "prioridade_disco_ligada", "valvula_escape_ligada",
+    "reabrir_fechadas", "restaurar_ao_fechar_jogo",
+    "ativar_ao_abrir_jogo")
+TESTE_CONFIG_NUM = (
+    "limitador_cpu_percent",
+    "limitador_cpu_personalizado_percent",
+    "limitador_cpu_nucleos", "limitador_cpu_personalizado",
+    "limitador_cpu_gatilho_seg", "afinidade_nucleos_fundo",
+    "valvula_cpu_propria_percent")
+TESTE_CONFIG_TEXTO = ("limitador_cpu_opcao",
+                      "perfil_foco_selecionado")
+TESTE_VALVULA_VALIDADE_SEG = 60
+
+
+def gancho_teste_valvula_ativo(app_dir):
+    """True so com arquivo de teste ao lado do aplicativo."""
+    return any(os.path.exists(os.path.join(app_dir or "", nome))
+               for nome in (TESTE_VALVULA_ARQUIVO,
+                            TESTE_UM_CLIQUE_ARQUIVO))
+
+
+def teste_um_clique_adiar_abertura(ambiente=None, app_dir=None):
+    """True quando o teste de um clique abriu esta copia.
+
+    A marca so vale com o arquivo do teste ao lado do
+    aplicativo: instalacao comum nao tem o arquivo, entao a
+    variavel sozinha nao adia assistente de ninguem."""
+    ambiente = os.environ if ambiente is None else ambiente
+    app_dir = APP_DIR if app_dir is None else app_dir
+    return ambiente.get(TESTE_UM_CLIQUE_AMBIENTE) == "1" and \
+        os.path.exists(os.path.join(
+            app_dir or "", TESTE_UM_CLIQUE_ARQUIVO))
+
+
+def config_teste_um_clique_valida(dados):
+    """Snapshot do teste de um clique limpo ou None: so as
+    chaves da lista fechada, com tipo e tamanho limitados.
+    Valor None significa "a chave nao existia antes" e a
+    restauracao apaga a chave, devolvendo o arquivo ao
+    estado exato de antes."""
+    if not isinstance(dados, dict):
+        return None
+    config = dados.get("config_antes")
+    if not isinstance(config, dict):
+        return None
+    limpo = {}
+    for chave in TESTE_CONFIG_BOOL:
+        valor = config.get(chave)
+        if valor is not None and not isinstance(valor, bool):
+            return None
+        limpo[chave] = valor
+    for chave in TESTE_CONFIG_NUM:
+        valor = config.get(chave)
+        if valor is not None and (
+                isinstance(valor, bool)
+                or not isinstance(valor, (int, float))
+                or not -1000 <= float(valor) <= 1000):
+            return None
+        limpo[chave] = valor
+    for chave in TESTE_CONFIG_TEXTO:
+        valor = config.get(chave)
+        if valor is not None and (
+                not isinstance(valor, str) or len(valor) > 200):
+            return None
+        limpo[chave] = valor
+    registro = dados.get("registro_antes")
+    pendentes = dados.get("pendentes_antes")
+    if not isinstance(registro, list) or len(registro) > 50:
+        return None
+    if not isinstance(pendentes, list) or len(pendentes) > 10:
+        return None
+    registro_limpo = []
+    for item in registro:
+        if not isinstance(item, dict):
+            return None
+        registro_limpo.append({
+            "quando": item.get("quando", 0),
+            "tipo": str(item.get("tipo", ""))[:60],
+            "motivo": str(item.get("motivo", ""))[:500],
+            "grave": bool(item.get("grave")),
+            "ignorado": bool(item.get("ignorado")),
+            "vezes": item.get("vezes", 0)
+            if isinstance(item.get("vezes", 0), int) else 0})
+    if not all(isinstance(x, str) and len(x) <= 500
+               for x in pendentes):
+        return None
+    perfil = dados.get("perfil_antes")
+    if perfil is not None and (
+            not isinstance(perfil, str) or len(perfil) > 200):
+        return None
+    return {"config": limpo, "registro": registro_limpo,
+            "pendentes": list(pendentes), "perfil": perfil}
+
+
+def validar_comando_teste_valvula(dados, agora):
+    """Acao valida ou None. Lista fechada, magia certa, nonce
+    presente e comando fresco: comando velho ou inventado nao
+    executa nada."""
+    if not isinstance(dados, dict):
+        return None
+    if dados.get("magia") != TESTE_VALVULA_MAGIA:
+        return None
+    acao = dados.get("acao")
+    if acao not in TESTE_VALVULA_ACOES:
+        return None
+    nonce = dados.get("nonce")
+    if not isinstance(nonce, str) or not 8 <= len(nonce) <= 64:
+        return None
+    try:
+        quando = float(dados.get("quando"))
+    except (TypeError, ValueError):
+        return None
+    if abs(float(agora) - quando) > TESTE_VALVULA_VALIDADE_SEG:
+        return None
+    return acao
+
+
+def restaurar_config_teste_valido(dados):
+    """Payload do restaurar_config limpo ou None: so as tres
+    chaves booleanas e o registro/pendentes de antes, com
+    tamanho limitado. Nada alem disso o gancho aceita."""
+    if not isinstance(dados, dict):
+        return None
+    config = dados.get("config_restaurar")
+    if not isinstance(config, dict):
+        return None
+    limpo = {}
+    for chave in ("limitador_cpu_ligado",
+                  "prioridade_disco_ligada",
+                  "valvula_escape_ligada"):
+        if not isinstance(config.get(chave), bool):
+            return None
+        limpo[chave] = config[chave]
+    registro = dados.get("registro_antes")
+    pendentes = dados.get("pendentes_antes")
+    if not isinstance(registro, list) or len(registro) > 50:
+        return None
+    if not isinstance(pendentes, list) or len(pendentes) > 10:
+        return None
+    registro_limpo = []
+    for item in registro:
+        if not isinstance(item, dict):
+            return None
+        registro_limpo.append({
+            "quando": item.get("quando", 0),
+            "tipo": str(item.get("tipo", ""))[:60],
+            "motivo": str(item.get("motivo", ""))[:500],
+            "grave": bool(item.get("grave"))})
+    if not all(isinstance(p, str) and len(p) <= 500
+               for p in pendentes):
+        return None
+    return {"config": limpo, "registro": registro_limpo,
+            "pendentes": list(pendentes)}
+
+
+def normalizar_vinculos_processo(dados, perfis_foco):
+    """Vinculo processo -> perfil de foco, limpo: nome de arquivo
+    simples terminando em .exe (sem caminho) e perfil que existe.
+    O que nao passa sai, sem derrubar o resto."""
+    resultado = {}
+    if not isinstance(dados, dict):
+        return resultado
+    perfis = set(perfis_foco or ())
+    for nome, perfil in dados.items():
+        lower = str(nome or "").strip().lower()
+        if (not lower.endswith(".exe") or "/" in lower
+                or "\\" in lower or len(lower) <= 4):
+            continue
+        if perfil in perfis:
+            resultado[lower] = perfil
+    return resultado
+
+
+def aplicativos_para_desativar_ao_fechar(vinculos, perfil_atual,
+                                         aplicativo_sessao=None):
+    """Aplicativos cujo fechamento desativa o foco, se a opcao
+    estiver ligada: qualquer aplicativo vinculado ao perfil em
+    uso, nao so jogo conhecido. O aplicativo da oferta aceita
+    entra junto, mesmo se a pessoa escolheu outro perfil na
+    oferta. Vinculado a outro perfil nao desativa este foco."""
+    resultado = {exe for exe, perfil in (vinculos or {}).items()
+                 if perfil == perfil_atual}
+    if aplicativo_sessao:
+        resultado.add(str(aplicativo_sessao).lower())
+    return resultado
+
+
+def vinculos_que_abriram(anteriores, atuais, vinculos):
+    """Processos vinculados que abriram agora. anteriores None =
+    primeira foto ao abrir o aplicativo: quem ja estava aberto
+    nao gera oferta. Pergunta toda vez que abrir de novo."""
+    if anteriores is None:
+        return []
+    novos = {str(n).lower() for n in (atuais or ())} - \
+        {str(n).lower() for n in (anteriores or ())}
+    return [(nome, vinculos[nome]) for nome in sorted(novos)
+            if nome in (vinculos or {})]
+
+
+def prioridades_ligadas_ao_perfil(dados_prioridade, perfil_foco):
+    """Perfis de prioridade ligados a este perfil de foco: marcar
+    o pai marca o filho junto."""
+    links = (dados_prioridade or {}).get("links", {})
+    ligados = links.get(perfil_foco, []) if isinstance(links, dict) else []
+    existentes = (dados_prioridade or {}).get("profiles", {})
+    return [nome for nome in ligados if nome in existentes]
+
+
+def opcoes_nucleos_fundo(nucleos_fisicos):
+    """Quantidades oferecidas para o fundo, pelos nucleos reais da
+    maquina: nunca mais do que existe, e sempre sobra pelo menos
+    um nucleo para o jogo quando a maquina tem mais de um."""
+    try:
+        fisicos = int(nucleos_fisicos)
+    except (TypeError, ValueError):
+        fisicos = 1
+    if fisicos <= 1:
+        return [1]
+    return list(range(1, fisicos))
+
+
+def clamp_nucleos_fundo(valor, nucleos_fisicos):
+    opcoes = opcoes_nucleos_fundo(nucleos_fisicos)
+    try:
+        valor = int(valor)
+    except (TypeError, ValueError):
+        valor = 2
+    return max(opcoes[0], min(opcoes[-1], valor))
+
+
+def mascara_nucleos_fundo(nucleos_fundo, nucleos_fisicos,
+                          processadores_logicos):
+    """Mascara dos ultimos processadores logicos, na proporcao dos
+    nucleos fisicos escolhidos. Nunca prende em processador que
+    nao existe nem ocupa a maquina inteira."""
+    try:
+        fisicos = max(1, int(nucleos_fisicos))
+        logicos = max(1, int(processadores_logicos))
+    except (TypeError, ValueError):
+        return 1
+    escolhidos = clamp_nucleos_fundo(nucleos_fundo, fisicos)
+    por_nucleo = max(1, logicos // fisicos)
+    quantidade = min(logicos - 1 if logicos > 1 else 1,
+                     escolhidos * por_nucleo)
+    quantidade = max(1, quantidade)
+    mascara = 0
+    for indice in range(logicos - quantidade, logicos):
+        mascara |= 1 << indice
+    return mascara
+
+
+# Assistente inicial: explica CADA coisa, um item por vez,
+# dentro de cada aba. Continuar avanca para o proximo item da
+# mesma aba; Pular etapa pula a explicacao da aba inteira e vai
+# para a proxima aba; Pular assistente encerra tudo. Cada item
+# sabe desde qual versao ele existe: instalacao pura ve tudo,
+# atualizacao ve so o que mudou depois da versao ja apresentada.
+VERSAO_RECURSOS_NOVOS = "1.14.0.0"
+ETAPAS_ASSISTENTE = (
+    # ---- Aba Foco ----
+    {"chave": "bem_vindo", "aba": "Foco", "desde": "1.0.0.0",
+     "titulo": "Bem-vindo ao Modo Foco",
+     "texto": "Que bom que você chegou. Vamos passear aba por "
+              "aba, uma coisa de cada vez. Continuar mostra a "
+              "próxima coisa desta aba; Pular etapa pula a aba "
+              "inteira. Aqui na Foco você marca o que PODE "
+              "continuar aberto: o resto fecha com educação, "
+              "pedindo para salvar antes."},
+    {"chave": "foco_lista_ajudantes", "aba": "Foco",
+     "desde": "1.0.0.0",
+     "titulo": "A lista e os ajudantes",
+     "texto": "Só aplicativo conhecido entra na lista. "
+              "Desconhecido, serviço e coisa do Windows nunca "
+              "fecham, pode ficar tranquilo. A setinha ao lado "
+              "de um aplicativo mostra os ajudantes dele: "
+              "marcou o principal, os ajudantes vêm junto, "
+              "igual pai e filho."},
+    {"chave": "foco_perfis", "aba": "Foco", "desde": "1.0.0.0",
+     "titulo": "Perfis de foco",
+     "texto": "No topo fica o perfil: um conjunto pronto do "
+              "que pode rodar, tipo um para o jogo e outro para "
+              "estudar. Salvar perfil guarda as marcações de "
+              "agora, Novo perfil cria outro e Excluir perfil "
+              "apaga o escolhido. Nome de perfil não tem "
+              "limite de tamanho."},
+    {"chave": "foco_compartilhar", "aba": "Foco",
+     "desde": "1.12.0.0",
+     "titulo": "Exportar e importar perfil",
+     "texto": "Exportar perfil junta os perfis que você "
+              "marcar num arquivo só, ou um arquivo para cada "
+              "um, para mandar para um amigo. Perfil de foco "
+              "leva junto os aplicativos vinculados a ele, "
+              "para o amigo importar já com o vínculo. "
+              "Importar perfil recebe esse arquivo e confere "
+              "tudo antes: se vier algo fora do padrão, ele "
+              "recusa inteiro e não mexe em nada seu."},
+    {"chave": "vinculo_processo", "aba": "Foco",
+     "desde": VERSAO_RECURSOS_NOVOS,
+     "titulo": "Vincular um aplicativo a um perfil",
+     "texto": "Novidade boa: em \"Quando abrir\", escreva o "
+              "nome de um jogo, ou de qualquer aplicativo, "
+              "escolha o perfil e clique em Vincular. Quando "
+              "ele abrir com o Modo Foco aberto, a gente "
+              "pergunta qual perfil você quer usar, toda vez, "
+              "porque um dia você pode querer outro."},
+    {"chave": "vinculo_prioridade", "aba": "Foco",
+     "desde": VERSAO_RECURSOS_NOVOS,
+     "titulo": "Na oferta, a prioridade vem junto",
+     "texto": "Na pergunta que aparece quando o aplicativo "
+              "vinculado abre, dá para escolher também o perfil "
+              "de prioridade, o negócio da CPU. O que já está "
+              "ligado ao perfil de foco vem marcado junto, "
+              "igual pai e filho. Nada ativa sem você aceitar, "
+              "e Remover vínculo desfaz a ligação quando "
+              "quiser. Exportar o perfil leva o vínculo junto "
+              "para o amigo."},
+    {"chave": "foco_ativar", "aba": "Foco", "desde": "1.0.0.0",
+     "titulo": "O botão grande de ativar",
+     "texto": "O botão azul ATIVAR FOCO liga tudo, depois de "
+              "confirmar a lista do que vai fechar. O mesmo "
+              "botão, vermelho, desativa e volta tudo ao "
+              "normal. Embaixo ficam o estado e o registro do "
+              "que aconteceu. O atalho Ctrl+Alt+F liga e "
+              "desliga de qualquer lugar."},
+    # ---- Aba Prioridade ----
+    {"chave": "prioridade_lista", "aba": "Prioridade",
+     "desde": "1.0.0.0",
+     "titulo": "Quem passa na frente",
+     "texto": "Sabe quando o jogo disputa atenção com tudo "
+              "que está aberto? Nesta aba você marca quem passa "
+              "na frente na fila do processador e clica em "
+              "Aplicar prioridade. O perfil salvo é reaplicado "
+              "sozinho somente durante o foco; sem foco, nada "
+              "é reaplicado. Quem não está marcado continua "
+              "rodando, só espera um pouco mais."},
+    {"chave": "prioridade_perfis", "aba": "Prioridade",
+     "desde": "1.0.0.0",
+     "titulo": "Perfis de prioridade",
+     "texto": "Igual na aba Foco: dá para salvar, criar e "
+              "excluir perfis de prioridade, e também exportar "
+              "e importar para compartilhar com um amigo, com "
+              "a mesma conferência de segurança na importação."},
+    {"chave": "prioridade_ligados", "aba": "Prioridade",
+     "desde": "1.9.0.0",
+     "titulo": "Ligar prioridade ao perfil de foco",
+     "texto": "Aqui você liga este perfil de prioridade aos "
+              "perfis de foco que quiser. Marcou o perfil de "
+              "foco, a prioridade ligada vem junto, sem você "
+              "precisar lembrar de nada. É a mesma lógica de "
+              "pai e filho da lista de aplicativos."},
+    # ---- Aba Limitador de CPU ----
+    {"chave": "limitador_ligar", "aba": "Limitador de CPU",
+     "desde": "1.11.0.0",
+     "titulo": "Ligar o limitador de CPU",
+     "texto": "Tem aplicativo de fundo que adora comer o "
+              "processador bem na hora da partida. Ligando o "
+              "limitador, durante o foco ele segura esse "
+              "aplicativo no limite que você escolher, em "
+              "silêncio e sem fechar nada. Nasce desligado: "
+              "quem decide é você. Quem está no perfil nunca "
+              "é limitado."},
+    {"chave": "limitador_limite", "aba": "Limitador de CPU",
+     "desde": "1.11.0.0",
+     "titulo": "Limite por aplicativo",
+     "texto": "O limite é por aplicativo, somado com os "
+              "ajudantes dele, em porcentagem do processador. "
+              "Dá para escolher meio núcleo, um núcleo, dois, "
+              "ou escrever o número exato, tipo 6,2. Cópias "
+              "abertas do mesmo programa desconhecido têm "
+              "limite próprio, cada uma o seu."},
+    {"chave": "limitador_esperar", "aba": "Limitador de CPU",
+     "desde": "1.11.0.0",
+     "titulo": "Esperar antes de limitar",
+     "texto": "É o tempo que o aplicativo precisa ficar "
+              "acima do limite antes de ser segurado, de 0 a "
+              "30 segundos. Zero segura na primeira amostra. "
+              "O Windows segura pela média, então uma amostra "
+              "curta pode passar um pouquinho: a média é que "
+              "fica no limite que você escolheu."},
+    {"chave": "afinidade", "aba": "Limitador de CPU",
+     "desde": VERSAO_RECURSOS_NOVOS,
+     "titulo": "Mandar o fundo para poucos núcleos",
+     "texto": "Novidade: você pode mandar o aplicativo de "
+              "fundo morar só em poucos núcleos do "
+              "processador, deixando os outros livres para o "
+              "jogo. Você escolhe quantos, pelas opções reais "
+              "da sua máquina, sempre sobrando núcleo para o "
+              "jogo. Nasce desligado e volta ao normal ao "
+              "desativar o foco."},
+    {"chave": "prioridade_disco", "aba": "Limitador de CPU",
+     "desde": VERSAO_RECURSOS_NOVOS,
+     "titulo": "Baixar a prioridade de disco do fundo",
+     "texto": "Quando o jogo carrega o mapa e outro "
+              "aplicativo está usando o disco ao mesmo tempo, "
+              "os dois esperam na fila. Ligando isto, o "
+              "aplicativo de fundo vai para trás na fila e o "
+              "jogo passa na frente. Não para o outro, só faz "
+              "ele esperar um pouco mais. Também nasce "
+              "desligado e restaura ao desativar."},
+    {"chave": "limitador_lista", "aba": "Limitador de CPU",
+     "desde": "1.11.0.0",
+     "titulo": "Limitados nesta ativação",
+     "texto": "Embaixo fica a lista de quem foi limitado "
+              "nesta ativação do foco, e ela mantém quem já "
+              "foi limitado mesmo depois de acalmar ou fechar. "
+              "Quem está acima do limite e não foi limitado "
+              "aparece com o motivo, em linguagem simples. "
+              "Sem aviso na tela durante o jogo: a lista espera "
+              "você aqui."},
+    # ---- Aba Valvula de escape ----
+    {"chave": "valvula_ligar", "aba": "Válvula de escape",
+     "desde": VERSAO_RECURSOS_NOVOS,
+     "titulo": "Sua rede de segurança",
+     "texto": "Esta aba é nova: a válvula de escape nasce "
+              "ligada e tem liga e desliga. Se der problema, ela "
+              "ignora o que ia dar errado, continua rodando e "
+              "deixa o aviso esperando na telinha da aba Foco, "
+              "sem desligar nada nem roubar sua tela. Só se o "
+              "mesmo problema se repetir 10 vezes ela desliga a "
+              "parte com problema e avisa. Exceção: o peso do "
+              "próprio Modo Foco desliga na hora quando bate o "
+              "limite na janela de verificação. Desligada por "
+              "você, nenhuma proteção age, e a aba deixa isso "
+              "claro."},
+    {"chave": "valvula_protecoes", "aba": "Válvula de escape",
+     "desde": VERSAO_RECURSOS_NOVOS,
+     "titulo": "Quando ela age",
+     "texto": "Cada proteção tem sua explicação na setinha: "
+              "o mesmo erro interno 5 vezes em 120 segundos "
+              "impedindo o trabalho, aplicativo limitado que "
+              "fecha e volta 5 vezes em 120 segundos, o "
+              "Windows recusando o limite em massa. Cada "
+              "problema desses é ignorado e registrado; só na "
+              "décima vez do mesmo problema ela desliga a parte "
+              "com problema, para não esconder defeito nem "
+              "estragar seu jogo à toa. O peso do próprio Modo "
+              "Foco é diferente: espera 1 minuto depois de "
+              "ligar o foco, verifica por 30 segundos a cada "
+              "segundo e, passando do limite em 10 das 30 "
+              "verificações, desliga o foco na hora e avisa. "
+              "O limite nasce em 10% e dá para mudar de 1% a "
+              "50% nesta aba."},
+    {"chave": "valvula_fechamento", "aba": "Válvula de escape",
+     "desde": VERSAO_RECURSOS_NOVOS,
+     "titulo": "Nunca fechar o que não deve",
+     "texto": "Antes de fechar qualquer coisa, a lista de "
+              "aplicativos conhecidos é conferida. Fora dela, "
+              "não fecha: ignora a tentativa, continua o resto "
+              "e o aviso fica esperando na telinha, mostrando "
+              "qual aplicativo era. Jogo novo, que não está na "
+              "lista, nunca é fechado: roda livre. Isto é trava "
+              "contra defeito nosso, não comportamento normal."},
+    {"chave": "valvula_registro", "aba": "Válvula de escape",
+     "desde": VERSAO_RECURSOS_NOVOS,
+     "titulo": "O registro do que ela fez",
+     "texto": "Tudo que ela ignorou e o que ela desligou fica "
+              "registrado nesta aba, com motivo e contagem. O "
+              "aviso espera na telinha da aba Foco e aparece ao "
+              "desativar o foco ou reabrir o aplicativo, para "
+              "nunca roubar sua tela no meio da partida."},
+    # ---- Aba Configuracoes ----
+    {"chave": "config_reabrir_jogo", "aba": "Configurações",
+     "desde": "1.0.0.0",
+     "titulo": "Reabrir e o aplicativo fechar",
+     "texto": "Aqui mora o seu jeito de usar. Reabrir "
+              "aplicações fechadas ao desativar traz de volta o "
+              "que o foco fechou, reabrindo o aplicativo e não "
+              "a sessão: aba e documento como estavam não "
+              "voltam. Desativar sozinho quando o "
+              "aplicativo vinculado fechar encerra o foco junto "
+              "com ele, qualquer aplicativo vinculado ao perfil "
+              "em uso, e Oferecer ativar quando um jogo abrir "
+              "pergunta antes, sem ativar nada sozinho."},
+    {"chave": "config_atualizacao", "aba": "Configurações",
+     "desde": "1.0.0.0",
+     "titulo": "Perguntas de atualização",
+     "texto": "Atualização sempre pede sua permissão, nunca "
+              "é silenciosa. Aqui você escolhe se ele pergunta "
+              "também com o aplicativo aberto e de quanto em "
+              "quanto tempo. Seus perfis e configurações ficam "
+              "guardados na pasta de dados do usuário, então "
+              "atualizar nunca apaga perfil de ninguém."},
+    {"chave": "config_voltar", "aba": "Configurações",
+     "desde": "1.0.0.0",
+     "titulo": "Fechar de novo quem voltar",
+     "texto": "Aplicativo conhecido fora do perfil que "
+              "reabrir durante o foco pode ser fechado de novo, "
+              "se passar do tamanho de memória que você "
+              "escolher. Desligado é o padrão e ninguém é "
+              "fechado de novo. Ligado, cuidado com aplicativo "
+              "que o Windows reabre sozinho: ele pode entrar "
+              "num ciclo de fechar e voltar."},
+    {"chave": "config_janela", "aba": "Configurações",
+     "desde": "1.13.0.0",
+     "titulo": "Minimizar e fechar a janela",
+     "texto": "Minimizar fica na barra de tarefas, do jeito "
+              "que você já conhece. Fechar no X vai para os "
+              "ícones ocultos e o Modo Foco continua rodando; "
+              "sair de verdade é pelo menu do ícone. Se "
+              "preferir, dá para mandar o minimizar para os "
+              "ícones ocultos também."},
+    {"chave": "config_assistente_limpeza", "aba": "Configurações",
+     "desde": "1.12.0.0",
+     "titulo": "Rever o assistente e limpar cópias",
+     "texto": "O botão Reabrir o assistente inicial "
+              "reapresenta esta voltinha inteira quando você "
+              "quiser, item por item. E Limpar cópias antigas "
+              "da pasta tira, para a Lixeira, as cópias velhas "
+              "que ficaram na pasta do aplicativo de versões "
+              "antigas."},
+    {"chave": "config_limpar_desinstalar", "aba": "Configurações",
+     "desde": "1.13.0.0",
+     "titulo": "Limpar e desinstalar, separados",
+     "texto": "Dois botões vermelhos, cada um com sua "
+              "confirmação: Limpar perfis e configurações "
+              "deixa o aplicativo como novo, continuando "
+              "instalado. Desinstalar o Modo Foco remove tudo "
+              "de verdade. Os dois mandam para a Lixeira, "
+              "recuperável, e nenhum apaga nada com o foco "
+              "ativo."},
+    # ---- Aba Novidades ----
+    {"chave": "novidades_versoes", "aba": "Novidades",
+     "desde": "1.12.0.0",
+     "titulo": "O que mudou nas últimas versões",
+     "texto": "A aba Novidades conta, curtinho, o que mudou "
+              "nas últimas três versões. Cada versão tem sua "
+              "setinha, e dentro dela cada assunto também: "
+              "clicou, desce a explicação. Tudo nasce fechado, "
+              "para não virar textão."},
+    {"chave": "novidades_site", "aba": "Novidades",
+     "desde": "1.12.0.0",
+     "titulo": "Versões antigas no site",
+     "texto": "Embaixo da aba fica o link para o site, onde "
+              "dá para ver as versões mais antigas a fundo e "
+              "baixar o aplicativo direto, sem extrair nada. "
+              "Baixar e abrir, só isso."},
+    # ---- Aba Ajuda ----
+    {"chave": "ajuda", "aba": "Ajuda", "desde": "1.0.0.0",
+     "titulo": "Ajuda, sem pressa",
+     "texto": "Para fechar: a aba Ajuda explica tudo com "
+              "calma, quando você quiser reler. Pronto, a casa "
+              "é sua. Bom jogo, e que nada roube sua partida."},
+)
+
+
+def etapas_assistente(versao_apresentada=None, instalacao_pura=False):
+    """Itens para mostrar, um por coisa de cada aba: instalacao
+    pura (ou nada apresentado) ve tudo; atualizacao ve so itens
+    mais novos que a versao ja apresentada. Ja viu tudo: lista
+    vazia, sem incomodar."""
+    if instalacao_pura or not versao_apresentada:
+        return list(ETAPAS_ASSISTENTE)
+    vista = version_parts(versao_apresentada)
+    return [etapa for etapa in ETAPAS_ASSISTENTE
+            if version_parts(etapa["desde"]) > vista]
+
+
+def proximo_item_assistente(itens, indice):
+    """Continuar: proximo item, ainda explicando a mesma aba
+    enquanto houver coisa nela. None no ultimo item: concluir."""
+    if indice + 1 < len(itens or ()):
+        return indice + 1
+    return None
+
+
+def pular_aba_assistente(itens, indice):
+    """Pular etapa: salta a explicacao da aba inteira e vai
+    para o primeiro item da proxima aba. None se ja esta na
+    ultima aba: pular encerra o assistente."""
+    itens = list(itens or ())
+    if not itens or indice >= len(itens):
+        return None
+    aba_atual = itens[indice]["aba"]
+    for seguinte in range(indice + 1, len(itens)):
+        if itens[seguinte]["aba"] != aba_atual:
+            return seguinte
+    return None
+
+
+def posicao_na_aba_assistente(itens, indice):
+    """(posicao, total) do item dentro da aba dele, para o
+    cartao dizer \"item 2 de 7 nesta aba\"."""
+    itens = list(itens or ())
+    aba = itens[indice]["aba"]
+    da_aba = [i for i, item in enumerate(itens)
+              if item["aba"] == aba]
+    return da_aba.index(indice) + 1, len(da_aba)
+
+
+def versao_apresentada_apos(etapas, versao_atual=None):
+    """Versao a guardar depois de apresentar (ou pular): a maior
+    entre a atual e a das etapas mostradas, para a proxima
+    abertura nao repetir o que ja foi apresentado."""
+    atual = versao_atual or VERSION
+    candidatas = [atual]
+    candidatas += [e["desde"] for e in (etapas or ())]
+    maior = max(candidatas, key=version_parts)
+    # Nunca gravar versao maior que a do aplicativo: build de
+    # teste apresentando recurso da proxima versao nao pode
+    # calar a apresentacao de verdade quando ela sair.
+    return atual if version_parts(maior) > version_parts(atual) \
+        else maior
+
+
+def linhas_registro_valvula(registro):
+    """Registro da valvula em linguagem de usuario, mais novo
+    primeiro. Vazio diz a verdade: ela nunca precisou agir."""
+    itens = [i for i in (registro or ()) if isinstance(i, dict)]
+    if not itens:
+        return ["A válvula nunca precisou agir neste computador."]
+    linhas = []
+    for item in reversed(itens[-50:]):
+        quando = item.get("quando")
+        hora = (time.strftime("%d/%m %H:%M", time.localtime(quando))
+                if isinstance(quando, (int, float)) else "sem hora")
+        linhas.append(f"{hora}  -  {item.get('motivo', '')}")
+    return linhas
+
+
 JOB_OBJECT_CPU_RATE_CONTROL = 15
 JOB_CPU_ENABLE = 0x00000001
 JOB_CPU_HARD_CAP = 0x00000004
@@ -3427,6 +4531,83 @@ def set_priority(pid, priority):
     try:
         return bool(leitura_auxiliar_segura(
             kernel32.SetPriorityClass, False, handle, priority))
+    finally:
+        _fechar_handle(handle)
+
+
+def afinidade_atual(pid):
+    """Mascara atual do processo, ou None se nao der para ler."""
+    if kernel32 is None:
+        return None
+    handle = _open_process_query(pid)
+    if not handle:
+        return None
+    try:
+        processo = ctypes.c_size_t(0)
+        sistema = ctypes.c_size_t(0)
+        ok = leitura_auxiliar_segura(
+            kernel32.GetProcessAffinityMask, False, handle,
+            ctypes.byref(processo), ctypes.byref(sistema))
+        return processo.value if ok and processo.value else None
+    finally:
+        _fechar_handle(handle)
+
+
+def definir_afinidade(pid, mascara):
+    if kernel32 is None or not mascara:
+        return False
+    handle = leitura_auxiliar_segura(
+        kernel32.OpenProcess, None, PROCESS_SET_INFORMATION,
+        False, pid)
+    if not handle:
+        return False
+    try:
+        return bool(leitura_auxiliar_segura(
+            kernel32.SetProcessAffinityMask, False, handle,
+            ctypes.c_size_t(mascara)))
+    finally:
+        _fechar_handle(handle)
+
+
+# Prioridade de disco (IO): classe 33 do NtSetInformationProcess,
+# valores 0 muito baixa, 1 baixa, 2 normal. Baixa faz o fundo
+# esperar na fila; o original e lido antes e restaurado depois.
+PROCESS_IO_PRIORITY = 33
+IO_PRIORITY_LOW = 1
+
+
+def prioridade_disco_atual(pid):
+    if ntdll is None:
+        return None
+    handle = _open_process_query(pid)
+    if not handle:
+        return None
+    try:
+        valor = ctypes.c_int(2)
+        retorno = leitura_auxiliar_segura(
+            ntdll.NtQueryInformationProcess, -1, handle,
+            PROCESS_IO_PRIORITY, ctypes.byref(valor),
+            ctypes.sizeof(valor), None)
+        return valor.value if retorno == 0 else None
+    finally:
+        _fechar_handle(handle)
+
+
+def definir_prioridade_disco(pid, valor):
+    if ntdll is None:
+        return False
+    handle = leitura_auxiliar_segura(
+        kernel32.OpenProcess, None, PROCESS_SET_INFORMATION,
+        False, pid) if kernel32 is not None else None
+    if not handle:
+        return False
+    try:
+        dado = ctypes.c_int(int(valor))
+        retorno = leitura_auxiliar_segura(
+            ntdll.NtSetInformationProcess, -1, handle,
+            PROCESS_IO_PRIORITY, ctypes.byref(dado),
+            ctypes.sizeof(dado))
+        return retorno == 0
     finally:
         _fechar_handle(handle)
 
@@ -3522,7 +4703,7 @@ PERFIS
 Salvar perfil: ajuste as marcações e clique em Salvar perfil.
 Novo perfil: clique em Novo perfil, dê um nome e ajuste as marcações.
 Exemplo: perfil "Battlefield + Discord", marcando o jogo e o Discord.
-Compartilhar perfil: Exportar perfil abre a lista de todos os perfis, de foco e de prioridade, para marcar os que quer exportar, do jeito que estão salvos. Com a caixa "Juntar os perfis marcados num arquivo só" marcada, sai um arquivo com todos; desmarcada, sai um arquivo para cada perfil. Importar perfil lê arquivo de um perfil ou de vários juntos, e vínculo pode apontar para perfil que veio no mesmo arquivo. Só entra aplicativo que o Modo Foco já conhece e nível de prioridade que existe; se um perfil do arquivo estiver errado ou oferecer risco, o arquivo inteiro é recusado com o motivo, sem mexer nos seus perfis e sem importar metade. Se já existir perfil com o mesmo nome, você escolhe substituir ou guardar os dois, perfil por perfil.
+Compartilhar perfil: Exportar perfil abre a lista de todos os perfis, de foco e de prioridade, para marcar os que quer exportar, do jeito que estão salvos. Perfil de foco leva junto os aplicativos vinculados a ele, para quem importar já ficar com o vínculo. Com a caixa "Juntar os perfis marcados num arquivo só" marcada, sai um arquivo com todos; desmarcada, sai um arquivo para cada perfil. Importar perfil lê arquivo de um perfil ou de vários juntos, e vínculo pode apontar para perfil que veio no mesmo arquivo. Só entra aplicativo que o Modo Foco já conhece e nível de prioridade que existe; se um perfil do arquivo estiver errado ou oferecer risco, o arquivo inteiro é recusado com o motivo, sem mexer nos seus perfis e sem importar metade. Se já existir perfil com o mesmo nome, você escolhe substituir ou guardar os dois, perfil por perfil.
 Onde ficam os dados: perfis, prioridades e configurações moram na pasta de dados do usuário do Windows, fora da pasta do aplicativo. Atualizar o aplicativo não apaga perfil nenhum. Se ainda houver cópia antiga na pasta do aplicativo, ele pergunta se quer mandar para a Lixeira para deixar a pasta limpa; mantendo, não pergunta de novo, e dá para limpar depois em Configurações, em "Limpar cópias antigas da pasta". Durante o foco esse aviso espera, para não aparecer no meio do jogo.
 
 Perfis que já vêm prontos:
@@ -3545,7 +4726,7 @@ Ao desligar: a energia volta ao plano anterior e o que foi fechado reabre.
 
 ABA PRIORIDADE
 
-Lista os aplicativos conhecidos que estão rodando. Marque o aplicativo, escolha o nível (Tempo real, Alta, Acima do normal, Normal, Abaixo do normal ou Baixa, igual ao Gerenciador de Tarefas) e clique em Aplicar prioridade.
+Lista os aplicativos conhecidos que estão rodando. Marque o aplicativo, escolha o nível (Tempo real, Alta, Acima do normal, Normal, Abaixo do normal ou Baixa, igual ao Gerenciador de Tarefas) e clique em Aplicar prioridade. O perfil de prioridade salvo é reaplicado sozinho a cada 30 segundos somente durante o foco; sem foco, nada é reaplicado.
 Tempo real pode travar o PC: use só se souber o que está fazendo.
 
 PÁGINAS DENTRO DE APLICATIVOS (WEBVIEW2)
@@ -3563,6 +4744,28 @@ Esperar zero segundo limita assim que o uso passar do limite. Para liberar, o us
 Para a média ficar no limite escolhido, o Windows recebe um valor um pouco menor. Em medições bem curtas o uso pode passar um pouco do limite, mas a média fica nele.
 Quem está no perfil nunca é limitado. Parte interna do Windows e serviço nunca são tocados. Na dúvida, o Modo Foco não limita e escreve o motivo na lista.
 Desligado é o padrão: quem decide é você. Sem aviso na tela durante o foco: a lista de quem está limitado fica na própria aba e mantém, enquanto o foco estiver ativo, quem já foi limitado desta vez, mesmo depois de acalmar ou fechar. Desativar o foco limpa a lista.
+
+VÍNCULO DE APLICATIVO A PERFIL
+
+Na aba Foco, escreva o nome de um jogo ou qualquer aplicativo e vincule a um perfil. Quando ele abrir com o Modo Foco aberto, ele pergunta qual perfil usar, toda vez, e dá para escolher também o perfil de prioridade; o ligado ao perfil de foco já vem marcado junto. Nada ativa sozinho sem você aceitar. Exportar o perfil leva o vínculo junto.
+
+CONFIGURAÇÕES
+
+Reabrir aplicações fechadas ao desativar: reabre o aplicativo, não a sessão. Aba, documento ou conversa do jeito que estava não volta; o programa abre de novo do começo.
+Desativar o foco sozinho quando o aplicativo vinculado fechar: vale para qualquer aplicativo vinculado ao perfil em uso, não só jogo conhecido. Ele fechou e ficou fechado por alguns segundos, o foco desliga sozinho.
+Fechar quem voltar com mais de X MB: desligado é o padrão e ninguém é fechado de novo. Escolhendo um valor, aplicativo conhecido fora do perfil que reabrir durante o foco usando mais memória que ele é fechado de novo. Cuidado com aplicativo que o Windows reabre sozinho: ele pode entrar num ciclo de fechar e voltar.
+
+VÁLVULA DE ESCAPE
+
+Aba própria, ligada por padrão, com liga e desliga. Se der problema, ela ignora o que ia dar errado, continua rodando e deixa o aviso esperando na telinha de registro da aba Foco, para você ver depois: tentou tal coisa, não conseguiu, foi ignorado. Nada desliga e nenhum aviso rouba a tela no meio da partida. Só se o mesmo problema se repetir 10 vezes ela desliga a parte com problema e avisa, porque ignorar para sempre esconderia o defeito. Exceção: o peso do próprio Modo Foco é verificado em janela: ligou o foco, espera 1 minuto, verifica por 30 segundos a cada segundo e, passando do limite em 10 das 30 verificações, desliga o foco na hora e avisa. O limite nasce em 10% do processador e dá para mudar de 1% a 50% na aba da válvula. Antes de fechar qualquer coisa, a lista de aplicativos conhecidos é conferida: fora dela, não fecha.
+
+NÚCLEOS E FILA DO DISCO
+
+Na aba Limitador de CPU, duas opções desligadas por padrão: mandar o aplicativo de fundo para poucos núcleos (você escolhe quantos, pelos núcleos reais da máquina) e baixar a prioridade de disco dele para o jogo passar na frente na fila. Só durante o foco, só fora do perfil, e tudo volta ao desativar.
+
+ASSISTENTE INICIAL
+
+Na instalação nova ele apresenta tudo, aba por aba e uma coisa de cada vez: Continuar mostra a próxima coisa da mesma aba, Pular etapa pula a aba inteira e Pular assistente encerra tudo. Numa atualização, ele apresenta só o que mudou naquela versão. Dá para reabrir quando quiser em Configurações.
 
 ÍCONES OCULTOS
 
@@ -3731,6 +4934,9 @@ class ModoFoco(tk.Tk):
                   foreground=[("readonly", "#0d1117")])
         self.geometry("640x720")
         self.minsize(520, 560)
+        self._instalacao_pura = (
+            not os.path.exists(CONFIG_FILE)
+            and not os.path.exists(PROFILES_FILE))
         self.profiles = self.load_profiles()
         self.check_vars = {}
         self.groups = []
@@ -3740,6 +4946,26 @@ class ModoFoco(tk.Tk):
         self._largura_janela = 640
         self._explicacoes_abertas = set()
         self._controles_explicacoes = {}
+        # Assistente e pergunta do atalho moram dentro da janela,
+        # um cartao de cada vez: quem chegar com outro aberto
+        # espera na fila, sem empilhar.
+        self._painel_assistente = None
+        self._painel_atalho = None
+        self._fila_paineis_internos = []
+        # Teste de um clique: cartao de abertura nenhum segura
+        # a resposta do gancho nem rouba a apresentacao real.
+        # Adiado nao grava versao apresentada; no fim do teste
+        # (ou na proxima abertura) o assistente aparece normal.
+        self._abertura_adiada_teste = \
+            teste_um_clique_adiar_abertura()
+        self._assistente_adiado_teste = False
+        self._atalho_adiado_teste = False
+        self._copias_adiadas_teste = False
+        self._pendentes_adiados_teste = False
+        self._aviso_pasta_adiado_teste = False
+        self._atualizacao_adiada_teste = None
+        self._fechar_assistente_sem_gravar = None
+        self._fechar_atalho_sem_responder = None
         self.build_ui()
         if ARQUIVOS_MIGRADOS:
             self.write_log(
@@ -3750,8 +4976,11 @@ class ModoFoco(tk.Tk):
                 "está tudo aqui.")
         if AVISO_PASTA_DADOS:
             self.write_log(AVISO_PASTA_DADOS)
-            self.after(400, lambda: messagebox.showwarning(
-                "Modo Foco", AVISO_PASTA_DADOS))
+            if self._abertura_adiada_teste:
+                self._aviso_pasta_adiado_teste = True
+            else:
+                self.after(400, lambda: messagebox.showwarning(
+                    "Modo Foco", AVISO_PASTA_DADOS))
         self.bind("<Configure>", self._ajustar_textos_reativos,
                   add="+")
         self.refresh()
@@ -3760,10 +4989,13 @@ class ModoFoco(tk.Tk):
         self._copias_antigas_pendentes = False
         self._popup_copias_aberto = False
         self._retomar_foco_ativo()
-        self.after(600, self.offer_desktop_shortcut)
-        # Pop-up das copias antigas depois do atalho, um de cada
-        # vez: abrir o aplicativo nao vira fila de janelinhas.
-        self.after(1100, self._oferecer_limpeza_copias_antigas)
+        # Assistente primeiro, pergunta do atalho depois: os dois
+        # dentro da janela, um de cada vez, sem empilhar.
+        self.after(900, self._assistente_inicial_se_preciso)
+        self.after(1400, self.offer_desktop_shortcut)
+        # Pop-up das copias antigas depois, um de cada vez: abrir
+        # o aplicativo nao vira fila de janelinhas.
+        self.after(1900, self._oferecer_limpeza_copias_antigas)
         threading.Thread(target=self.check_update, daemon=True).start()
         # Com o aplicativo aberto tambem confere, a cada 30 minutos:
         # lancou versao nova, a caixinha aparece na hora, sem reabrir.
@@ -3778,6 +5010,469 @@ class ModoFoco(tk.Tk):
         self._games_seen = set()
         threading.Thread(target=self._hotkey_worker, daemon=True).start()
         self.after(300, self._poll_tray)
+        self.valvula = ValvulaEscape(
+            valvula_ligada(getattr(self, "config", {})),
+            valvula_cpu_percent(getattr(self, "config", {})))
+        self._processos_vistos = None
+        self._oferta_vinculo_aberta = False
+        # Aviso nao grave da valvula espera sair do jogo: ao abrir
+        # de novo ele aparece, sem ter roubado foco na partida.
+        self.after(2000, self._mostrar_pendentes_valvula)
+        # Gancho do teste real da valvula: so acorda com o
+        # arquivo de teste ao lado do aplicativo (ver bloco
+        # TESTE_VALVULA_*). Sem ele, este poll so confere que o
+        # arquivo nao existe e nao faz mais nada.
+        self.after(100, self._poll_gancho_teste_valvula)
+
+    def _estado_teste_valvula(self):
+        config = getattr(self, "config", {}) or {}
+        return {
+            "foco_ativo": bool(getattr(self, "focus_active", False)),
+            "limitador_cpu_ligado": bool(
+                config.get("limitador_cpu_ligado", False)),
+            "prioridade_disco_ligada": bool(
+                config.get("prioridade_disco_ligada", False)),
+            "valvula_escape_ligada": valvula_ligada(config),
+            "registro_total": len(
+                config.get("valvula_registro") or []),
+            "pendentes_total": len(
+                config.get("valvula_pendentes") or []),
+            "ignorados_total": sum(
+                getattr(getattr(self, "valvula", None),
+                        "_ignorados", {}).values()),
+            "afinidade_ligada": bool(
+                config.get("afinidade_ligada", False)),
+            "afinidade_nucleos_fundo": config.get(
+                "afinidade_nucleos_fundo"),
+            "limitador_cpu_percent": config.get(
+                "limitador_cpu_percent"),
+            "limitador_cpu_gatilho_seg": config.get(
+                "limitador_cpu_gatilho_seg"),
+            "perfil_atual": self._nome_perfil_atual()
+            if hasattr(self, "profile_var") else None,
+            "teste_um_clique_ativo": bool(getattr(
+                self, "_teste_um_clique_ativo", False)),
+            "assistente_aberto": bool(getattr(
+                self, "_painel_assistente", None)),
+            "atalho_aberto": bool(getattr(
+                self, "_painel_atalho", None)),
+            "cartoes_abertura_adiados_teste": bool(getattr(
+                self, "_abertura_adiada_teste", False)),
+            "assistente_adiado_teste": bool(getattr(
+                self, "_assistente_adiado_teste", False)),
+        }
+
+    def _adiar_cartoes_abertura_teste(self):
+        """Teste de um clique mandou: cartao de abertura sai da
+        frente sem responder por ninguem e sem gravar versao
+        apresentada. O assistente volta no fim do teste, ou na
+        proxima abertura se o teste parar no meio."""
+        ja_adiado = getattr(self, "_abertura_adiada_teste", False)
+        self._abertura_adiada_teste = True
+        self._fila_paineis_internos = []
+        if getattr(self, "_painel_assistente", None) is not None:
+            self._assistente_adiado_teste = True
+            fechar = getattr(
+                self, "_fechar_assistente_sem_gravar", None)
+            if fechar is not None:
+                fechar()
+            elif self._painel_assistente is not None:
+                self._painel_assistente.destroy()
+                self._painel_assistente = None
+                self._assistente_aberto = False
+        if getattr(self, "_painel_atalho", None) is not None:
+            self._atalho_adiado_teste = True
+            fechar = getattr(
+                self, "_fechar_atalho_sem_responder", None)
+            if fechar is not None:
+                fechar()
+            elif self._painel_atalho is not None:
+                self._painel_atalho.destroy()
+                self._painel_atalho = None
+        if not ja_adiado:
+            self.write_log(
+                "Teste de um clique: assistente e cartoes de "
+                "abertura adiados nesta abertura, sem gravar "
+                "versao apresentada.")
+
+    def _liberar_cartoes_abertura_teste(self):
+        """Fim do teste: o que foi adiado aparece normal, na
+        mesma ordem de uma abertura comum."""
+        if not getattr(self, "_abertura_adiada_teste", False):
+            return
+        self._abertura_adiada_teste = False
+        if getattr(self, "_aviso_pasta_adiado_teste", False):
+            self._aviso_pasta_adiado_teste = False
+            if AVISO_PASTA_DADOS:
+                self.after(400, lambda: messagebox.showwarning(
+                    "Modo Foco", AVISO_PASTA_DADOS))
+        if getattr(self, "_assistente_adiado_teste", False):
+            self._assistente_adiado_teste = False
+            self.after(600, self._assistente_inicial_se_preciso)
+        if getattr(self, "_atalho_adiado_teste", False):
+            self._atalho_adiado_teste = False
+            self.after(1100, self.offer_desktop_shortcut)
+        if getattr(self, "_copias_adiadas_teste", False):
+            self._copias_adiadas_teste = False
+            self.after(1600, self._oferecer_limpeza_copias_antigas)
+        if getattr(self, "_pendentes_adiados_teste", False):
+            self._pendentes_adiados_teste = False
+            self.after(2000, self._mostrar_pendentes_valvula)
+        atualizacao = getattr(
+            self, "_atualizacao_adiada_teste", None)
+        if atualizacao:
+            self._atualizacao_adiada_teste = None
+            self.after(2200, self.offer_update, *atualizacao)
+        self.after(800, self._proxima_oferta_vinculo)
+
+    def _responder_teste_valvula(self, nonce, acao, evento=None,
+                                 erro=None):
+        resposta = {"nonce": nonce, "acao": acao,
+                    "estado": self._estado_teste_valvula(),
+                    "evento": evento, "erro": erro}
+        destino = os.path.join(DATA_DIR, TESTE_VALVULA_RESPOSTA)
+        try:
+            with open(destino + ".tmp", "w",
+                      encoding="utf-8") as fh:
+                json.dump(resposta, fh, ensure_ascii=False)
+            os.replace(destino + ".tmp", destino)
+        except OSError:
+            pass
+
+    def _poll_gancho_teste_valvula(self):
+        try:
+            if gancho_teste_valvula_ativo(APP_DIR):
+                caminho = os.path.join(
+                    DATA_DIR, TESTE_VALVULA_COMANDO)
+                if os.path.exists(caminho):
+                    dados = None
+                    try:
+                        with open(caminho, encoding="utf-8") as fh:
+                            dados = json.load(fh)
+                    except (OSError, ValueError):
+                        dados = None
+                    try:
+                        os.remove(caminho)  # uso unico
+                    except OSError:
+                        pass
+                    acao = validar_comando_teste_valvula(
+                        dados, time.time())
+                    if acao is not None:
+                        self._executar_teste_valvula(acao, dados)
+        except Exception:
+            pass  # gancho de teste nunca derruba o aplicativo
+        self.after(700, self._poll_gancho_teste_valvula)
+
+    def _executar_teste_valvula(self, acao, dados):
+        """Provocacao real e controlada, so pelo arquivo de
+        teste: o erro entra na valvula de verdade deste
+        aplicativo aberto. Ignorado nao desliga nada; na decima
+        vez do mesmo problema quem desliga e o
+        _acionar_valvula de sempre, na frente do usuario."""
+        nonce = dados.get("nonce", "")
+        if dados.get("um_clique") is True:
+            # Mesmo com o aplicativo ja aberto e o assistente na
+            # tela, o teste de um clique nao espera clique de
+            # ninguem: adia os cartoes e responde na hora.
+            self._adiar_cartoes_abertura_teste()
+        if acao == "preparar_teste":
+            self._teste_preparar(nonce)
+            return
+        if acao == "religar_teste":
+            self._teste_religar(nonce)
+            return
+        if acao == "desativar_teste":
+            if getattr(self, "focus_active", False):
+                self.restore()
+            self._responder_teste_valvula(nonce, acao)
+            return
+        if acao == "restaurar_tudo":
+            erro = self._teste_restaurar_tudo(dados)
+            self._responder_teste_valvula(nonce, acao, erro=erro)
+            if erro is None and \
+                    dados.get("liberar_abertura") is True:
+                # So a restauracao final libera: restaurar
+                # pendencia no comeco nao pode jogar o
+                # assistente na frente do teste de novo.
+                self.after(
+                    300, self._liberar_cartoes_abertura_teste)
+            return
+        if acao == "estado":
+            self._responder_teste_valvula(nonce, acao)
+            return
+        if acao == "restaurar_config":
+            limpo = restaurar_config_teste_valido(dados)
+            if limpo is None:
+                self._responder_teste_valvula(
+                    nonce, acao, erro="payload recusado")
+                return
+            self.config.update(limpo["config"])
+            self.config["valvula_registro"] = limpo["registro"]
+            self.config["valvula_pendentes"] = limpo["pendentes"]
+            if hasattr(self, "cpu_on_var"):
+                self.cpu_on_var.set(
+                    limpo["config"]["limitador_cpu_ligado"])
+            if hasattr(self, "disco_var"):
+                self.disco_var.set(
+                    limpo["config"]["prioridade_disco_ligada"])
+            if hasattr(self, "valvula_var"):
+                self.valvula_var.set(
+                    limpo["config"]["valvula_escape_ligada"])
+            if hasattr(self, "valvula"):
+                self.valvula.ligada = \
+                    limpo["config"]["valvula_escape_ligada"]
+                # Restaurar encerra o teste: conta de ignorados
+                # zerada, para provocacao de teste nao desligar
+                # nada depois, no uso normal.
+                self.valvula._ignorados = {}
+                self.valvula._erros = {}
+                self.valvula._renascimentos = {}
+                self.valvula._cpu_ciclo_inicio = None
+                self.valvula._cpu_amostras = 0
+                self.valvula._cpu_acima = 0
+                self.valvula._cpu_ultima_amostra = None
+            self._salvar_config_arquivo()
+            self._atualizar_aba_valvula()
+            self.write_log(
+                "Teste real da válvula: configuração de antes "
+                "restaurada pelo arquivo de teste.")
+            self._responder_teste_valvula(nonce, acao)
+            return
+        evento = None
+        if acao in ("erro_limitador", "erro_vigilancia"):
+            parte = ("limitador" if acao == "erro_limitador"
+                     else "vigilancia")
+            chave = f"teste-real-{parte}"
+            for _ in range(VALVULA_ERROS_LIMITE):
+                evento = self.valvula.registrar_erro(
+                    chave, time.time(), impede_vigilancia=True,
+                    parte=parte) or evento
+        elif acao == "fechamento_fora":
+            evento = self.valvula.conferir_fechamento(
+                "jogo-desconhecido-teste.exe")
+        elif acao == "cpu_propria":
+            # Janela provocada na valvula de verdade: espera de
+            # 1 minuto ja vencida e 10 verificacoes acima do
+            # limite, uma por segundo. Quem conta, decide e
+            # desliga e o produto; o peso e que e injetado,
+            # declarado no arquivo de teste.
+            limite = valvula_cpu_percent(
+                getattr(self, "config", {}))
+            base = time.time()
+            self.valvula._cpu_ciclo_inicio = \
+                base - VALVULA_CPU_ESPERA_SEG
+            self.valvula._cpu_amostras = 0
+            self.valvula._cpu_acima = 0
+            self.valvula._cpu_ultima_amostra = None
+            for segundo in range(VALVULA_CPU_ACIMA_LIMITE):
+                evento = self.valvula.registrar_cpu_propria(
+                    limite + 5.0, base + segundo, limite) or evento
+        if evento is None:
+            self._responder_teste_valvula(
+                nonce, acao,
+                erro="válvula não disparou (desligada?)")
+            return
+        self.write_log(
+            "Teste real da válvula: provocação aceita pelo "
+            f"arquivo de teste ({acao}).")
+        # Quem age e o _acionar_valvula de sempre: ignorado nao
+        # desliga nada e o aviso espera na telinha; o evento
+        # final desliga a parte com problema, sem pop-up.
+        self._acionar_valvula(evento)
+        self._responder_teste_valvula(nonce, acao, evento=evento)
+
+    # ------------------------------------------------------
+    # Teste de um clique (teste-tudo-um-clique.pyw)
+    # ------------------------------------------------------
+    def _teste_snapshot_atual(self):
+        config = getattr(self, "config", {}) or {}
+        return {
+            "config_antes": {
+                chave: config.get(chave)
+                for chave in (TESTE_CONFIG_BOOL
+                              + TESTE_CONFIG_NUM
+                              + TESTE_CONFIG_TEXTO)},
+            "registro_antes": list(
+                config.get("valvula_registro") or [])[-50:],
+            "pendentes_antes": list(
+                config.get("valvula_pendentes") or [])[-10:],
+            "perfil_antes": self._nome_perfil_atual(),
+        }
+
+    def _teste_sincronizar_vars(self):
+        config = self.config
+        pares = (("cpu_on_var", "limitador_cpu_ligado"),
+                  ("afinidade_var", "afinidade_ligada"),
+                  ("disco_var", "prioridade_disco_ligada"),
+                  ("valvula_var", "valvula_escape_ligada"))
+        for var, chave in pares:
+            if hasattr(self, var):
+                getattr(self, var).set(bool(config.get(chave)))
+        if hasattr(self, "cpu_cap_var"):
+            self.cpu_cap_var.set(
+                config.get("limitador_cpu_opcao") or "Um núcleo")
+        if hasattr(self, "cpu_custom_var"):
+            valor = config.get(
+                "limitador_cpu_personalizado_percent")
+            if isinstance(valor, (int, float)):
+                self.cpu_custom_var.set(formatar_percent(valor))
+                self._cpu_custom_last = float(valor)
+        if hasattr(self, "cpu_trigger_var"):
+            self.cpu_trigger_var.set(str(
+                config.get("limitador_cpu_gatilho_seg", 3)))
+        if hasattr(self, "afinidade_nucleos_var"):
+            self.afinidade_nucleos_var.set(str(
+                config.get("afinidade_nucleos_fundo", 2)))
+        if hasattr(self, "valvula_cpu_var"):
+            self.valvula_cpu_var.set(formatar_percent(
+                valvula_cpu_percent(config)))
+        if hasattr(self, "valvula"):
+            self.valvula.ligada = valvula_ligada(config)
+            self.valvula.limite_cpu_percent = \
+                valvula_cpu_percent(config)
+
+    def _teste_ativar_seguro(self):
+        """Ativa o foco com o perfil temporario que permite
+        todo aplicativo conhecido: nada real fecha. Sem
+        dialogo de confirmacao porque nao ha nada para
+        fechar; se um dia houver, o teste para em vez de
+        fechar (conferido antes, aqui)."""
+        self.refresh()
+        allowed = self.selected_allowed()
+        para_fechar = [g for g in self.groups
+                       if g["lower"] not in allowed]
+        if para_fechar:
+            return ("ativacao fecharia aplicativo real: "
+                    + ", ".join(g["name"]
+                                for g in para_fechar[:5]))
+        if getattr(self, "_atualizando", False):
+            return "atualizacao baixando; espere terminar"
+        self.toggle_btn.configure(state="disabled")
+        threading.Thread(target=self._activate_worker,
+                         args=(allowed,), daemon=True).start()
+        return None
+
+    def _teste_preparar(self, nonce):
+        if getattr(self, "focus_active", False):
+            self._responder_teste_valvula(
+                nonce, "preparar_teste",
+                erro="foco ja ativo: desative o foco e clique "
+                     "no teste de novo, para ele nao mexer na "
+                     "sua sessao")
+            return
+        if getattr(self, "_teste_um_clique_ativo", False):
+            self._responder_teste_valvula(
+                nonce, "preparar_teste",
+                erro="teste ja em andamento")
+            return
+        snapshot = self._teste_snapshot_atual()
+        self._teste_snapshot = snapshot
+        self._teste_um_clique_ativo = True
+        # Combinacao de teste, so durante o teste.
+        base, _fis, _log = base_teto_cpu()
+        self.config.update({
+            "valvula_escape_ligada": True,
+            "limitador_cpu_ligado": True,
+            "limitador_cpu_opcao": CPU_CUSTOM_LABEL,
+            "limitador_cpu_percent": 6.2,
+            "limitador_cpu_personalizado_percent": 6.2,
+            "limitador_cpu_nucleos":
+                percent_para_nucleos(6.2, base),
+            "limitador_cpu_personalizado":
+                percent_para_nucleos(6.2, base),
+            "limitador_cpu_gatilho_seg": 0,
+            "afinidade_ligada": True,
+            "afinidade_nucleos_fundo": 2,
+            "prioridade_disco_ligada": True,
+            # Nada reabre, oferece ou desativa sozinho no meio
+            # do teste: quem manda e o arquivo de teste.
+            "reabrir_fechadas": False,
+            "restaurar_ao_fechar_jogo": False,
+            "ativar_ao_abrir_jogo": False,
+        })
+        # Perfil temporario so na memoria, nunca salvo.
+        self.profiles[TESTE_PERFIL_TEMPORARIO] = sorted(CLOSEABLE)
+        self._definir_opcoes_perfil(TESTE_PERFIL_TEMPORARIO)
+        self.apply_profile_checks()
+        self._teste_sincronizar_vars()
+        self._salvar_config_arquivo()
+        self._atualizar_aba_valvula()
+        self.write_log(
+            "Teste de um clique: configuracao de teste aplicada "
+            "(valvula, limitador 6,2% espera 0, afinidade 2 "
+            "nucleos, disco, perfil temporario que permite "
+            "tudo). A de antes volta no fim.")
+        erro = self._teste_ativar_seguro()
+        resposta = {"snapshot": snapshot}
+        if erro:
+            self._teste_restaurar_tudo(snapshot)
+            self._responder_teste_valvula(
+                nonce, "preparar_teste", erro=erro,
+                evento=resposta)
+            return
+        self._responder_teste_valvula(
+            nonce, "preparar_teste", evento=resposta)
+
+    def _teste_religar(self, nonce):
+        """Entre itens: religa limitador e foco sozinho, sem
+        clique do usuario e sem fechar nada real."""
+        if not getattr(self, "_teste_um_clique_ativo", False):
+            self._responder_teste_valvula(
+                nonce, "religar_teste",
+                erro="teste nao esta em andamento")
+            return
+        self.config["limitador_cpu_ligado"] = True
+        self.config["afinidade_ligada"] = True
+        self.config["prioridade_disco_ligada"] = True
+        self.config["valvula_escape_ligada"] = True
+        self._teste_sincronizar_vars()
+        self._salvar_config_arquivo()
+        if getattr(self, "focus_active", False):
+            self._responder_teste_valvula(nonce, "religar_teste")
+            return
+        erro = self._teste_ativar_seguro()
+        self._responder_teste_valvula(
+            nonce, "religar_teste", erro=erro)
+
+    def _teste_restaurar_tudo(self, snapshot):
+        """Devolve configuracao, registro, pendentes e perfil
+        exatamente como estavam; perfil temporario some da
+        memoria e nunca foi salvo. Foco desligado no fim."""
+        limpo = config_teste_um_clique_valida(snapshot)
+        if limpo is None:
+            return "snapshot recusado"
+        if getattr(self, "focus_active", False):
+            self.restore()
+        for chave, valor in limpo["config"].items():
+            if valor is None:
+                self.config.pop(chave, None)
+            else:
+                self.config[chave] = valor
+        self.config["valvula_registro"] = limpo["registro"]
+        self.config["valvula_pendentes"] = limpo["pendentes"]
+        self.profiles.pop(TESTE_PERFIL_TEMPORARIO, None)
+        perfil = limpo["perfil"]
+        if perfil not in self.profiles:
+            perfil = next(iter(self.profiles))
+        self._teste_um_clique_ativo = False
+        self._teste_snapshot = None
+        self._definir_opcoes_perfil(perfil)
+        self.apply_profile_checks()
+        self._teste_sincronizar_vars()
+        if hasattr(self, "valvula"):
+            self.valvula._ignorados = {}
+            self.valvula._erros = {}
+            self.valvula._renascimentos = {}
+            self.valvula._cpu_ciclo_inicio = None
+            self.valvula._cpu_amostras = 0
+            self.valvula._cpu_acima = 0
+            self.valvula._cpu_ultima_amostra = None
+        self._salvar_config_arquivo()
+        self._atualizar_aba_valvula()
+        self.write_log(
+            "Teste de um clique: configuracao de antes "
+            "restaurada, perfil temporario removido.")
+        return None
 
     def _mostrar_nos_ocultos(self):
         self.withdraw()
@@ -3810,10 +5505,7 @@ class ModoFoco(tk.Tk):
         if comportamento_janela(config)["fechar_ocultos"]:
             self._mostrar_nos_ocultos()
             return
-        if self.tray is not None:
-            self.tray.remove()
-            self.tray = None
-        self.destroy()
+        self._sair_de_verdade()
 
     def _hotkey_worker(self):
         # Atalho global Ctrl+Alt+F: liga/desliga o foco de qualquer
@@ -3827,33 +5519,77 @@ class ModoFoco(tk.Tk):
             if msg.message == 0x0312:  # WM_HOTKEY
                 self.tray_events.put("toggle")
 
+    def _sair_de_verdade(self):
+        # Sair com foco ativo sem restaurar deixava energia,
+        # barra e prioridade mexidas: pergunta antes.
+        if getattr(self, "focus_active", False):
+            if not messagebox.askyesno(
+                    "Modo Foco",
+                    "O foco está ativo. Desativar o foco, "
+                    "restaurando tudo, e sair?"):
+                return False
+            self.restore()
+        if self.tray is not None:
+            self.tray.remove()
+            self.tray = None
+        self.destroy()
+        return True
+
     def _poll_tray(self):
+        # Segunda instancia (atalho clicado com a janela nos
+        # icones ocultos) deixa um sinal; quem ja esta aberto
+        # mostra a janela em vez de nada acontecer.
+        sinal = os.path.join(DATA_DIR, "mostrar-janela.txt")
+        try:
+            if os.path.exists(sinal):
+                os.remove(sinal)
+                self.deiconify()
+                self.lift()
+                self.focus_force()
+        except OSError:
+            pass
         try:
             while True:
                 event = self.tray_events.get_nowait()
-                if event in ("open", "config", "toggle"):
+                if event in ("open", "config"):
                     self.deiconify()
                     self.lift()
                     self.focus_force()
                     if event == "config":
                         self.notebook.select(self.config_tab)
-                    elif event == "toggle":
-                        self.toggle_focus()
+                elif event == "toggle":
+                    # Atalho global e menu alternam sem abrir a
+                    # janela na cara do jogo.
+                    self.toggle_focus()
                 elif event == "exit":
-                    if self.tray is not None:
-                        self.tray.remove()
-                    self.destroy()
-                    return
+                    if self._sair_de_verdade():
+                        return
         except queue.Empty:
             pass
         self.after(300, self._poll_tray)
 
     def _apply_priority_profile(self):
-        # Perfil de Prioridade reaplicado a cada 30 segundos: pega
-        # aplicativo que abriu depois, sem brigar a cada 4 segundos
-        # com ajuste manual feito no Gerenciador de Tarefas.
+        # Perfil de Prioridade reaplicado a cada 30 segundos SO
+        # durante o foco: pega aplicativo que abriu depois, sem
+        # brigar a cada 4 segundos com ajuste manual feito no
+        # Gerenciador de Tarefas. Sem foco, nada e reaplicado:
+        # prioridade salva nao manda no PC o dia todo. O botao
+        # Aplicar prioridade continua manual, quando a pessoa
+        # clica.
+        if not getattr(self, "focus_active", False):
+            self.after(30 * 1000, self._apply_priority_profile)
+            return
         try:
-            for lower, level in linked_levels(self.priority_data, self._nome_perfil_atual()).items():
+            sessao = getattr(self, "_prioridade_sessao", None)
+            if sessao is None:
+                niveis = linked_levels(
+                    self.priority_data, self._nome_perfil_atual())
+            elif sessao:
+                niveis = self.priority_data["profiles"].get(
+                    sessao, {})
+            else:
+                niveis = {}
+            for lower, level in niveis.items():
                 row = self.prio_rows.get(lower)
                 if row:
                     for pid in row[2]:
@@ -3864,10 +5600,15 @@ class ModoFoco(tk.Tk):
 
     def _periodic_update_check(self):
         config = getattr(self, "config", None) or self.load_config()
-        if config.get("perguntar_atualizacao_aberto", True):
+        minutos = update_interval_minutes(config)
+        if (config.get("perguntar_atualizacao_aberto", True)
+                and not getattr(self, "focus_active", False)
+                and update_due(
+                    getattr(self, "_last_update_check", 0),
+                    time.time(), minutos)):
+            self._last_update_check = time.time()
             threading.Thread(target=self.check_update, args=(True,),
                              daemon=True).start()
-        self._last_update_check = time.time()
         self.after(60 * 1000, self._periodic_update_check)
 
     def check_update(self, periodic=False):
@@ -3916,6 +5657,19 @@ class ModoFoco(tk.Tk):
                 pass
 
     def offer_update(self, latest, url, periodic=False):
+        if getattr(self, "_abertura_adiada_teste", False) or \
+                getattr(self, "_teste_um_clique_ativo", False):
+            self._atualizacao_adiada_teste = (
+                latest, url, periodic)
+            return
+        if getattr(self, "focus_active", False) or \
+                self._painel_interno_aberto():
+            # Atualizacao nunca rouba a tela no meio do jogo nem
+            # empilha sobre assistente ou pergunta do atalho:
+            # espera e oferece depois, com o foco desligado.
+            self.after(60 * 1000, self.offer_update,
+                       latest, url, periodic)
+            return
         # Abrindo: sempre pergunta, sem "nao perguntar mais".
         # Ja aberto: a caixinha ganha "Nao perguntar mais desta
         # versao", e a escolha fica salva nas configuracoes,
@@ -3976,6 +5730,7 @@ class ModoFoco(tk.Tk):
         # o aplicativo dentro dele). Ao reabrir, ele monta as
         # pecas novas na pasta de dados e limpa as antigas;
         # perfis e configuracoes nao sao tocados.
+        self._atualizando = True
         try:
             import tempfile
             import urllib.request
@@ -4026,6 +5781,7 @@ class ModoFoco(tk.Tk):
                              creationflags=0x08000000)
             self.after(0, self.destroy)
         except Exception:
+            self._atualizando = False
             self.after(0, self.write_log,
                        "Atualizacao falhou. Tente baixar pelo site.")
 
@@ -4047,6 +5803,9 @@ class ModoFoco(tk.Tk):
         return result.stdout.strip()
 
     def offer_desktop_shortcut(self):
+        if getattr(self, "_abertura_adiada_teste", False):
+            self._atalho_adiado_teste = True
+            return
         # Atalho existente apontando para versao antiga (codigo .pyw ou
         # executavel em outra pasta) e corrigido para este executavel.
         # Vale para Area de Trabalho e atalho fixado na barra de tarefas.
@@ -4082,7 +5841,11 @@ class ModoFoco(tk.Tk):
         config = getattr(self, "config", None) or self.load_config()
         if config.get("nao_perguntar_atalho"):
             return
-        resposta = self.ask_shortcut()
+        self.ask_shortcut(
+            lambda resposta: self._resposta_atalho(
+                resposta, config, shortcut))
+
+    def _resposta_atalho(self, resposta, config, shortcut):
         if resposta == "nunca":
             config["nao_perguntar_atalho"] = True
             self.config = config
@@ -4106,35 +5869,107 @@ class ModoFoco(tk.Tk):
         except Exception:
             pass
 
-    def ask_shortcut(self):
-        # Pop-up classico de tres opcoes: Sim, Nao e Nao perguntar novamente.
-        dialog = tk.Toplevel(self)
-        dialog.title("Modo Foco")
-        dialog.configure(bg="#0d1117")
-        dialog.resizable(False, False)
-        dialog.transient(self)
-        dialog.grab_set()
-        dialog.attributes("-topmost", True)
-        dialog.lift()
-        dialog.focus_force()
-        ttk.Label(dialog, padding=(16, 14),
-                  text="Quer criar um atalho do Modo Foco na Área de Trabalho?"
-                  ).pack()
-        result = {"value": "nao"}
+    def _painel_interno_aberto(self):
+        return bool(getattr(self, "_painel_assistente", None)
+                    or getattr(self, "_painel_atalho", None))
+
+    def _proximo_painel_interno(self):
+        fila = getattr(self, "_fila_paineis_internos", [])
+        if fila and not self._painel_interno_aberto():
+            self.after(60, fila.pop(0))
+
+    def ask_shortcut(self, ao_responder):
+        """Pergunta do atalho dentro da propria janela, igual ao
+        assistente: cartao sobre as abas, aplicativo visivel ao
+        redor, nada de janela separada fria. Sim, Nao e Nao
+        perguntar novamente, comportamento igual ao de antes;
+        so mudou onde aparece. Se o assistente estiver aberto,
+        espera na fila e aparece quando ele fechar."""
+        if getattr(self, "_abertura_adiada_teste", False):
+            self._atalho_adiado_teste = True
+            return
+        if getattr(self, "_painel_atalho", None) is not None:
+            return
+        if getattr(self, "_painel_assistente", None) is not None:
+            self._fila_paineis_internos.append(
+                lambda: self.ask_shortcut(ao_responder))
+            return
+        fundo = "#161b22"
+        painel = tk.Frame(
+            self, bg=fundo, bd=0, highlightthickness=2,
+            highlightbackground="#58a6ff",
+            highlightcolor="#58a6ff")
+        self._painel_atalho = painel
+        painel.place(relx=0.5, rely=0.985, anchor="s",
+                     relwidth=0.9)
+        painel.lift()
+        tk.Label(painel, text="Um atalho para abrir rapidinho?",
+                 bg=fundo, fg="#58a6ff",
+                 font=("Segoe UI", 10, "bold")).pack(
+                     anchor="w", padx=18, pady=(14, 0))
+        pergunta = tk.Label(
+            painel, bg=fundo, fg="#e6edf3", justify="left",
+            wraplength=420, font=("Segoe UI", 12),
+            text="Quer criar um atalho do Modo Foco na "
+                 "Área de Trabalho?")
+        pergunta.pack(anchor="w", fill="x", padx=18, pady=(6, 0))
+
+        def ajustar_texto(event=None):
+            largura = painel.winfo_width()
+            if largura > 80:
+                pergunta.configure(wraplength=largura - 36)
+
+        painel.bind("<Configure>", ajustar_texto)
+        estado = {"respondido": False}
+
         def choose(value):
-            result["value"] = value
-            dialog.destroy()
-        row = ttk.Frame(dialog)
-        row.pack(pady=(0, 14))
-        ttk.Button(row, text="Sim", command=lambda: choose("sim")).pack(
-            side="left", padx=4)
-        ttk.Button(row, text="Não", command=lambda: choose("nao")).pack(
-            side="left", padx=4)
-        ttk.Button(row, text="Não perguntar novamente",
-                   command=lambda: choose("nunca")).pack(side="left", padx=4)
-        dialog.protocol("WM_DELETE_WINDOW", lambda: choose("nao"))
-        self.wait_window(dialog)
-        return result["value"]
+            if estado["respondido"]:
+                return
+            estado["respondido"] = True
+            self._painel_atalho = None
+            self._fechar_atalho_sem_responder = None
+            painel.destroy()
+            ao_responder(value)
+            self._proximo_painel_interno()
+
+        def fechar_sem_responder():
+            # Teste de um clique adiou a pergunta: nao vale
+            # como Sim, Nao nem Nao perguntar novamente.
+            if estado["respondido"]:
+                return
+            estado["respondido"] = True
+            self._painel_atalho = None
+            self._fechar_atalho_sem_responder = None
+            painel.destroy()
+
+        self._fechar_atalho_sem_responder = fechar_sem_responder
+
+        botoes = tk.Frame(painel, bg=fundo)
+        botoes.pack(fill="x", padx=18, pady=(12, 16))
+
+        def botao(texto, valor, destaque=False):
+            return tk.Button(
+                botoes, text=texto,
+                command=lambda: choose(valor),
+                bg="#1f6feb" if destaque else "#21262d",
+                fg="white" if destaque else "#e6edf3",
+                activebackground="#388bfd" if destaque else "#30363d",
+                activeforeground="white",
+                font=("Segoe UI", 10,
+                      "bold" if destaque else "normal"),
+                relief="flat", bd=0, padx=12, pady=6,
+                cursor="hand2")
+
+        sim = botao("Sim", "sim", destaque=True)
+        sim.pack(side="left", padx=(0, 6))
+        nao = botao("Não", "nao")
+        nao.pack(side="left", padx=6)
+        nunca = botao("Não perguntar novamente", "nunca")
+        nunca.pack(side="right", padx=(6, 0))
+        for widget in (painel, sim, nao, nunca):
+            widget.bind("<Escape>", lambda _e: choose("nao"))
+        ajustar_texto()
+        sim.focus_set()
 
     def _salvar_config_direto(self):
         """Grava a configuracao atual sem passar pelos controles
@@ -4158,6 +5993,10 @@ class ModoFoco(tk.Tk):
         empilhado em outro pop-up. Manter lembra a escolha daquelas
         copias; limpar depois continua possivel em Configuracoes,
         pelo botao que chama isto com manual=True."""
+        if not manual and getattr(
+                self, "_abertura_adiada_teste", False):
+            self._copias_adiadas_teste = True
+            return
         if getattr(self, "_popup_copias_aberto", False):
             return
         config = getattr(self, "config", None) or self.load_config()
@@ -4189,6 +6028,7 @@ class ModoFoco(tk.Tk):
                 config, assinaturas):
             return
         if not manual and (self.grab_current() is not None
+                           or self._painel_interno_aberto()
                            or not self.winfo_viewable()):
             # Outro pop-up na frente ou janela escondida: espera
             # um pouco em vez de empilhar janela ou roubar foco.
@@ -4590,6 +6430,9 @@ class ModoFoco(tk.Tk):
         cpu_tab = ttk.Frame(notebook)
         self.cpu_tab = cpu_tab
         notebook.add(cpu_tab, text="Limitador de CPU")
+        valvula_tab = ttk.Frame(notebook)
+        self.valvula_tab = valvula_tab
+        notebook.add(valvula_tab, text="Válvula de escape")
         config_tab = ttk.Frame(notebook)
         self.config_tab = config_tab
         notebook.add(config_tab, text="Configurações")
@@ -4602,6 +6445,12 @@ class ModoFoco(tk.Tk):
         self.build_config_tab(self.scrollable(config_tab))
         self.build_priority_tab(prio_tab)
         self.build_cpu_tab(self.scrollable(cpu_tab))
+        self.build_valvula_tab(self.scrollable(valvula_tab))
+        self._abas = {"Foco": tab, "Prioridade": prio_tab,
+                      "Limitador de CPU": cpu_tab,
+                      "Válvula de escape": valvula_tab,
+                      "Configurações": config_tab,
+                      "Novidades": novidades_tab, "Ajuda": help_tab}
         help_text = tk.Text(help_tab, wrap="word", bg="#0d1117", fg="#e6edf3",
                             font=("Segoe UI", 11), borderwidth=0, padx=14, pady=12)
         help_scroll = ttk.Scrollbar(help_tab, orient="vertical",
@@ -4620,7 +6469,10 @@ class ModoFoco(tk.Tk):
         self.profile_box = ttk.Combobox(
             top, textvariable=self.profile_var, values=[],
             state="readonly", width=NOME_PERFIL_LIMITE_FOCO)
-        self._definir_opcoes_perfil(next(iter(self.profiles)))
+        salvo = self.config.get("perfil_foco_selecionado")
+        self._definir_opcoes_perfil(
+            salvo if salvo in self.profiles
+            else next(iter(self.profiles)))
         self.profile_box.pack(side="left", padx=6)
         self.profile_box.bind("<<ComboboxSelected>>", lambda _e: self.apply_profile_checks())
         ttk.Button(top, text="Salvar perfil", command=self.save_current_profile).pack(side="left", padx=3)
@@ -4644,15 +6496,59 @@ class ModoFoco(tk.Tk):
                  "vários juntos. Só entra aplicativo que o Modo Foco "
                  "já conhece; se um perfil do arquivo estiver errado, "
                  "o arquivo inteiro é recusado com o motivo, sem "
-                 "mexer nos seus perfis. Se o nome já existir, você "
-                 "escolhe substituir ou guardar os dois.")
+                 "mexer nos seus perfis. Perfil de foco leva junto "
+                 "os aplicativos vinculados a ele. Se o nome já "
+                 "existir, você escolhe substituir ou guardar os "
+                 "dois.")
 
+        vinculo = ttk.Frame(tab, padding=(10, 6, 10, 0))
+        vinculo.pack(fill="x")
+        ttk.Label(vinculo, text="Quando abrir:").pack(side="left")
+        self.vinculo_processo_var = tk.StringVar(value="")
+        vinculo_entry = ttk.Entry(
+            vinculo, textvariable=self.vinculo_processo_var, width=22)
+        aplicar_validacao_entrada(vinculo_entry, "texto")
+        vinculo_entry.pack(side="left", padx=6)
+        ttk.Label(vinculo, text="oferecer o perfil:").pack(side="left")
+        self.vinculo_perfil_var = tk.StringVar(value="")
+        self._vinculo_exibicao = {}
+        self.vinculo_perfil_box = ttk.Combobox(
+            vinculo, textvariable=self.vinculo_perfil_var,
+            state="readonly", width=24, values=[])
+        self.vinculo_perfil_box.pack(side="left", padx=6)
+        ttk.Button(vinculo, text="Vincular",
+                   command=self._vincular_processo).pack(
+                       side="left", padx=3)
+        ttk.Button(vinculo, text="Remover vínculo",
+                   command=self._remover_vinculo_processo).pack(
+                       side="left", padx=3)
+        self.vinculos_var = tk.StringVar(value="")
+        rotulo_vinculos = ttk.Label(
+            tab, textvariable=self.vinculos_var, foreground="#8b949e",
+            justify="left", padding=(10, 2))
+        rotulo_vinculos.pack(anchor="w", fill="x")
+        self._registrar_texto_reativo(rotulo_vinculos, margem=50)
+        self._rotulo_explicativo(
+            tab, chave="foco_vinculo_processo", margem=50,
+            padding=(10, 0),
+            text="Escreva o nome do aplicativo (ex.: bf4.exe) e "
+                 "vincule a um perfil. Quando ele abrir com o Modo "
+                 "Foco aberto, ele pergunta qual perfil usar, toda "
+                 "vez, e dá para escolher também o perfil de "
+                 "prioridade. Nada ativa sozinho sem você aceitar. "
+                 "Exportar o perfil leva o vínculo junto, e com a "
+                 "opção ligada nas Configurações, fechar o "
+                 "aplicativo vinculado desativa o foco sozinho.")
+        self._atualizar_vinculo_opcoes()
         self._rotulo_explicativo(
             tab, chave="foco_pode_rodar", margem=50, padding=(10, 0),
             text="Marque o que PODE rodar. Só aplicativo conhecido "
-                 "desta lista fecha. Parte interna do Windows, "
-                 "licença e aplicativo desconhecido nunca fecham, "
-                 "nem aparecem aqui.")
+                 "desta lista fecha. Ajudante de aplicativo "
+                 "marcado vem junto e a caixinha dele fica "
+                 "travada: para soltar, desmarque o aplicativo "
+                 "principal. Parte interna do Windows, licença e "
+                 "aplicativo desconhecido nunca fecham, nem "
+                 "aparecem aqui.")
 
         container = ttk.Frame(tab, padding=10)
         container.pack(fill="both", expand=True)
@@ -4703,7 +6599,7 @@ class ModoFoco(tk.Tk):
             with open(CONFIG_FILE, encoding="utf-8") as fh:
                 data = json.load(fh)
             if isinstance(data, dict):
-                return data
+                return migrar_config(data)
         except Exception:
             pass
         return {}
@@ -4730,11 +6626,6 @@ class ModoFoco(tk.Tk):
 
     def build_config_tab(self, tab):
         self.config = self.load_config()
-        abertas = getattr(self, "_explicacoes_abertas", None)
-        if abertas is None:
-            abertas = self._explicacoes_abertas = set()
-        abertas.update(explicacoes_iniciais_fechamentos(
-            self.config.get("limite_fechamentos", 0)))
         ttk.Label(tab, text="Configurações", font=("Segoe UI", 14, "bold"),
                   padding=(12, 12)).pack(anchor="w")
         self.reopen_var = tk.BooleanVar(
@@ -4745,21 +6636,30 @@ class ModoFoco(tk.Tk):
             command=self.save_config).pack(anchor="w", padx=12, pady=(6, 2))
         self._rotulo_explicativo(
             tab, chave="config_reabrir", margem=74,
-            text="Esta opção só vale se for ligada ou desligada antes "
-                 "de ativar o foco. Desligada, o Modo Foco nem anota "
-                 "o que estava aberto, então não há o que reabrir "
-                 "depois.")
+            text="Reabre o aplicativo, não a sessão: aba, "
+                 "documento ou conversa do jeito que estava não "
+                 "volta, o programa abre de novo do começo. Esta "
+                 "opção só vale se for ligada ou desligada antes "
+                 "de ativar o foco. Desligada, o Modo Foco nem "
+                 "anota o que estava aberto, então não há o que "
+                 "reabrir depois.")
         self.restore_game_var = tk.BooleanVar(
             value=bool(self.config.get("restaurar_ao_fechar_jogo", False)))
         ttk.Checkbutton(
             tab, variable=self.restore_game_var,
-            text="Desativar o foco sozinho quando o jogo fechar",
+            text="Desativar o foco sozinho quando o aplicativo "
+                 "vinculado fechar",
             command=self.save_config).pack(anchor="w", padx=12, pady=(10, 2))
         self._rotulo_explicativo(
-            tab, chave="config_jogo_fechar", margem=74,
-            text="Complemento da opção acima: o jogo fechou, o foco "
-                 "desliga sozinho e o que foi fechado reabre, se a "
-                 "opção de reabrir estiver ligada.")
+            tab, chave="config_aplicativo_fechar", margem=74,
+            text="Vale para qualquer aplicativo vinculado ao "
+                 "perfil em uso (aba Foco, em Quando abrir), não "
+                 "só jogo conhecido. Ele fechou e ficou fechado "
+                 "por alguns segundos, o foco desliga sozinho e "
+                 "o que foi fechado reabre, se a opção de reabrir "
+                 "estiver ligada. Sem aplicativo vinculado a este "
+                 "perfil, nada desliga sozinho: o foco continua "
+                 "até você desativar.")
         self.update_open_var = tk.BooleanVar(
             value=bool(self.config.get("perguntar_atualizacao_aberto", True)))
         ttk.Checkbutton(
@@ -4771,8 +6671,9 @@ class ModoFoco(tk.Tk):
             tab, chave="config_atualizacao", margem=74,
             text="Desligada, ele só pergunta ao abrir. O tempo entre "
                  "perguntas é escolhido abaixo. Na caixinha, "
-                 "\"Não perguntar mais desta versão\" fica salvo: "
-                 "só volta a perguntar quando sair versão mais nova.")
+                 "\"Não perguntar mais desta versão\" fica salvo "
+                 "para as perguntas com o aplicativo aberto; ao "
+                 "abrir, ele pergunta de novo uma vez.")
         row = ttk.Frame(tab)
         self.update_interval_row = row
         row.pack(anchor="w", padx=12, pady=(10, 2))
@@ -4837,41 +6738,18 @@ class ModoFoco(tk.Tk):
             self.ram_custom_entry.configure(state="disabled")
         self._rotulo_explicativo(
             tab, chave="config_memoria_voltar", margem=74,
-            text="Vale para aplicativo conhecido fora do perfil que "
-                 "reabrir durante o foco, usando mais memória que o "
-                 "valor acima. Aplicativo desconhecido e parte "
-                 "interna do Windows nunca são tocados.")
-
-        max_att = int(self.config.get("limite_fechamentos", 0))
-        att_options = {"Desligado": 0, "1 vez": 1, "3 vezes": 3,
-                       "5 vezes": 5, "10 vezes": 10,
-                       "Indefinidamente": -1}
-        att_label = next((k for k, v in att_options.items()
-                          if v == max_att), "Desligado")
-        att_row = ttk.Frame(tab)
-        att_row.pack(anchor="w", padx=12, pady=(12, 0))
-        ttk.Label(att_row,
-                  text="Fechar o mesmo aplicativo no máximo").pack(
-                      side="left")
-        self.attempts_var = tk.StringVar(value=att_label)
-        self.attempts_options = att_options
-        att_box = ttk.Combobox(
-            att_row, textvariable=self.attempts_var, width=16,
-            state="readonly", values=list(att_options))
-        att_box.pack(side="left", padx=6)
-        att_box.bind("<<ComboboxSelected>>", self._attempts_changed)
-        self._rotulo_explicativo(
-            tab, chave="config_fechamentos", margem=74,
-            text="Desligado é o padrão: quem decide é você. "
-                 "Desligado, o Modo Foco não fecha de novo quem "
-                 "reabrir durante o foco.")
-        self._rotulo_explicativo(
-            tab, chave="config_aviso_indefinidamente", margem=74, foreground="#d29922",
-            text="Aviso do \"Indefinidamente\": aplicativo que o "
-                 "Windows reabre sozinho vai ser fechado sem parar, "
-                 "a cada 15 segundos. Isso pode gastar processador, "
-                 "fazer o aplicativo perder trabalho não salvo e "
-                 "virar um ciclo sem fim.")
+            text="Desligado é o padrão: ninguém é fechado de "
+                 "novo. Escolhendo um valor, aplicativo conhecido "
+                 "fora do perfil que reabrir durante o foco "
+                 "usando mais memória que ele é fechado de novo, "
+                 "quantas vezes ele voltar. Cuidado: aplicativo "
+                 "que o Windows reabre sozinho pode entrar num "
+                 "ciclo de fechar e voltar a cada 15 segundos, "
+                 "gastando processador e perdendo trabalho não "
+                 "salvo; se acontecer, desligue esta opção ou "
+                 "ponha o aplicativo no perfil. Aplicativo "
+                 "desconhecido e parte interna do Windows nunca "
+                 "são tocados.")
         self.game_var = tk.BooleanVar(
             value=bool(self.config.get("ativar_ao_abrir_jogo", False)))
         ttk.Checkbutton(
@@ -4910,6 +6788,19 @@ class ModoFoco(tk.Tk):
                  "Se preferir o outro jeito, desligue o fechar "
                  "para os ícones ocultos ou ligue o minimizar "
                  "para eles.")
+        ttk.Button(
+            tab, text="Reabrir o assistente inicial",
+            command=lambda: self._abrir_assistente(
+                list(ETAPAS_ASSISTENTE))).pack(
+                anchor="w", padx=12, pady=(14, 2))
+        self._rotulo_explicativo(
+            tab, chave="config_assistente", margem=74,
+            text="Reapresenta o assistente inicial inteiro, item "
+                 "por item em cada aba: Continuar explica a "
+                 "próxima coisa da aba, Pular etapa pula a aba "
+                 "inteira e Pular assistente encerra tudo. "
+                 "Na instalação nova ele apresenta tudo; numa "
+                 "atualização, só o que mudou naquela versão.")
         ttk.Button(
             tab, text="Limpar cópias antigas da pasta",
             command=lambda: self._oferecer_limpeza_copias_antigas(
@@ -4995,7 +6886,8 @@ class ModoFoco(tk.Tk):
                 botao="Desinstalar"):
             return
         plano = plano_desinstalacao(
-            DATA_DIR, atalhos=self._atalhos_conhecidos())
+            DATA_DIR, atalhos=self._atalhos_conhecidos(),
+            pasta_app=APP_DIR)
         pecas = pasta_pecas_internas(DATA_DIR)
         depois = [c for c in plano if c == pecas]
         executavel = executavel_para_desinstalar(
@@ -5078,7 +6970,7 @@ class ModoFoco(tk.Tk):
                       "e use Desinstalar o Modo Foco.",
                 botao="Limpar"):
             return
-        plano = plano_limpeza_dados(DATA_DIR)
+        plano = plano_limpeza_dados(DATA_DIR, APP_DIR)
         if plano:
             try:
                 _enviar_para_lixeira(plano)
@@ -5199,17 +7091,6 @@ class ModoFoco(tk.Tk):
         self.ram_custom_var.set(str(value))
         self.save_config()
 
-    def _attempts_changed(self, _event=None):
-        limite = self.attempts_options[self.attempts_var.get()]
-        self.config["limite_fechamentos"] = limite
-        abertas = getattr(self, "_explicacoes_abertas", None)
-        if abertas is None:
-            abertas = self._explicacoes_abertas = set()
-        registrar_escolha_fechamentos(abertas, limite)
-        self._mostrar_explicacao(
-            "config_aviso_indefinidamente")
-        self.save_config()
-
     def save_config(self):
         self.config["reabrir_fechadas"] = bool(self.reopen_var.get())
         if hasattr(self, "restore_game_var"):
@@ -5222,6 +7103,31 @@ class ModoFoco(tk.Tk):
         if hasattr(self, "close_tray_var"):
             self.config["fechar_ocultos"] = bool(
                 self.close_tray_var.get())
+        if hasattr(self, "valvula_var"):
+            self.config["valvula_escape_ligada"] = bool(
+                self.valvula_var.get())
+            if hasattr(self, "valvula"):
+                self.valvula.ligada = bool(self.valvula_var.get())
+        if hasattr(self, "valvula_cpu_var"):
+            limite_cpu = clamp_valvula_cpu_percent(
+                self.valvula_cpu_var.get())
+            self.config["valvula_cpu_propria_percent"] = limite_cpu
+            # Campo mostra o valor corrigido, dentro da faixa.
+            self.valvula_cpu_var.set(
+                formatar_percent(limite_cpu))
+            if hasattr(self, "valvula"):
+                self.valvula.limite_cpu_percent = limite_cpu
+        if hasattr(self, "afinidade_var"):
+            self.config["afinidade_ligada"] = bool(
+                self.afinidade_var.get())
+            base, fisicos, _log = base_teto_cpu()
+            self.config["afinidade_nucleos_fundo"] = \
+                clamp_nucleos_fundo(
+                    self.afinidade_nucleos_var.get(),
+                    fisicos or base)
+        if hasattr(self, "disco_var"):
+            self.config["prioridade_disco_ligada"] = bool(
+                self.disco_var.get())
         if hasattr(self, "update_open_var"):
             self.config["perguntar_atualizacao_aberto"] = bool(
                 self.update_open_var.get())
@@ -5396,6 +7302,63 @@ class ModoFoco(tk.Tk):
                  "limite antes de ser segurado. Zero limita assim "
                  "que passar do limite. Para liberar, o uso precisa "
                  "acalmar abaixo do limite por alguns segundos.")
+        ttk.Label(tab, text="Núcleos e disco do fundo",
+                  font=("Segoe UI", 11, "bold"),
+                  padding=(12, 16, 12, 4)).pack(anchor="w")
+        self.afinidade_var = tk.BooleanVar(value=bool(
+            self.config.get("afinidade_ligada", False)))
+        ttk.Checkbutton(
+            tab, variable=self.afinidade_var,
+            text="Mandar o fundo para poucos núcleos durante o foco",
+            command=self.save_config).pack(
+                anchor="w", padx=12, pady=(6, 2))
+        _base, _fisicos, _logicos = base_teto_cpu()
+        _opcoes = opcoes_nucleos_fundo(_fisicos or _base)
+        _escolhido = clamp_nucleos_fundo(
+            self.config.get("afinidade_nucleos_fundo", 2),
+            _fisicos or _base)
+        afinidade_row = ttk.Frame(tab)
+        afinidade_row.pack(anchor="w", padx=12, pady=(4, 2))
+        ttk.Label(afinidade_row,
+                  text="Núcleos para o fundo:").pack(side="left")
+        self.afinidade_nucleos_var = tk.StringVar(
+            value=str(_escolhido))
+        afinidade_box = ttk.Combobox(
+            afinidade_row, textvariable=self.afinidade_nucleos_var,
+            state="readonly", width=6,
+            values=[str(n) for n in _opcoes])
+        afinidade_box.pack(side="left", padx=6)
+        afinidade_box.bind("<<ComboboxSelected>>",
+                           lambda _e: self.save_config())
+        ttk.Label(
+            afinidade_row, foreground="#8b949e",
+            text=(f"esta máquina tem {_fisicos or _base} núcleos; "
+                  "o resto fica para o jogo")).pack(side="left")
+        self._rotulo_explicativo(
+            tab, chave="cpu_afinidade", margem=74,
+            text="Aplicativo de fundo fora do perfil mora só nos "
+                 "núcleos escolhidos durante o foco, e os outros "
+                 "ficam livres para o jogo. Não fecha nada e não "
+                 "limita velocidade, só separa a casa. Desligado "
+                 "é o padrão e tudo volta ao desativar. Funciona "
+                 "mesmo com o limitador de CPU desligado: são "
+                 "opções separadas. Quem está no perfil e parte "
+                 "do Windows nunca são tocados.")
+        self.disco_var = tk.BooleanVar(value=bool(
+            self.config.get("prioridade_disco_ligada", False)))
+        ttk.Checkbutton(
+            tab, variable=self.disco_var,
+            text="Baixar a prioridade de disco do fundo",
+            command=self.save_config).pack(
+                anchor="w", padx=12, pady=(10, 2))
+        self._rotulo_explicativo(
+            tab, chave="cpu_prioridade_disco", margem=74,
+            text="Quando o jogo carrega e outro aplicativo usa o "
+                 "disco ao mesmo tempo, os dois esperam na fila. "
+                 "Com isto ligado, o fundo espera um pouco mais e "
+                 "o jogo passa na frente. Desligado é o padrão, "
+                 "tudo volta ao desativar e funciona mesmo com o "
+                 "limitador de CPU desligado.")
         ttk.Label(tab, text="Limitados nesta ativação do foco",
                   font=("Segoe UI", 11, "bold"),
                   padding=(12, 16, 12, 4)).pack(anchor="w")
@@ -5467,10 +7430,722 @@ class ModoFoco(tk.Tk):
             pass
         self.after(1000, self._cpu_list_refresh)
 
+
+    # ----------------------------------------------------------
+    # Valvula de escape: aba, registro e acao
+    # ----------------------------------------------------------
+    def build_valvula_tab(self, tab):
+        ttk.Label(tab, text="Válvula de escape",
+                  font=("Segoe UI", 14, "bold"),
+                  padding=(12, 12)).pack(anchor="w")
+        self.valvula_var = tk.BooleanVar(
+            value=valvula_ligada(self.config))
+        ttk.Checkbutton(
+            tab, variable=self.valvula_var,
+            text="Ligar a válvula de escape",
+            command=self.save_config).pack(
+                anchor="w", padx=12, pady=(6, 2))
+        self.valvula_status_var = tk.StringVar(value="")
+        status = ttk.Label(
+            tab, textvariable=self.valvula_status_var,
+            foreground="#d29922", justify="left", padding=(12, 2))
+        status.pack(anchor="w", fill="x")
+        self._registrar_texto_reativo(status, margem=54)
+        self._rotulo_explicativo(
+            tab, chave="valvula_como_trabalha", margem=74,
+            text="Ligada é o padrão. Se der problema, ela ignora "
+                 "o que ia dar errado, continua rodando e deixa o "
+                 "aviso esperando na telinha de registro da aba "
+                 "Foco, para você ver depois: tentou tal coisa, "
+                 "não conseguiu, foi ignorado. Nada desliga e "
+                 "nenhum aviso rouba sua tela no meio da partida. "
+                 "Só se o mesmo problema se repetir 10 vezes ela "
+                 "desliga a parte com problema e avisa, porque "
+                 "ignorar para sempre esconderia o defeito. "
+                 "Exceção: o peso do próprio Modo Foco, verificado "
+                 "em janela mais abaixo, desliga na hora quando "
+                 "bate o limite, porque peso atrapalha na hora. "
+                 "Desligada por você, nenhuma proteção da válvula "
+                 "age; a lista de aplicativos conhecidos continua "
+                 "valendo sempre.")
+        self._rotulo_explicativo(
+            tab, chave="valvula_erro_interno", margem=74,
+            text="O mesmo erro interno 5 vezes em 120 segundos, "
+                 "impedindo o trabalho, é ignorado e registrado, "
+                 "sem desligar nada. Se o mesmo problema chegar a "
+                 "10 vezes, aí sim desliga a parte com problema: "
+                 "o limitador, se o erro for dele; o foco inteiro, "
+                 "se for da vigilância. Erro isolado só fica "
+                 "escrito na aba dele.")
+        self._rotulo_explicativo(
+            tab, chave="valvula_renascendo", margem=74,
+            text="Aplicativo limitado que fecha e volta com o "
+                 "mesmo nome 5 vezes em 120 segundos é ignorado e "
+                 "registrado. Repetindo até 10 vezes, o limitador "
+                 "desiste dele desta vez, sem brigar sem parar.")
+        self._rotulo_explicativo(
+            tab, chave="valvula_windows_recusando", margem=74,
+            text="Uma recusa isolada do Windows é normal e o "
+                 "motivo aparece na lista do limitador. Recusa em "
+                 "mais da metade dos aplicativos de uma vez é "
+                 "ignorada e registrada; repetindo até 10 vezes, "
+                 "desliga só o limitador e avisa depois.")
+        linha_cpu = ttk.Frame(tab)
+        linha_cpu.pack(anchor="w", padx=12, pady=(12, 2))
+        ttk.Label(linha_cpu,
+                  text="Limite do peso do próprio Modo Foco:").pack(
+                      side="left")
+        self.valvula_cpu_var = tk.StringVar(
+            value=formatar_percent(
+                valvula_cpu_percent(self.config)))
+        entrada_cpu = ttk.Entry(
+            linha_cpu, width=7, textvariable=self.valvula_cpu_var)
+        aplicar_validacao_entrada(entrada_cpu, "decimal")
+        entrada_cpu.pack(side="left", padx=6)
+        ttk.Label(linha_cpu, text="% do processador").pack(
+            side="left")
+        entrada_cpu.bind("<FocusOut>",
+                         lambda _e: self.save_config())
+        entrada_cpu.bind("<Return>",
+                         lambda _e: self.save_config())
+        self._rotulo_explicativo(
+            tab, chave="valvula_cpu_propria", margem=74,
+            text="Verificação em janela: ligou o foco, espera "
+                 "1 minuto, aí durante 30 segundos verifica a "
+                 "cada segundo se o próprio Modo Foco passa do "
+                 "limite acima. Se passar em 10 das 30 "
+                 "verificações, desliga o foco na hora e avisa, "
+                 "sem esperar repetir: peso atrapalha na hora. "
+                 "Janela que termina sem bater espera 1 minuto "
+                 "de novo e refaz. O limite nasce em 10% e você "
+                 "pode mudar de 1% a 50%. Quem deveria liberar "
+                 "o PC não pode virar o peso.")
+        self._rotulo_explicativo(
+            tab, chave="valvula_fechamento_fora", margem=74,
+            text="Antes de fechar qualquer coisa, a lista de "
+                 "aplicativos conhecidos é conferida. Fora dela, "
+                 "não fecha: ignora aquela tentativa, continua o "
+                 "resto e o aviso fica esperando na telinha, "
+                 "mostrando qual aplicativo era. Só na décima "
+                 "tentativa do mesmo nome desliga tudo e avisa. "
+                 "Jogo desconhecido nunca é fechado; isto é trava "
+                 "contra defeito nosso.")
+        self._rotulo_explicativo(
+            tab, chave="valvula_registro", margem=74,
+            text="Tudo que ela ignorou e o que ela desligou fica "
+                 "registrado aqui, com o motivo e a contagem. O "
+                 "aviso também espera na telinha da aba Foco e "
+                 "aparece ao desativar o foco ou reabrir o "
+                 "aplicativo.")
+        self.valvula_registro_texto = tk.Text(
+            tab, height=10, state="disabled", wrap="word",
+            bg="#161b22", fg="#e6edf3", font=("Consolas", 10),
+            borderwidth=0, padx=10, pady=8)
+        self.valvula_registro_texto.pack(
+            fill="both", expand=True, padx=12, pady=(6, 12))
+        self._atualizar_aba_valvula()
+        self.after(2000, self._valvula_refresh)
+
+    def _atualizar_aba_valvula(self):
+        if not hasattr(self, "valvula_registro_texto"):
+            return
+        ligada = valvula_ligada(getattr(self, "config", {}))
+        self.valvula_status_var.set(
+            "" if ligada else
+            "A válvula está desligada por você: nenhuma "
+            "proteção dela vai agir.")
+        texto = "\n".join(linhas_registro_valvula(
+            getattr(self, "config", {}).get("valvula_registro")))
+        if texto != getattr(self, "_valvula_registro_mostrado", None):
+            self._valvula_registro_mostrado = texto
+            self.valvula_registro_texto.configure(state="normal")
+            self.valvula_registro_texto.delete("1.0", "end")
+            self.valvula_registro_texto.insert("1.0", texto)
+            self.valvula_registro_texto.configure(state="disabled")
+
+    def _valvula_refresh(self):
+        try:
+            self._atualizar_aba_valvula()
+        except Exception:
+            pass
+        self.after(2000, self._valvula_refresh)
+
+    def _salvar_config_arquivo(self):
+        try:
+            with open(CONFIG_FILE, "w", encoding="utf-8") as fh:
+                json.dump(self.config, fh, ensure_ascii=False,
+                          indent=2)
+        except OSError:
+            pass
+
+    def _acionar_valvula(self, evento):
+        """Evento da valvula, sempre na tela principal. Desenho
+        novo: ignorado nao desliga nada; o aviso fica esperando
+        na telinha de registro da aba Foco (a mesma onde aparece
+        "Baixando atualizacao...") e nos pendentes, para o
+        usuario ver depois. So o evento final (decima vez do
+        mesmo problema) desliga a parte com problema. Nenhum
+        pop-up rouba a tela no meio da partida."""
+        if not evento:
+            return
+        registro = list(self.config.get("valvula_registro") or [])
+        registro.append({"quando": time.time(),
+                         "tipo": evento.get("tipo", ""),
+                         "motivo": evento.get("motivo", ""),
+                         "grave": bool(evento.get("grave")),
+                         "ignorado": bool(evento.get("ignorado")),
+                         "vezes": evento.get("vezes", 0)})
+        self.config["valvula_registro"] = registro[-50:]
+        pendentes = list(
+            self.config.get("valvula_pendentes") or [])
+        pendentes.append(evento.get("motivo", ""))
+        self.config["valvula_pendentes"] = pendentes[-10:]
+        acao = evento.get("acao")
+        if acao == "limitador":
+            self.config["limitador_cpu_ligado"] = False
+            if hasattr(self, "cpu_on_var"):
+                self.cpu_on_var.set(False)
+        elif acao == "fundo":
+            self.config["afinidade_ligada"] = False
+            self.config["prioridade_disco_ligada"] = False
+            if hasattr(self, "afinidade_var"):
+                self.afinidade_var.set(False)
+            if hasattr(self, "disco_var"):
+                self.disco_var.set(False)
+        self._salvar_config_arquivo()
+        self.write_log("Válvula de escape: " + evento.get("motivo", ""))
+        self._atualizar_aba_valvula()
+        if acao in ("foco", "tudo") and \
+                getattr(self, "focus_active", False):
+            # restore() agenda _mostrar_pendentes_valvula: o aviso
+            # aparece com o foco ja desligado, sem pop-up no meio
+            # da partida.
+            self.restore()
+
+    def _mostrar_pendentes_valvula(self):
+        if getattr(self, "_abertura_adiada_teste", False) or \
+                getattr(self, "_teste_um_clique_ativo", False):
+            # Teste de um clique rodando: aviso nenhum rouba a
+            # tela; no fim o registro de antes e restaurado.
+            self._pendentes_adiados_teste = True
+            return
+        if getattr(self, "focus_active", False):
+            return
+        if self._painel_interno_aberto() or \
+                self.grab_current() is not None:
+            self.after(1000, self._mostrar_pendentes_valvula)
+            return
+        pendentes = list(
+            getattr(self, "config", {}).get("valvula_pendentes")
+            or [])
+        if not pendentes:
+            return
+        self.config["valvula_pendentes"] = []
+        self._salvar_config_arquivo()
+        messagebox.showinfo(
+            "Válvula de escape",
+            "A válvula de escape deixou este aviso para "
+            "você:\n\n"
+            + "\n\n".join(pendentes))
+
+    # ----------------------------------------------------------
+    # Vinculo de processo a perfil
+    # ----------------------------------------------------------
+    def _vinculos(self):
+        return normalizar_vinculos_processo(
+            getattr(self, "config", {}).get("vinculos_processo"),
+            self.profiles)
+
+    def _atualizar_vinculo_opcoes(self):
+        if not hasattr(self, "vinculo_perfil_box"):
+            return
+        atual = self._vinculo_exibicao.get(
+            self.vinculo_perfil_var.get())
+        self._vinculo_exibicao = mapa_exibicao(
+            list(self.profiles), 24)
+        self.vinculo_perfil_box.configure(
+            values=list(self._vinculo_exibicao))
+        escolhido = atual if atual in self.profiles else \
+            self._nome_perfil_atual()
+        self.vinculo_perfil_var.set(next(
+            exibido for exibido, completo
+            in self._vinculo_exibicao.items()
+            if completo == escolhido))
+        vinculos = self._vinculos()
+        self.vinculos_var.set(
+            "Vinculados: " + "; ".join(
+                f"{nome} -> {nome_exibicao(perfil, 30)}"
+                for nome, perfil in sorted(vinculos.items()))
+            if vinculos else "Nenhum aplicativo vinculado ainda.")
+
+    def _nome_vinculo_digitado(self):
+        nome = self.vinculo_processo_var.get().strip().lower()
+        nome = os.path.basename(nome.replace("\\", "/"))
+        if nome and not nome.endswith(".exe"):
+            nome += ".exe"
+        return nome
+
+    def _vincular_processo(self):
+        nome = self._nome_vinculo_digitado()
+        perfil = self._vinculo_exibicao.get(
+            self.vinculo_perfil_var.get())
+        if len(nome) <= 4 or perfil not in self.profiles:
+            messagebox.showinfo(
+                "Modo Foco",
+                "Escreva o nome do aplicativo (ex.: bf4.exe) e "
+                "escolha o perfil para vincular.")
+            return
+        vinculos = self._vinculos()
+        vinculos[nome] = perfil
+        self.config["vinculos_processo"] = vinculos
+        self._salvar_config_arquivo()
+        self._atualizar_vinculo_opcoes()
+        self.write_log(
+            f"{nome} vinculado ao perfil "
+            f"'{nome_exibicao(perfil, NOME_PERFIL_LIMITE_MENSAGEM)}'. "
+            "Quando abrir, pergunto qual perfil usar.")
+
+    def _remover_vinculo_processo(self):
+        nome = self._nome_vinculo_digitado()
+        vinculos = self._vinculos()
+        if nome not in vinculos:
+            messagebox.showinfo(
+                "Modo Foco",
+                "Escreva o nome de um aplicativo vinculado para "
+                "remover o vínculo dele.")
+            return
+        del vinculos[nome]
+        self.config["vinculos_processo"] = vinculos
+        self._salvar_config_arquivo()
+        self._atualizar_vinculo_opcoes()
+        self.write_log(f"Vínculo de {nome} removido.")
+
+    def _proxima_oferta_vinculo(self):
+        fila = getattr(self, "_fila_ofertas_vinculo", [])
+        if getattr(self, "_abertura_adiada_teste", False) or \
+                getattr(self, "_teste_um_clique_ativo", False):
+            return
+        if fila and not self.focus_active and \
+                not getattr(self, "_oferta_vinculo_aberta", False):
+            nome, perfil = fila.pop(0)
+            self._oferecer_vinculo(nome, perfil)
+
+    def _oferecer_vinculo(self, nome, perfil_sugerido):
+        """Processo vinculado abriu: pergunta TODA VEZ qual perfil
+        usar, com o de prioridade junto. Nada ativa sem aceitar."""
+        if getattr(self, "_abertura_adiada_teste", False) or \
+                getattr(self, "_teste_um_clique_ativo", False):
+            fila = getattr(self, "_fila_ofertas_vinculo", None)
+            if fila is None:
+                fila = self._fila_ofertas_vinculo = []
+            if (nome, perfil_sugerido) not in fila:
+                fila.append((nome, perfil_sugerido))
+            return
+        if self.focus_active or self._oferta_vinculo_aberta:
+            return
+        self._oferta_vinculo_aberta = True
+        self.deiconify()
+        self.lift()
+        dialog = tk.Toplevel(self)
+        dialog.title("Aplicativo vinculado abriu")
+        dialog.geometry("440x250")
+        dialog.transient(self)
+        rotulo = ttk.Label(
+            dialog, justify="left", padding=(14, 12),
+            text=f"{nome} abriu. Quer ativar o foco com qual "
+                 "perfil? O perfil de prioridade ligado a ele "
+                 "vem marcado junto, e dá para trocar.")
+        rotulo.pack(anchor="w", fill="x")
+        self._registrar_texto_reativo(rotulo, margem=120)
+        mapa_foco = mapa_exibicao(list(self.profiles), 30)
+        var_foco = tk.StringVar(value=next(
+            exibido for exibido, completo in mapa_foco.items()
+            if completo == perfil_sugerido))
+        linha = ttk.Frame(dialog, padding=(14, 4))
+        linha.pack(fill="x")
+        ttk.Label(linha, text="Perfil de foco:").pack(side="left")
+        box_foco = ttk.Combobox(
+            linha, textvariable=var_foco, state="readonly",
+            width=28, values=list(mapa_foco))
+        box_foco.pack(side="left", padx=6)
+        opcoes_prio = ["Nenhum"] + list(
+            self.priority_data["profiles"])
+        var_prio = tk.StringVar(value="Nenhum")
+        linha2 = ttk.Frame(dialog, padding=(14, 4))
+        linha2.pack(fill="x")
+        ttk.Label(linha2, text="Perfil de prioridade:").pack(
+            side="left")
+        box_prio = ttk.Combobox(
+            linha2, textvariable=var_prio, state="readonly",
+            width=28, values=opcoes_prio)
+        box_prio.pack(side="left", padx=6)
+
+        def sincronizar_prio(_evento=None):
+            # Pai marcado, filho junto: prioridade ligada ao
+            # perfil de foco escolhido ja vem selecionada.
+            perfil = mapa_foco.get(var_foco.get())
+            ligadas = prioridades_ligadas_ao_perfil(
+                self.priority_data, perfil)
+            var_prio.set(ligadas[0] if ligadas else "Nenhum")
+
+        sincronizar_prio()
+        box_foco.bind("<<ComboboxSelected>>", sincronizar_prio)
+
+        def fechar():
+            self._oferta_vinculo_aberta = False
+            dialog.destroy()
+            if not getattr(self, "_oferta_aceitando", False):
+                self.after(60, self._proxima_oferta_vinculo)
+
+        def aceitar():
+            perfil = mapa_foco.get(var_foco.get())
+            prioridade = var_prio.get()
+            # A escolha da oferta manda nesta sessao, inclusive
+            # "Nenhum": sem isso o auto-aplicador de 30s anulava
+            # a escolha e aplicava o ligado de qualquer jeito.
+            self._prioridade_sessao = (
+                prioridade
+                if prioridade in self.priority_data["profiles"]
+                else "")
+            self._aplicativo_vinculo_sessao = nome
+            self._oferta_aceitando = True
+            fechar()
+            if perfil in self.profiles:
+                self._definir_opcoes_perfil(perfil)
+                self.apply_profile_checks()
+            if prioridade in self.priority_data["profiles"]:
+                self._definir_opcoes_prio(prioridade)
+                self._prio_profile_selected()
+                self._prioridade_sessao = prioridade
+            self.activate()
+            self._oferta_aceitando = False
+            self.after(60, self._proxima_oferta_vinculo)
+
+        botoes = ttk.Frame(dialog, padding=14)
+        botoes.pack(fill="x")
+        ttk.Button(botoes, text="Ativar com este perfil",
+                   style="Accent.TButton",
+                   command=aceitar).pack(side="left", padx=4)
+        ttk.Button(botoes, text="Agora não",
+                   command=fechar).pack(side="left", padx=4)
+        dialog.protocol("WM_DELETE_WINDOW", fechar)
+        dialog.bind("<Escape>", lambda _e: fechar())
+
+    # ----------------------------------------------------------
+    # Assistente inicial
+    # ----------------------------------------------------------
+    def _assistente_inicial_se_preciso(self):
+        if getattr(self, "_abertura_adiada_teste", False):
+            # Nao grava versao apresentada: a apresentacao real
+            # continua pendente para depois do teste.
+            self._assistente_adiado_teste = True
+            return
+        if getattr(self, "focus_active", False):
+            return
+        apresentada = self.config.get(
+            "assistente_versao_apresentada")
+        if not apresentada and not self._instalacao_pura:
+            # Ja usava o aplicativo antes do assistente existir:
+            # e atualizacao, apresenta so o que mudou.
+            apresentada = "1.13.0.0"
+        etapas = etapas_assistente(
+            apresentada, instalacao_pura=self._instalacao_pura)
+        if etapas:
+            self._abrir_assistente(etapas)
+
+    def _abrir_assistente(self, etapas):
+        """Assistente dentro da propria janela, nao janela a parte.
+
+        Cartao acolhedor sobre as abas, na parte de baixo da
+        janela principal, com o aplicativo visivel ao redor: o
+        cabecalho, as abas e o topo da aba do item continuam a
+        vista atras do cartao. O assistente explica cada coisa
+        da aba, um item por vez: Continuar avanca para o
+        proximo item da mesma aba, Pular etapa pula a aba
+        inteira para a proxima, Pular assistente encerra tudo.
+        A aba certa fica atras do cartao em cada item."""
+        etapas = list(etapas or ())
+        if not etapas:
+            return
+        if getattr(self, "_assistente_aberto", False):
+            return
+        if getattr(self, "_painel_atalho", None) is not None:
+            self._fila_paineis_internos.append(
+                lambda: self._abrir_assistente(etapas))
+            return
+        self._assistente_aberto = True
+        fundo = "#161b22"
+        painel = tk.Frame(
+            self, bg=fundo, bd=0, highlightthickness=2,
+            highlightbackground="#58a6ff",
+            highlightcolor="#58a6ff")
+        self._painel_assistente = painel
+        # Sobre as abas, encostado embaixo, com respiro dos lados:
+        # o aplicativo continua visivel ao redor do cartao.
+        painel.place(relx=0.5, rely=0.985, anchor="s",
+                     relwidth=0.9)
+        painel.lift()
+        estado = {"indice": 0, "encerrado": False}
+        passo_var = tk.StringVar(value="")
+        titulo_var = tk.StringVar(value="")
+        texto_var = tk.StringVar(value="")
+        pontos_var = tk.StringVar(value="")
+        saudacao = (
+            "Que bom te ver por aqui!"
+            if etapas[0].get("chave") == "bem_vindo"
+            else "Olha o que chegou de novo!")
+        topo = tk.Frame(painel, bg=fundo)
+        topo.pack(fill="x", padx=18, pady=(12, 0))
+        tk.Label(topo, text=saudacao, bg=fundo,
+                 fg="#58a6ff",
+                 font=("Segoe UI", 10, "bold")).pack(side="left")
+        tk.Label(topo, textvariable=pontos_var, bg=fundo,
+                 fg="#58a6ff",
+                 font=("Segoe UI", 9)).pack(side="left", padx=(12, 0))
+        tk.Label(topo, textvariable=passo_var, bg=fundo,
+                 fg="#8b949e",
+                 font=("Segoe UI", 9)).pack(side="right")
+        tk.Label(painel, textvariable=titulo_var, bg=fundo,
+                 fg="#e6edf3", justify="left",
+                 font=("Segoe UI", 14, "bold")).pack(
+                     anchor="w", padx=18, pady=(4, 0))
+        corpo = tk.Label(painel, textvariable=texto_var,
+                         bg=fundo, fg="#c9d1d9", justify="left",
+                         wraplength=420,
+                         font=("Segoe UI", 10))
+        corpo.pack(anchor="w", fill="x", padx=18, pady=(3, 0))
+
+        def ajustar_texto(event=None):
+            # O texto acompanha a largura do cartao: encolheu a
+            # janela, a palavra desce em vez de cortar.
+            largura = painel.winfo_width()
+            if largura > 80:
+                corpo.configure(wraplength=largura - 36)
+
+        painel.bind("<Configure>", ajustar_texto)
+        def mostrar():
+            etapa = etapas[estado["indice"]]
+            posicao, total_aba = posicao_na_aba_assistente(
+                etapas, estado["indice"])
+            passo_var.set(
+                f"Aba {etapa['aba']} · item {posicao} de "
+                f"{total_aba} nesta aba")
+            titulo_var.set(etapa["titulo"])
+            texto_var.set(etapa["texto"])
+            abas_da_volta = []
+            for item in etapas:
+                if item["aba"] not in abas_da_volta:
+                    abas_da_volta.append(item["aba"])
+            atual = abas_da_volta.index(etapa["aba"])
+            pontos_var.set(
+                "● " * (atual + 1)
+                + "○ " * (len(abas_da_volta) - atual - 1))
+            aba = getattr(self, "_abas", {}).get(etapa["aba"])
+            if aba is not None:
+                self.notebook.select(aba)
+            # A aba trocou atras; o cartao continua na frente.
+            painel.lift()
+            ajustar_texto()
+            continuar.configure(
+                text="Concluir" if estado["indice"] == len(etapas) - 1
+                else "Continuar")
+
+        def encerrar():
+            if estado["encerrado"]:
+                return
+            estado["encerrado"] = True
+            self.config["assistente_versao_apresentada"] = \
+                versao_apresentada_apos(etapas)
+            self._salvar_config_arquivo()
+            self._assistente_aberto = False
+            self._painel_assistente = None
+            self._fechar_assistente_sem_gravar = None
+            painel.destroy()
+            self._proximo_painel_interno()
+
+        def fechar_sem_gravar():
+            # Teste de um clique adiou o assistente: fechar aqui
+            # nao e Pular nem Concluir, entao a versao
+            # apresentada nao e gravada e ele volta depois.
+            if estado["encerrado"]:
+                return
+            estado["encerrado"] = True
+            self._assistente_aberto = False
+            self._painel_assistente = None
+            self._fechar_assistente_sem_gravar = None
+            painel.destroy()
+
+        self._fechar_assistente_sem_gravar = fechar_sem_gravar
+
+        def avancar():
+            # Continuar: proxima coisa, ainda nesta aba
+            # enquanto houver o que explicar nela.
+            destino = proximo_item_assistente(
+                etapas, estado["indice"])
+            if destino is None:
+                encerrar()
+            else:
+                estado["indice"] = destino
+                mostrar()
+
+        def pular_aba():
+            # Pular etapa: pula a explicacao da aba inteira e
+            # vai para a proxima aba. Na ultima, encerra.
+            destino = pular_aba_assistente(
+                etapas, estado["indice"])
+            if destino is None:
+                encerrar()
+            else:
+                estado["indice"] = destino
+                mostrar()
+
+        botoes = tk.Frame(painel, bg=fundo)
+        botoes.pack(fill="x", padx=18, pady=(8, 14))
+
+        def botao(texto, comando, destaque=False):
+            return tk.Button(
+                botoes, text=texto, command=comando,
+                bg="#1f6feb" if destaque else "#21262d",
+                fg="white" if destaque else "#e6edf3",
+                activebackground="#388bfd" if destaque else "#30363d",
+                activeforeground="white",
+                font=("Segoe UI", 10, "bold" if destaque else "normal"),
+                relief="flat", bd=0, padx=12, pady=6,
+                cursor="hand2")
+
+        pular_tudo = botao("Pular assistente", encerrar)
+        pular_tudo.pack(side="left", padx=(0, 6))
+        pular_etapa = botao("Pular etapa", pular_aba)
+        pular_etapa.pack(side="left", padx=6)
+        continuar = botao("Continuar", avancar, destaque=True)
+        continuar.pack(side="right", padx=(6, 0))
+        for widget in (painel, pular_tudo, pular_etapa, continuar):
+            widget.bind("<Escape>", lambda _e: encerrar())
+        mostrar()
+        continuar.focus_set()
+
+    # ----------------------------------------------------------
+    # Afinidade e prioridade de disco do fundo
+    # ----------------------------------------------------------
+    def _fundo_worker(self, generation=None):
+        """Durante o foco, fundo fora do perfil pode morar em
+        poucos nucleos e esperar mais na fila do disco. Cada um
+        nasce desligado, original e lido antes de mexer e tudo
+        restaura ao desativar, desligar a opcao ou entrar no
+        perfil. Na duvida (sem original legivel), nao mexe."""
+        aplicados = {}
+        sistema = {}
+        cache = {}
+
+        def restaurar(pid, dados, peca=None):
+            if peca in (None, "afinidade") and \
+                    dados.get("afinidade") is not None:
+                definir_afinidade(pid, dados["afinidade"])
+                dados["afinidade"] = None
+                dados["mascara"] = None
+            if peca in (None, "disco") and \
+                    dados.get("disco") is not None:
+                definir_prioridade_disco(pid, dados["disco"])
+                dados["disco"] = None
+
+        try:
+            while getattr(self, "guard_on", False) and \
+                    generation == getattr(
+                        self, "_guard_generation", None):
+                time.sleep(2)
+                if not getattr(self, "guard_on", False) or \
+                        generation != getattr(
+                            self, "_guard_generation", None):
+                    break
+                try:
+                    config = getattr(self, "config", None) or {}
+                    quer_afinidade = bool(
+                        config.get("afinidade_ligada", False))
+                    quer_disco = bool(config.get(
+                        "prioridade_disco_ligada", False))
+                    if not quer_afinidade and not quer_disco:
+                        for pid, dados in list(aplicados.items()):
+                            restaurar(pid, dados)
+                        aplicados.clear()
+                        continue
+                    processes = list_processes(cache=cache)
+                    by_pid = {p["pid"]: p for p in processes}
+                    cache = {pid: v for pid, v in cache.items()
+                             if pid in by_pid}
+                    allowed = expand_webview_allowed(
+                        set(getattr(self, "guard_allowed", set())),
+                        getattr(self, "groups", []))
+                    base, fisicos, logicos = base_teto_cpu()
+                    mascara = mascara_nucleos_fundo(
+                        config.get("afinidade_nucleos_fundo", 2),
+                        fisicos or base, logicos)
+                    for proc in processes:
+                        if sistema.get(proc["pid"]) is None:
+                            sistema[proc["pid"]] = \
+                                leitura_auxiliar_segura(
+                                    process_is_system, None,
+                                    proc["pid"])
+                        proc["is_system"] = sistema.get(proc["pid"])
+                        proc["parent_lower"] = by_pid.get(
+                            proc.get("parent", 0), {}).get(
+                                "lower", "")
+                    sistema = {pid: v for pid, v in sistema.items()
+                               if pid in by_pid}
+                    vivos_ajustaveis = set()
+                    for proc in processes:
+                        if not pode_limitar(proc, allowed, by_pid):
+                            continue
+                        pid = proc["pid"]
+                        vivos_ajustaveis.add(pid)
+                        dados = aplicados.setdefault(
+                            pid, {"afinidade": None, "disco": None})
+                        if quer_afinidade and \
+                                dados["afinidade"] is None:
+                            original = afinidade_atual(pid)
+                            if original and definir_afinidade(
+                                    pid, mascara):
+                                dados["afinidade"] = original
+                                dados["mascara"] = mascara
+                        elif quer_afinidade and \
+                                dados.get("mascara") != mascara:
+                            if definir_afinidade(pid, mascara):
+                                dados["mascara"] = mascara
+                        elif not quer_afinidade:
+                            restaurar(pid, dados, "afinidade")
+                        if quer_disco and dados["disco"] is None:
+                            original = prioridade_disco_atual(pid)
+                            if original is not None and \
+                                    definir_prioridade_disco(
+                                        pid, IO_PRIORITY_LOW):
+                                dados["disco"] = original
+                        elif not quer_disco:
+                            restaurar(pid, dados, "disco")
+                    for pid in list(aplicados):
+                        if pid not in vivos_ajustaveis:
+                            if pid in by_pid:
+                                restaurar(pid, aplicados[pid])
+                            del aplicados[pid]
+                except Exception as exc:
+                    evento = self.valvula.registrar_erro(
+                        f"fundo:{type(exc).__name__}",
+                        time.time(), impede_vigilancia=True,
+                        parte="fundo")
+                    if evento:
+                        self.after(0, self._acionar_valvula, evento)
+        finally:
+            for pid, dados in list(aplicados.items()):
+                restaurar(pid, dados)
+
     # Seletor de perfil mostra o nome cortado (nome_exibicao), mas
     # por dentro quem manda e o nome completo: o mapa traduz o
     # texto da caixinha de volta para o perfil de verdade.
     def _definir_opcoes_perfil(self, selecionado):
+        if selecionado in self.profiles and \
+                getattr(self, "config", None) is not None:
+            if self.config.get("perfil_foco_selecionado") != \
+                    selecionado:
+                self.config["perfil_foco_selecionado"] = selecionado
+                self._salvar_config_arquivo()
         self._perfil_exibicao = mapa_exibicao(
             list(self.profiles), NOME_PERFIL_LIMITE_FOCO)
         if selecionado not in self.profiles:
@@ -5479,6 +8154,8 @@ class ModoFoco(tk.Tk):
         self.profile_var.set(next(
             exibido for exibido, completo in self._perfil_exibicao.items()
             if completo == selecionado))
+        if hasattr(self, "vinculo_perfil_box"):
+            self._atualizar_vinculo_opcoes()
 
     def _nome_perfil_atual(self):
         exibido = self.profile_var.get()
@@ -5504,8 +8181,11 @@ class ModoFoco(tk.Tk):
             tab, chave="prioridade_aplicativos", margem=50, padding=(10, 10),
             text="Aplicativos rodando agora. Marque os que quer "
                  "ajustar, escolha o nível de cada um e clique em "
-                 "Aplicar prioridade. Tempo real pode travar o PC: "
-                 "use só se souber o que está fazendo.")
+                 "Aplicar prioridade. O perfil salvo é reaplicado "
+                 "sozinho a cada 30 segundos somente durante o "
+                 "foco; sem foco, nada é reaplicado. Tempo real "
+                 "pode travar o PC: use só se souber o que está "
+                 "fazendo.")
         top = ttk.Frame(tab, padding=(10, 0))
         top.pack(fill="x")
         ttk.Label(top, text="Perfil de prioridade:").pack(side="left")
@@ -5543,7 +8223,8 @@ class ModoFoco(tk.Tk):
                  "aplicativo que o Modo Foco já conhece e nível que "
                  "existe; se um perfil estiver errado, o arquivo "
                  "inteiro é recusado com o motivo, sem mexer nos "
-                 "seus perfis.")
+                 "seus perfis. Perfil de foco leva junto os "
+                 "aplicativos vinculados a ele.")
         self._rotulo_explicativo(
             tab, chave="prioridade_perfis_ligados", margem=50, padding=(10, 8, 10, 0),
             text="Usar este perfil de prioridade junto com estes "
@@ -5683,6 +8364,7 @@ class ModoFoco(tk.Tk):
             " atualizados.")
 
     def _prio_profile_selected(self):
+        self._prioridade_sessao = None
         name = self._nome_prio_atual()
         self.priority_data["selected"] = name
         self.priority_profile = self.priority_data["profiles"].get(name, {})
@@ -5742,12 +8424,21 @@ class ModoFoco(tk.Tk):
 
     def save_priority_profile(self):
         # Salva os marcados com o nivel de cada um. Desmarcar e salvar
-        # de novo tira do perfil. O perfil e aplicado sozinho sempre
-        # que o aplicativo estiver rodando.
+        # de novo tira do perfil. O perfil e reaplicado sozinho a
+        # cada 30 segundos somente durante o foco.
+        # Aplicativo fechado nao aparece na lista e nao pode
+        # sumir do perfil ao salvar outra coisa: preserva quem
+        # nao esta rodando, desmarcar so tira quem esta visivel.
+        anterior = self.priority_data["profiles"].get(
+            self._nome_prio_atual(), {})
         self.priority_profile = {
+            lower: level
+            for lower, level in anterior.items()
+            if lower not in self.prio_rows}
+        self.priority_profile.update({
             lower: level.get()
             for lower, (check, level, _p) in self.prio_rows.items()
-            if check.get()}
+            if check.get()})
         self.priority_data["profiles"][self._nome_prio_atual()] = \
             self.priority_profile
         self.priority_data["selected"] = self._nome_prio_atual()
@@ -5759,7 +8450,9 @@ class ModoFoco(tk.Tk):
         messagebox.showinfo(
             "Modo Foco",
             f"Perfil de Prioridade salvo com {len(self.priority_profile)} aplicativo(s).\n"
-            "Ele e aplicado sozinho sempre que o aplicativo abrir.\n"
+            "Ele e reaplicado sozinho a cada 30 segundos "
+            "somente durante o foco. Sem foco, nada e "
+            "reaplicado.\n"
             "Para mudar, ajuste as marcacoes e salve de novo.")
 
     def apply_priority(self):
@@ -5816,36 +8509,63 @@ class ModoFoco(tk.Tk):
                 self.refresh(groups=groups, signature=signature,
                              quiet=True, webview_oculto_mb=oculto_mb)
             self.refresh_priority()
-            self._check_game_started(groups)
+            atuais = {p["lower"] for p in processes}
+            abertos = vinculos_que_abriram(
+                getattr(self, "_processos_vistos", None), atuais,
+                self._vinculos())
+            self._processos_vistos = atuais
+            if abertos and not self.focus_active:
+                fila = getattr(self, "_fila_ofertas_vinculo", None)
+                if fila is None:
+                    fila = self._fila_ofertas_vinculo = []
+                fila.extend(abertos)
+                self.after(0, self._proxima_oferta_vinculo)
+                # O aplicativo vinculado ja gera a oferta do
+                # vinculo: nao oferecer ativar de novo por ele.
+            else:
+                self._check_game_started(groups, atuais)
         except Exception:
             pass
         self.after(4000, self.auto_refresh)
 
-    def _check_game_started(self, groups):
-        # Opcao nas Configuracoes: jogo do perfil abriu, oferece
+    def _check_game_started(self, groups, atuais=None):
+        # Opcao nas Configuracoes: jogo conhecido abriu, oferece
         # ativar o foco na hora (com a mesma confirmacao de sempre).
+        # Desativar ao fechar vale para qualquer aplicativo
+        # vinculado ao perfil em uso, conferido em todos os
+        # processos, nao so na lista de quem pode fechar: jogo
+        # novo vinculado nao esta na lista e mesmo assim conta.
         current = {g["lower"] for g in groups}
         started = newly_started_games(getattr(self, "_games_seen", set()),
                                       current)
         self._games_seen = current & GAME_EXES
         config = getattr(self, "config", None) or {}
         if (started and not self.focus_active
+                and not getattr(self, "_oferta_vinculo_aberta", False)
                 and config.get("ativar_ao_abrir_jogo")):
             self.deiconify()
             self.lift()
             self.activate()
         if (self.focus_active
                 and config.get("restaurar_ao_fechar_jogo")):
-            if current & GAME_EXES:
-                self._game_gone_checks = 0
-                self._game_was_running = True
-            elif getattr(self, "_game_was_running", False):
-                self._game_gone_checks = getattr(
-                    self, "_game_gone_checks", 0) + 1
-                if self._game_gone_checks >= 2:
-                    self._game_was_running = False
-                    self._game_gone_checks = 0
+            rodando = ({str(n).lower() for n in atuais}
+                       if atuais is not None else current)
+            vinculados = aplicativos_para_desativar_ao_fechar(
+                self._vinculos(), self._nome_perfil_atual(),
+                getattr(self, "_aplicativo_vinculo_sessao", None))
+            if vinculados & rodando:
+                self._vinculado_sumiu_checks = 0
+                self._vinculado_foi_visto = True
+            elif getattr(self, "_vinculado_foi_visto", False):
+                self._vinculado_sumiu_checks = getattr(
+                    self, "_vinculado_sumiu_checks", 0) + 1
+                if self._vinculado_sumiu_checks >= 2:
+                    self._vinculado_foi_visto = False
+                    self._vinculado_sumiu_checks = 0
                     self.restore()
+        else:
+            self._vinculado_foi_visto = False
+            self._vinculado_sumiu_checks = 0
 
     @staticmethod
     def _assinatura(groups, webview_oculto_mb=0):
@@ -5886,6 +8606,9 @@ class ModoFoco(tk.Tk):
             valores[lower] = previous[lower] if lower in previous \
                 else lower in allowed
             self.check_vars[lower] = tk.BooleanVar(value=valores[lower])
+        travados = ajudantes_travados(
+            self.groups,
+            [nome for nome, marcado in valores.items() if marcado])
         for group in self.groups:
             lower = group["lower"]
             var = self.check_vars[lower]
@@ -5919,6 +8642,7 @@ class ModoFoco(tk.Tk):
                 ttk.Label(row, width=2, text="").pack(side="left")
             ttk.Checkbutton(
                 row, text=label, variable=var,
+                state="disabled" if lower in travados else "normal",
                 command=lambda n=lower: self._check_toggled(n)
             ).pack(side="left", anchor="w")
             if linhas and lower in abertos:
@@ -5977,6 +8701,17 @@ class ModoFoco(tk.Tk):
     def _check_toggled(self, lower):
         group = next((g for g in self.groups if g["lower"] == lower), {})
         if not self.check_vars[lower].get():
+            # Ajudante de pai marcado nao desmarca sozinho: a
+            # caixinha ja nasce travada na lista, e esta trava
+            # segura qualquer caminho que tente por fora.
+            outros_marcados = [
+                nome for nome, var in self.check_vars.items()
+                if nome != lower and var.get()]
+            if lower in ajudantes_travados(self.groups,
+                                           outros_marcados):
+                self.check_vars[lower].set(True)
+                self._update_status()
+                return
             # WebView2 e dono sao inseparaveis: desmarcar um desmarca
             # o outro, para nunca fechar o motor com o dono aberto.
             if group.get("is_webview") and not group.get("orphan"):
@@ -6022,6 +8757,12 @@ class ModoFoco(tk.Tk):
         self._agendar_refresh_lista()
 
     def apply_profile_checks(self):
+        atual = self._nome_perfil_atual()
+        if atual in self.profiles and \
+                getattr(self, "config", None) is not None and \
+                self.config.get("perfil_foco_selecionado") != atual:
+            self.config["perfil_foco_selecionado"] = atual
+            self._salvar_config_arquivo()
         allowed = expand_webview_allowed(
             with_dependencies(
                 self.profiles.get(self._nome_perfil_atual(), [])),
@@ -6066,6 +8807,15 @@ class ModoFoco(tk.Tk):
                 " de vez?"):
             return
         del self.profiles[name]
+        # Vinculo nao ressuscita se um perfil novo nascer com o
+        # mesmo nome: excluir limpa os dois lados.
+        self.priority_data["links"].pop(name, None)
+        self._save_priority_data()
+        vinculos = self._vinculos()
+        vinculos = {exe: perfil for exe, perfil
+                    in vinculos.items() if perfil != name}
+        self.config["vinculos_processo"] = vinculos
+        self._salvar_config_arquivo()
         self.save_profiles()
         self._definir_opcoes_perfil(next(iter(self.profiles)))
         self.apply_profile_checks()
@@ -6259,7 +9009,8 @@ class ModoFoco(tk.Tk):
             return
         selecionados, juntar = selecao
         exportacoes = montar_exportacoes_selecionadas(
-            self.profiles, self.priority_data, selecionados)
+            self.profiles, self.priority_data, selecionados,
+            self._vinculos())
         if not exportacoes:
             return
         quantidade = len(exportacoes)
@@ -6400,6 +9151,13 @@ class ModoFoco(tk.Tk):
         # antes de tocar nos perfis existentes. Um perfil ruim
         # recusa o arquivo inteiro. Recusou ou cancelou, nada
         # muda; importou, salva e ja seleciona os perfis novos.
+        if getattr(self, "focus_active", False):
+            messagebox.showinfo(
+                "Modo Foco",
+                "Desative o foco para importar perfil: importar "
+                "no meio trocaria o perfil da tela sem trocar o "
+                "que a vigilância está usando.")
+            return
         from tkinter import filedialog
         caminho = filedialog.askopenfilename(
             title="Importar perfil",
@@ -6449,20 +9207,25 @@ class ModoFoco(tk.Tk):
                           nome_disponivel(exportacao["nome"],
                                           simulados[tipo]))
             simulados[tipo].add(nome_final)
-        finais, perfis, dados_prioridade = aplicar_importacoes(
-            exportacoes, self.profiles, self.priority_data,
-            substituicoes)
+        finais, perfis, dados_prioridade, vinculos_importados = \
+            aplicar_importacoes(
+                exportacoes, self.profiles, self.priority_data,
+                substituicoes, self._vinculos())
         perfis_antigos = self.profiles
         prioridade_antiga = self.priority_data
+        vinculos_antigos = self.config.get("vinculos_processo")
         self.profiles = perfis
         self.priority_data = dados_prioridade
+        self.config["vinculos_processo"] = vinculos_importados
         try:
             self.save_profiles()
             if not self._save_priority_data():
                 raise OSError("prioridades")
+            self._salvar_config_arquivo()
         except OSError:
             self.profiles = perfis_antigos
             self.priority_data = prioridade_antiga
+            self.config["vinculos_processo"] = vinculos_antigos
             messagebox.showerror(
                 "Modo Foco",
                 "Não consegui salvar o perfil importado. Nada foi "
@@ -6479,11 +9242,13 @@ class ModoFoco(tk.Tk):
             prioridade_final = next(
                 iter(self.priority_data["profiles"]))
         self.priority_data["selected"] = prioridade_final
+        self._save_priority_data()
         self.priority_profile = self.priority_data["profiles"][
             prioridade_final]
         self._definir_opcoes_perfil(foco_final)
         self.apply_profile_checks()
         self._definir_opcoes_prio(prioridade_final)
+        self._atualizar_vinculo_opcoes()
         self._rebuild_prio_links()
         self._prio_signature = None
         self.refresh_priority()
@@ -6522,6 +9287,12 @@ class ModoFoco(tk.Tk):
             self.activate()
 
     def activate(self):
+        if getattr(self, "_atualizando", False):
+            messagebox.showinfo(
+                "Modo Foco",
+                "A atualização está baixando e o aplicativo vai "
+                "reabrir sozinho. Ative o foco quando ele voltar.")
+            return
         allowed = self.selected_allowed()
         to_close = [g for g in self.groups if g["lower"] not in allowed]
         # Mesmo sem nada para fechar agora, o foco ativa: o guarda fica
@@ -6557,9 +9328,28 @@ class ModoFoco(tk.Tk):
         closed_paths = []
         closed_names = []
 
-        # 1) Fecha com educacao quem tem janela (permite salvar trabalho).
+        # Valvula: conferencia ANTES de fechar qualquer coisa.
+        # Ignorado: aquele aplicativo nao fecha, o resto da
+        # ativacao continua e o aviso espera na telinha. So o
+        # evento final (decima vez) aborta a ativacao.
+        ignorados_valvula = set()
         for group in groups:
             if group["lower"] in allowed:
+                continue
+            evento = self.valvula.conferir_fechamento(
+                group["lower"])
+            if evento:
+                if evento.get("ignorado"):
+                    ignorados_valvula.add(group["lower"])
+                    self.after(0, self._acionar_valvula, evento)
+                    continue
+                self.after(0, self._abortar_ativacao_valvula,
+                           evento)
+                return
+        # 1) Fecha com educacao quem tem janela (permite salvar trabalho).
+        for group in groups:
+            if group["lower"] in allowed or \
+                    group["lower"] in ignorados_valvula:
                 continue
             for pid in group["pids"]:
                 for hwnd in windows.get(pid, []):
@@ -6574,7 +9364,8 @@ class ModoFoco(tk.Tk):
         remaining = {p["pid"]: p for p in list_processes()}
         ordenados = sorted(groups, key=lambda g: bool(g.get("is_webview")))
         for group in ordenados:
-            if group["lower"] in allowed:
+            if group["lower"] in allowed or \
+                    group["lower"] in ignorados_valvula:
                 continue
             if group.get("is_webview"):
                 if not group.get("orphan") \
@@ -6620,6 +9411,10 @@ class ModoFoco(tk.Tk):
 
         self.after(0, self._activate_done, closed_names, allowed, before)
 
+    def _abortar_ativacao_valvula(self, evento):
+        self.toggle_btn.configure(state="normal")
+        self._acionar_valvula(evento)
+
     def _activate_done(self, closed_names, allowed, before=None):
         self.focus_active = True
         self._update_toggle_btn()
@@ -6648,11 +9443,16 @@ class ModoFoco(tk.Tk):
         self._cpu_worker_beat = time.time()
         self._guard_generation = getattr(self, "_guard_generation", 0) + 1
         generation = self._guard_generation
+        self.valvula = ValvulaEscape(
+            valvula_ligada(getattr(self, "config", {})),
+            valvula_cpu_percent(getattr(self, "config", {})))
         threading.Thread(target=self._guard_worker, args=(generation,),
                          daemon=True).start()
         # Limitador de CPU vigia junto; desligado nas configuracoes,
         # ele fica quieto e sem tocar em nada.
         threading.Thread(target=self._cpu_limiter_worker,
+                         args=(generation,), daemon=True).start()
+        threading.Thread(target=self._fundo_worker,
                          args=(generation,), daemon=True).start()
 
     def _retomar_foco_ativo(self):
@@ -6684,10 +9484,10 @@ class ModoFoco(tk.Tk):
             "religados com o perfil salvo.")
 
     def _guard_worker(self, generation=None):
-        # Guarda: fecha quem voltar fora do perfil, respeitando o
-        # limitador de RAM e o numero de tentativas das Configuracoes.
-        # Desconhecido, servico e driver nunca entram: so lista fechada.
-        attempts = {}
+        # Guarda: fecha quem voltar fora do perfil acima da
+        # memoria escolhida nas Configuracoes. Desligado la,
+        # ninguem e fechado de novo. Desconhecido, servico e
+        # driver nunca entram: so lista fechada.
         while getattr(self, "guard_on", False) and \
                 generation == getattr(self, "_guard_generation", None):
             time.sleep(15)
@@ -6697,7 +9497,6 @@ class ModoFoco(tk.Tk):
             try:
                 config = getattr(self, "config", None) or {}
                 limit_mb = config.get("limitador_ram_mb", 0)
-                max_attempts = config.get("limite_fechamentos", 0)
                 memory = {}
                 procs = {}
                 processes = list_processes()
@@ -6707,15 +9506,17 @@ class ModoFoco(tk.Tk):
                         memory[lower] = memory.get(lower, 0) + proc["memory"]
                         procs.setdefault(lower, []).append(proc["pid"])
                 for lower, pids in procs.items():
-                    if attempts_exhausted(attempts.get(lower, 0),
-                                          max_attempts):
-                        continue
+                    evento = self.valvula.conferir_fechamento(lower)
+                    if evento:
+                        self.after(0, self._acionar_valvula, evento)
+                        if evento.get("ignorado"):
+                            continue
+                        return
                     if not over_ram_limit(memory[lower] / (1024 * 1024),
                                           limit_mb):
                         continue
                     for pid in pids:
                         terminate(pid)
-                    attempts[lower] = attempts.get(lower, 0) + 1
                 # WebView2 no guarda: so orfao fecha. Com dono vivo,
                 # quem fecha e o dono (acima); o grupo some junto ou
                 # vira orfao no proximo ciclo. Dono no perfil: intocado.
@@ -6725,20 +9526,21 @@ class ModoFoco(tk.Tk):
                         continue
                     if group.get("owner") in vivos:
                         continue
-                    key = group["lower"]
-                    if attempts_exhausted(attempts.get(key, 0),
-                                          max_attempts):
-                        continue
                     if not over_ram_limit(
                             group["memory"] / (1024 * 1024), limit_mb):
                         continue
                     for pid in group["pids"]:
                         terminate(pid)
-                    attempts[key] = attempts.get(key, 0) + 1
             except Exception as exc:
                 # Registra em vez de engolir: worker que morre em
                 # silencio faz o foco parecer ativo sem vigiar.
                 self._guard_erro = f"{type(exc).__name__}: {exc}"
+                evento = self.valvula.registrar_erro(
+                    f"vigilancia:{type(exc).__name__}",
+                    time.time(),
+                    impede_vigilancia=True, parte="vigilancia")
+                if evento:
+                    self.after(0, self._acionar_valvula, evento)
 
     def _cpu_limiter_worker(self, generation=None):
         # Limitador de CPU integrado ao guarda: vigia o foco inteiro.
@@ -6759,7 +9561,9 @@ class ModoFoco(tk.Tk):
         tempos = {}        # pid -> (segundos de CPU, instante)
         sistema = {}       # pid -> True/False/None (conta SYSTEM)
         sistema_tentativa = {}  # pid -> instante da ultima leitura
-        renasce = RastreadorRenasce()
+        renasce = RastreadorRenasce(
+            limite=VALVULA_RENASCIMENTOS_LIMITE,
+            janela_segundos=VALVULA_JANELA_SEG)
         historico = HistoricoLimitadosCpu()
         limitados_antes = {}  # chave da familia -> (nome, pids)
         gatilho = None
@@ -6783,6 +9587,30 @@ class ModoFoco(tk.Tk):
                 try:
                     config = getattr(self, "config", None) or {}
                     if not config.get("limitador_cpu_ligado", False):
+                        # Valvula vigia o peso do proprio aplicativo
+                        # mesmo com o limitador desligado.
+                        agora_propria = time.time()
+                        total_proprio = leitura_auxiliar_segura(
+                            process_cpu_seconds, None, os.getpid())
+                        antes_proprio = getattr(
+                            self, "_cpu_propria_tempo", None)
+                        if total_proprio is not None and \
+                                antes_proprio and \
+                                agora_propria > antes_proprio[1]:
+                            uso_proprio = max(
+                                0.0, (total_proprio - antes_proprio[0])
+                                / (agora_propria - antes_proprio[1])
+                                / logicos * 100.0)
+                            evento = \
+                                self.valvula.registrar_cpu_propria(
+                                    uso_proprio, agora_propria,
+                                    valvula_cpu_percent(config))
+                            if evento:
+                                self.after(
+                                    0, self._acionar_valvula, evento)
+                        if total_proprio is not None:
+                            self._cpu_propria_tempo = (
+                                total_proprio, agora_propria)
                         if jobs:
                             for job in jobs.values():
                                 job_definir_teto(job, None)
@@ -6963,9 +9791,36 @@ class ModoFoco(tk.Tk):
                             continue  # acalmou ou saiu: nao renasceu
                         base = nome_base_cpu(nome_antes).lower()
                         if base in bases_agora:
-                            if renasce.registrar_volta(base, agora):
+                            evento = \
+                                self.valvula.registrar_renascimento(
+                                    nome_antes, agora)
+                            if evento:
+                                self.after(
+                                    0, self._acionar_valvula, evento)
+                            # Contador unico: quem desiste e a
+                            # valvula, na decima vez do mesmo
+                            # problema. Rastreador separado
+                            # desistia na quinta volta mesmo com
+                            # a valvula desligada e a valvula
+                            # nunca chegava a decima.
+                            if evento and \
+                                    evento.get("acao") == "desistir":
+                                renasce.desistidos.add(base)
                                 self.cpu_desistidos = sorted(
                                     renasce.desistidos)
+                    recusas = sum(
+                        1 for info in status.values()
+                        if "Windows recusou" in
+                        str(info.get("motivo", "")))
+                    evento = self.valvula.registrar_recusas_teto(
+                        recusas, len(para_limitar))
+                    if evento:
+                        self.after(0, self._acionar_valvula, evento)
+                    evento = self.valvula.registrar_cpu_propria(
+                        uso_pid.get(os.getpid(), 0.0), agora,
+                        valvula_cpu_percent(config))
+                    if evento:
+                        self.after(0, self._acionar_valvula, evento)
                     limitados_antes = limitados_agora
                     # Uso atual de quem ja entrou no historico:
                     # acalmou continua listado com uso de agora;
@@ -7007,6 +9862,12 @@ class ModoFoco(tk.Tk):
                     self._cpu_worker_erro = \
                         f"{type(exc).__name__}: {exc}"
                     self._cpu_worker_beat = time.time()
+                    evento = self.valvula.registrar_erro(
+                        f"limitador:{type(exc).__name__}",
+                        time.time(),
+                        impede_vigilancia=True, parte="limitador")
+                    if evento:
+                        self.after(0, self._acionar_valvula, evento)
         finally:
             # Foco acabou: remove todos os tetos e fecha os jobs.
             # Sem KILL_ON_JOB_CLOSE, fechar o handle nao mata ninguem.
@@ -7019,6 +9880,9 @@ class ModoFoco(tk.Tk):
 
 
     def restore(self):
+        self._aplicativo_vinculo_sessao = None
+        self._vinculado_foi_visto = False
+        self._vinculado_sumiu_checks = 0
         self.guard_on = False
         self._guard_generation = getattr(self, "_guard_generation", 0) + 1
         self.focus_active = False
@@ -7069,6 +9933,9 @@ class ModoFoco(tk.Tk):
         if getattr(self, "_copias_antigas_pendentes", False):
             self._copias_antigas_pendentes = False
             self.after(600, self._oferecer_limpeza_copias_antigas)
+        if not getattr(self, "_teste_um_clique_ativo", False):
+            self.after(900, self._mostrar_pendentes_valvula)
+            self.after(1500, self._assistente_inicial_se_preciso)
 
 
 _mutex = None
@@ -7093,6 +9960,12 @@ def single_instance():
 
 if __name__ == "__main__":
     if not single_instance():
+        try:
+            with open(os.path.join(DATA_DIR, "mostrar-janela.txt"),
+                      "w", encoding="utf-8") as fh:
+                fh.write("mostrar")
+        except OSError:
+            pass
         sys.exit(0)
     if sys.platform != "win32":
         raise SystemExit("Modo Foco e para Windows.")

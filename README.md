@@ -146,15 +146,24 @@ O Modo Foco não coleta, não envia e não vende dado nenhum. Sem conta e sem te
 
 ## Python x Rust
 
-| | Python (v1.14) | Rust (v2) |
+Medido na mesma máquina, com o mesmo teste geral automatizado: processos descartáveis, foco ativado de verdade, limitador, disco, afinidade e válvula.
+
+| | Python v1.14 | Rust v2 |
 |---|---|---|
-| Janela | tkinter | Nativa do Windows |
-| Memória, janela aberta | Dezenas de MB | ~27 MB |
-| CPU em repouso | Baixa | < 1% |
-| Arquivo | Executável + peças internas | Um executável, ~1,6 MB |
-| Primeira abertura | Montava as peças | Abre direto |
+| Linguagem | Python 3 + tkinter | Rust, janela nativa Win32 |
+| Executável para baixar | 21,6 MB | 1,6 MB |
+| Peças internas em `%APPDATA%` | Sim, `_internal` com o Python junto | Não, só perfis e configurações |
+| Memória, janela aberta | 50,7 MB | 26,8 MB |
+| CPU em repouso, janela aberta | 0,12% | 0,8% (tique de vigilância de 250 ms mantém a lista viva) |
+| CPU do próprio aplicativo durante o foco | 1,05% (média de 3 amostras de 5 s) | Cerca de 1% em 5 s |
+| Limitador, teto de 6,25% por queimador | Média de 8,33% | Média de 5,90% |
+| Teste geral na máquina real | 12 de 14 itens | 14 de 14 itens |
+| Primeira abertura | Extraía e montava as peças | Abre direto |
 | Navegador embutido | Não | Não |
-| Regras de segurança | Lista conhecida + válvula | As mesmas |
+| Testes automatizados | 247 | 53 do núcleo + os 247 históricos |
+| Release | Push no `modo_foco.pyw` publica e atualiza o site | Push em `rust/` publica e atualiza o site |
+| Regras de segurança | Lista conhecida + válvula de escape | As mesmas |
+| Atualização | Pede permissão, perfis preservados | Pede permissão, perfis preservados |
 
 ## Licença
 

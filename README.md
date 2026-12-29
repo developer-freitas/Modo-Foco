@@ -6,7 +6,37 @@ Aplicativo para Windows que fecha os aplicativos de fundo enquanto você joga ou
 
 Sem conta, sem telemetria, sem anúncio. Seus perfis ficam no seu computador.
 
-**[Baixar o Modo Foco](https://developer-freitas.github.io/Modo-Foco/)** · [Baixar o executável direto](https://github.com/developer-freitas/Modo-Foco/releases/latest/download/ModoFoco.exe) · Versão atual: **v2.0.0.2**
+**[Baixar o Modo Foco](https://developer-freitas.github.io/Modo-Foco/)** · [Baixar o executável direto](https://github.com/developer-freitas/Modo-Foco/releases/latest/download/ModoFoco.exe) · Versão atual: **v2.0.0.3**
+
+![Aba Foco do Modo Foco](docs/prints/foco.jpg)
+
+## Como ele é por dentro
+
+Cada aba, separada para ler sem esforço:
+
+### Prioridade
+
+![Aba Prioridade](docs/prints/prioridade.jpg)
+
+### Limitador de CPU
+
+![Aba Limitador de CPU](docs/prints/limitador.jpg)
+
+### Válvula de escape
+
+![Aba Válvula de escape](docs/prints/valvula.jpg)
+
+### Configurações
+
+![Aba Configurações](docs/prints/configuracoes.jpg)
+
+### Novidades
+
+![Aba Novidades](docs/prints/novidades.jpg)
+
+### Ajuda
+
+![Aba Ajuda](docs/prints/ajuda.jpg)
 
 ## Como funciona
 

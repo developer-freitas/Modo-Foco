@@ -1,0 +1,3 @@
+# Lote do catalogo publicado no site: mesmo conteudo byte a byte do
+# catalogo versionado, sem conversao de fim de linha no checkout.
+docs/catalogo/catalogo-lote.txt -text

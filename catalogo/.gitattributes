@@ -1,0 +1,4 @@
+# Catalogo conferido byte a byte (SHA-256 e bytes no manifesto):
+# checkout no Windows nao pode converter LF para CRLF, senao o hash
+# montado na esteira nunca bate com o manifesto versionado.
+* -text

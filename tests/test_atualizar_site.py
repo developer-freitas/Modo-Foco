@@ -86,5 +86,28 @@ class TestAtualizarSite(unittest.TestCase):
                       "v1.12.0.39", "nova")
 
 
+HTML_NOVO = """<a href="https://github.com/developer-freitas/Modo-Foco/releases/download/v2.1.0.0/ModoFoco.exe"><span>Baixar v2.1.0.0</span></a>
+<span class="btn-primary-meta">Grátis · 2,7 MB · v2.1.0.0</span>
+<a href="https://github.com/developer-freitas/Modo-Foco/releases/download/v2.1.0.0/ModoFoco.zip">Baixar pacote .zip (v2.1.0.0)</a>
+<p>Medido na v2.1.0.0 em 02/01/2027, janela aberta em meia tela.</p>"""
+
+
+class TestPaginaSemSeletor(unittest.TestCase):
+    def test_troca_links_e_rotulos_sem_tocar_na_medicao(self):
+        html = atualizar(HTML_NOVO, "v2.2.0.0", "nota qualquer")
+        self.assertIn("releases/download/v2.2.0.0/ModoFoco.exe", html)
+        self.assertIn("releases/download/v2.2.0.0/ModoFoco.zip", html)
+        self.assertIn("Baixar v2.2.0.0", html)
+        self.assertIn("2,7 MB · v2.2.0.0</span>", html)
+        self.assertIn(".zip (v2.2.0.0)", html)
+        # Registro da medicao fica na versao medida.
+        self.assertIn("Medido na v2.1.0.0 em 02/01/2027", html)
+        self.assertNotIn("download/v2.1.0.0", html)
+
+    def test_sem_links_de_download_falha_alto(self):
+        with self.assertRaises(SystemExit):
+            atualizar("<p>sem download</p>", "v2.2.0.0", "nota")
+
+
 if __name__ == "__main__":
     unittest.main()

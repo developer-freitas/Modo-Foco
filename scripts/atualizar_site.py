@@ -104,7 +104,39 @@ def _normalizar_opcoes(html):
     return html
 
 
+def _atualizar_pagina_sem_seletor(html, tag):
+    """Pagina nova (2027-01-02): sem seletor de versao e sem
+    historico NOTAS. Baixar baixa a versao mais atual e pronto;
+    trocar de versao e trocar os links de download e os rotulos
+    de versao junto deles. A versao citada na medicao ("Medido
+    na vX em DATA") NAO muda: e registro da medicao, nao da
+    versao atual. Sem link de download reconhecivel, falha alto
+    em vez de publicar site apontando para versao velha calado."""
+    base = ("https://github.com/developer-freitas/Modo-Foco/"
+            "releases/download/")
+    html, n_exe = re.subn(
+        re.escape(base) + r"v[\d.]+/ModoFoco\.exe",
+        lambda m: base + tag + "/ModoFoco.exe", html)
+    html, n_zip = re.subn(
+        re.escape(base) + r"v[\d.]+/ModoFoco\.zip",
+        lambda m: base + tag + "/ModoFoco.zip", html)
+    if not n_exe or not n_zip:
+        raise SystemExit("links de download nao encontrados")
+    # Rotulos de versao colados no download acompanham a tag:
+    # "Baixar vX", "Grátis · 2,7 MB · vX" e "pacote .zip (vX)".
+    for padrao in (r"(Baixar )v[\d.]+",
+                   r"(· )v[\d.]+(</span>)",
+                   r"(\.zip \()v[\d.]+(\))"):
+        html = re.sub(padrao,
+                      lambda m: m.group(1) + tag
+                      + (m.group(2) if m.lastindex > 1 else ""),
+                      html)
+    return html
+
+
 def atualizar(html, tag, nota):
+    if '<select id="versao"' not in html:
+        return _atualizar_pagina_sem_seletor(html, tag)
     if f'data-tag="{tag}"' not in html:
         base = ("https://github.com/developer-freitas/Modo-Foco/"
                 f"releases/download/{tag}/ModoFoco")

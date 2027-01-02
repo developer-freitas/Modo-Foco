@@ -1156,10 +1156,1136 @@
       .gallery-tab,
       .btn-ghost,
       .faq-chevron,
-      .quiet-link {
+      .quiet-link,
+      .mf-btn,
+      .mf-tab,
+      .mf-combo-btn,
+      .mf-check-box,
+      .mf-profile-row {
         transition: none;
         transform: none;
       }
+    }
+
+    /* Simulação interativa (#por-dentro) — paleta exata de 15-rust-win_ui-mod.rs */
+    .sim-notice {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      margin: 0 0 20px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1px solid rgba(88, 166, 255, 0.24);
+      background: rgba(22, 27, 34, 0.85);
+      color: #c9d1d9;
+      font-size: 0.92rem;
+      line-height: 1.5;
+      max-width: 820px;
+    }
+
+    .sim-notice svg {
+      flex-shrink: 0;
+      margin-top: 2px;
+      color: #58a6ff;
+    }
+
+    .sim-nojs-note {
+      margin: 0 0 20px;
+      color: var(--text-muted);
+      font-size: 0.94rem;
+    }
+
+    .js .sim-fallback {
+      display: none;
+    }
+
+    .mf-sim-mount {
+      display: none;
+    }
+
+    .js .mf-sim-mount {
+      display: block;
+    }
+
+    .mf-window {
+      --mf-bg: #0d1117;
+      --mf-surface: #161b22;
+      --mf-surface-2: #20262c;
+      --mf-btn: #21262d;
+      --mf-btn-hover: #30363d;
+      --mf-btn-active: #3a4048;
+      --mf-border: #30363d;
+      --mf-border-strong: #505466;
+      --mf-text: #e6edf3;
+      --mf-text-2: #c9d1d9;
+      --mf-muted: #8b949e;
+      --mf-blue: #1f6feb;
+      --mf-blue-hover: #388bfd;
+      --mf-blue-active: #1a5cc8;
+      --mf-blue-light: #58a6ff;
+      --mf-red: #da3633;
+      --mf-red-hover: #f85149;
+      --mf-red-active: #b62324;
+      --mf-green: #3fb950;
+      --mf-amber: #d29922;
+      --mf-error: #ff9492;
+      --mf-select: #14365e;
+
+      position: relative;
+      width: 100%;
+      max-width: 780px;
+      margin-inline: auto;
+      border-radius: 10px;
+      border: 1px solid var(--mf-border-strong);
+      background: var(--mf-bg);
+      color: var(--mf-text);
+      font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+      font-size: 13.33px;
+      line-height: 1.4;
+      box-shadow: 0 24px 68px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.04);
+      overflow: hidden;
+    }
+
+    .mf-window *,
+    .mf-window *::before,
+    .mf-window *::after {
+      box-sizing: border-box;
+    }
+
+    .mf-window :focus-visible {
+      outline: 2px solid var(--mf-blue-light);
+      outline-offset: 2px;
+    }
+
+    .mf-titlebar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 32px;
+      padding: 0 10px;
+      background: #0a0e14;
+      border-bottom: 1px solid #1f242c;
+      font-size: 12px;
+      color: var(--mf-text-2);
+      user-select: none;
+    }
+
+    .mf-titlebar-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+
+    .mf-titlebar-left span {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .mf-titlebar-btns {
+      display: inline-flex;
+      align-items: center;
+      gap: 14px;
+      color: var(--mf-muted);
+      flex-shrink: 0;
+    }
+
+    .mf-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 4px 16px;
+      padding: 12px 18px 8px;
+      background: var(--mf-bg);
+    }
+
+    .mf-header-brand {
+      min-width: 0;
+    }
+
+    .mf-app-title {
+      margin: 0;
+      font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+      font-size: 26.67px;
+      font-weight: 700;
+      line-height: 1.1;
+      letter-spacing: -0.01em;
+      color: var(--mf-blue-light);
+    }
+
+    .mf-app-slogan {
+      margin: 2px 0 0;
+      font-size: 13.33px;
+      color: var(--mf-muted);
+    }
+
+    .mf-ram-status {
+      margin: 0;
+      font-size: 13.33px;
+      font-weight: 600;
+      color: var(--mf-green);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+    }
+
+    .mf-tablist {
+      display: flex;
+      align-items: stretch;
+      gap: 2px;
+      padding: 0 12px;
+      border-bottom: 1px solid var(--mf-border);
+      background: var(--mf-bg);
+      overflow-x: auto;
+      scrollbar-width: thin;
+      scrollbar-color: var(--mf-border-strong) var(--mf-bg);
+    }
+
+    .mf-tab {
+      appearance: none;
+      position: relative;
+      flex: 0 0 auto;
+      padding: 9px 9px 10px;
+      border: 0;
+      border-radius: 4px 4px 0 0;
+      background: transparent;
+      color: var(--mf-muted);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      line-height: 1.2;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: color 120ms ease, background-color 120ms ease;
+    }
+
+    .mf-tab:hover {
+      color: var(--mf-text);
+      background: rgba(255, 255, 255, 0.04);
+    }
+
+    .mf-tab[aria-selected="true"] {
+      color: #ffffff;
+    }
+
+    .mf-tab[aria-selected="true"]::after {
+      content: "";
+      position: absolute;
+      left: 4px;
+      right: 4px;
+      bottom: 0;
+      height: 2px;
+      background: var(--mf-blue);
+    }
+
+    .mf-body {
+      position: relative;
+      height: 600px;
+      background: var(--mf-bg);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    @media (max-width: 560px) {
+      .mf-body {
+        height: 640px;
+      }
+      .mf-app-title {
+        font-size: 22px;
+      }
+      .mf-header {
+        padding: 10px 12px 6px;
+      }
+    }
+
+    .mf-panel {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .mf-panel[hidden] {
+      display: none;
+    }
+
+    .mf-page-scroll {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 12px 20px 18px;
+      scrollbar-width: thin;
+      scrollbar-color: var(--mf-border-strong) var(--mf-bg);
+    }
+
+    @media (max-width: 560px) {
+      .mf-page-scroll {
+        padding: 10px 12px 16px;
+      }
+    }
+
+    /* Aba Foco: topo + lista rolável + rodapé fixo */
+    .mf-foco-wrap {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      padding: 10px 10px 10px;
+      gap: 8px;
+      overflow: hidden;
+    }
+
+    .mf-foco-top {
+      flex: 0 0 auto;
+      max-height: 230px;
+      overflow-y: auto;
+      padding: 0 8px 2px;
+      scrollbar-width: thin;
+      scrollbar-color: var(--mf-border-strong) var(--mf-bg);
+    }
+
+    .mf-foco-list-box {
+      flex: 1 1 auto;
+      min-height: 120px;
+      overflow-y: auto;
+      padding: 6px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--mf-border);
+      background: var(--mf-surface);
+      scrollbar-width: thin;
+      scrollbar-color: var(--mf-border-strong) var(--mf-surface);
+    }
+
+    .mf-foco-footer {
+      flex: 0 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .mf-page-title {
+      margin: 0 0 10px;
+      font-size: 18.67px;
+      font-weight: 700;
+      line-height: 1.25;
+      color: var(--mf-text);
+    }
+
+    .mf-section-title {
+      margin: 16px 0 6px;
+      font-size: 14.67px;
+      font-weight: 700;
+      line-height: 1.3;
+      color: var(--mf-text);
+    }
+
+    .mf-note {
+      margin: 2px 0;
+      font-size: 13.33px;
+      color: var(--mf-muted);
+      line-height: 1.42;
+    }
+
+    .mf-warn {
+      margin: 4px 0;
+      font-size: 13.33px;
+      color: var(--mf-amber);
+      font-weight: 600;
+    }
+
+    .mf-body-text {
+      margin: 3px 0;
+      font-size: 13.33px;
+      color: var(--mf-text);
+      line-height: 1.45;
+    }
+
+    .mf-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      margin: 5px 0;
+    }
+
+    .mf-row-tight {
+      margin: 3px 0;
+    }
+
+    .mf-label {
+      font-size: 13.33px;
+      color: var(--mf-text);
+      white-space: nowrap;
+    }
+
+    .mf-label-muted {
+      font-size: 13.33px;
+      color: var(--mf-muted);
+    }
+
+    /* Botões — 30px altura, raio 6px */
+    .mf-btn {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 30px;
+      padding: 4px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--mf-border-strong);
+      background: var(--mf-btn);
+      color: var(--mf-text);
+      font-family: inherit;
+      font-size: 13.33px;
+      font-weight: 500;
+      line-height: 1.2;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 110ms ease, border-color 110ms ease;
+    }
+
+    .mf-btn:hover:not(:disabled) {
+      background: var(--mf-btn-hover);
+    }
+
+    .mf-btn:active:not(:disabled) {
+      background: var(--mf-btn-active);
+    }
+
+    .mf-btn-primary {
+      border-color: var(--mf-blue);
+      background: var(--mf-blue);
+      color: #ffffff;
+      font-size: 14px;
+      font-weight: 700;
+    }
+
+    .mf-btn-primary:hover:not(:disabled) {
+      border-color: var(--mf-blue-hover);
+      background: var(--mf-blue-hover);
+    }
+
+    .mf-btn-primary:active:not(:disabled) {
+      border-color: var(--mf-blue-active);
+      background: var(--mf-blue-active);
+    }
+
+    .mf-btn-danger {
+      border-color: var(--mf-red);
+      background: var(--mf-red);
+      color: #ffffff;
+      font-size: 14px;
+      font-weight: 700;
+    }
+
+    .mf-btn-danger:hover:not(:disabled) {
+      border-color: var(--mf-red-hover);
+      background: var(--mf-red-hover);
+    }
+
+    .mf-btn-danger:active:not(:disabled) {
+      border-color: var(--mf-red-active);
+      background: var(--mf-red-active);
+    }
+
+    .mf-btn-big {
+      width: 100%;
+      min-height: 46px;
+      font-size: 14.67px;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+    }
+
+    .mf-btn:disabled,
+    .mf-combo-btn:disabled,
+    .mf-input:disabled {
+      opacity: 0.48;
+      cursor: not-allowed;
+    }
+
+    /* Campo de texto — 30px altura, raio 6px */
+    .mf-input {
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 6px;
+      border: 1px solid var(--mf-border);
+      background: var(--mf-surface);
+      color: var(--mf-text);
+      font-family: inherit;
+      font-size: 13.33px;
+      line-height: 30px;
+      min-width: 0;
+    }
+
+    .mf-input:hover:not(:disabled) {
+      border-color: var(--mf-border-strong);
+    }
+
+    .mf-input:focus {
+      outline: 2px solid var(--mf-blue-light);
+      outline-offset: 0;
+      border-color: var(--mf-blue-light);
+    }
+
+    .mf-input-search {
+      width: 185px;
+      max-width: 100%;
+    }
+
+    .mf-input-vinculo {
+      width: 150px;
+      max-width: 100%;
+    }
+
+    .mf-input-num {
+      width: 60px;
+      text-align: left;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .mf-input-spin {
+      width: 48px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Combo box custom — 30px altura, seta 24px, raio 6px */
+    .mf-combo {
+      position: relative;
+      display: inline-flex;
+      max-width: 100%;
+    }
+
+    .mf-combo-btn {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: space-between;
+      min-height: 30px;
+      padding: 0 0 0 10px;
+      border-radius: 6px;
+      border: 1px solid var(--mf-border);
+      background: var(--mf-surface);
+      color: var(--mf-text);
+      font-family: inherit;
+      font-size: 13.33px;
+      text-align: left;
+      cursor: pointer;
+      max-width: 100%;
+      transition: border-color 110ms ease, background-color 110ms ease;
+    }
+
+    .mf-combo-btn:hover:not(:disabled) {
+      border-color: var(--mf-border-strong);
+      background: var(--mf-surface-2);
+    }
+
+    .mf-combo-text {
+      flex: 1 1 auto;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      padding-right: 6px;
+    }
+
+    .mf-combo-arrow {
+      flex: 0 0 24px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 28px;
+      color: var(--mf-text-2);
+    }
+
+    .mf-combo-popup {
+      position: fixed;
+      z-index: 950;
+      min-width: 120px;
+      max-height: 280px;
+      overflow-y: auto;
+      padding: 4px;
+      border-radius: 6px;
+      border: 1px solid #505466;
+      background: #161b22;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.72);
+      list-style: none;
+      margin: 0;
+      font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+      font-size: 13.33px;
+    }
+
+    .mf-combo-opt {
+      display: block;
+      width: 100%;
+      padding: 6px 10px;
+      border: 0;
+      border-radius: 4px;
+      background: transparent;
+      color: #e6edf3;
+      font-family: inherit;
+      font-size: 13.33px;
+      text-align: left;
+      cursor: pointer;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .mf-combo-opt[aria-selected="true"] {
+      color: #58a6ff;
+      font-weight: 600;
+    }
+
+    .mf-combo-opt.is-hi,
+    .mf-combo-opt:hover {
+      background: #14365e;
+      color: #ffffff;
+    }
+
+    /* Spin buttons */
+    .mf-spin-stack {
+      display: inline-flex;
+      flex-direction: column;
+      height: 30px;
+      width: 20px;
+      border-radius: 4px;
+      overflow: hidden;
+      border: 1px solid var(--mf-border);
+    }
+
+    .mf-spin-btn {
+      appearance: none;
+      flex: 1 1 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+      border: 0;
+      background: var(--mf-btn);
+      color: var(--mf-text-2);
+      cursor: pointer;
+      line-height: 1;
+    }
+
+    .mf-spin-btn:first-child {
+      border-bottom: 1px solid var(--mf-border);
+    }
+
+    .mf-spin-btn:hover {
+      background: var(--mf-btn-hover);
+      color: #ffffff;
+    }
+
+    /* Checkbox — 16px quadrado, raio 4px */
+    .mf-check {
+      display: inline-flex;
+      align-items: flex-start;
+      gap: 8px;
+      cursor: pointer;
+      color: var(--mf-text);
+      font-size: 13.33px;
+      line-height: 1.38;
+      user-select: none;
+      position: relative;
+      padding: 2px 0;
+    }
+
+    .mf-check-input {
+      position: absolute;
+      opacity: 0;
+      width: 16px;
+      height: 16px;
+      margin: 0;
+      cursor: pointer;
+    }
+
+    .mf-check-box {
+      flex: 0 0 16px;
+      width: 16px;
+      height: 16px;
+      margin-top: 1px;
+      border-radius: 4px;
+      border: 1px solid var(--mf-border-strong);
+      background: var(--mf-surface);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: transparent;
+      transition: background-color 110ms ease, border-color 110ms ease;
+    }
+
+    .mf-check:hover .mf-check-box {
+      border-color: var(--mf-blue-light);
+    }
+
+    .mf-check-input:checked + .mf-check-box {
+      background: var(--mf-blue);
+      border-color: var(--mf-blue);
+      color: #ffffff;
+    }
+
+    .mf-check-input:focus-visible + .mf-check-box {
+      outline: 2px solid var(--mf-blue-light);
+      outline-offset: 2px;
+    }
+
+    .mf-check.is-travado .mf-check-box {
+      border-color: var(--mf-border-strong);
+      background: rgba(48, 54, 61, 0.55);
+    }
+
+    .mf-check.is-travado .mf-check-text {
+      color: var(--mf-text-2);
+    }
+
+    .mf-check-wrap {
+      display: flex;
+      width: 100%;
+    }
+
+    /* Setinha / disclosure */
+    .mf-disc-btn {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 2px;
+      border: 0;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--mf-text-2);
+      font-family: inherit;
+      font-size: 13.33px;
+      font-weight: 700;
+      line-height: 1.3;
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .mf-disc-btn:hover {
+      color: #ffffff;
+    }
+
+    .mf-disc-btn.is-version {
+      font-size: 14.67px;
+      color: var(--mf-text);
+    }
+
+    .mf-disc-icon {
+      flex: 0 0 12px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--mf-text-2);
+    }
+
+    .mf-disc-body {
+      margin: 2px 0 6px 18px;
+      font-size: 13.33px;
+      color: var(--mf-muted);
+      line-height: 1.45;
+    }
+
+    .mf-disc-block {
+      margin: 3px 0;
+    }
+
+    /* Lista do Foco */
+    .mf-shelf-title {
+      margin: 4px 0 2px 4px;
+      font-size: 13.33px;
+      color: var(--mf-muted);
+    }
+
+    .mf-foco-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 4px;
+      padding: 2px 2px;
+      border-radius: 4px;
+    }
+
+    .mf-foco-row:hover {
+      background: rgba(255, 255, 255, 0.03);
+    }
+
+    .mf-chev-slot {
+      flex: 0 0 18px;
+      height: 20px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .mf-chev-btn {
+      appearance: none;
+      width: 18px;
+      height: 20px;
+      padding: 0;
+      border: 0;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--mf-text-2);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .mf-chev-btn:hover {
+      background: var(--mf-surface-2);
+      color: #ffffff;
+    }
+
+    .mf-child-list {
+      margin: 0 0 4px 44px;
+      padding: 0;
+      list-style: none;
+      font-size: 12.67px;
+      color: var(--mf-muted);
+    }
+
+    .mf-status-line {
+      margin: 0;
+      font-size: 14.5px;
+      font-weight: 700;
+      color: var(--mf-text);
+      line-height: 1.35;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .mf-log-box {
+      padding: 6px 9px;
+      border-radius: 6px;
+      border: 1px solid var(--mf-border);
+      background: var(--mf-surface);
+      color: var(--mf-text-2);
+      font-family: "Consolas", ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      line-height: 1.42;
+      max-height: 82px;
+      overflow-y: auto;
+      scrollbar-width: thin;
+      scrollbar-color: var(--mf-border-strong) var(--mf-surface);
+    }
+
+    .mf-log-box p {
+      margin: 0 0 2px;
+    }
+
+    .mf-mono-box {
+      padding: 9px 11px;
+      border-radius: 6px;
+      border: 1px solid var(--mf-border);
+      background: var(--mf-surface);
+      color: var(--mf-text-2);
+      font-family: "Consolas", ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 13.33px;
+      line-height: 1.45;
+      overflow-y: auto;
+      scrollbar-width: thin;
+      scrollbar-color: var(--mf-border-strong) var(--mf-surface);
+    }
+
+    .mf-mono-box p {
+      margin: 0 0 4px;
+    }
+
+    .mf-mono-box-cpu {
+      height: 170px;
+    }
+
+    .mf-mono-box-valvula {
+      height: 190px;
+    }
+
+    /* Perfis */
+    .mf-profile-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      width: 100%;
+      padding: 4px 8px;
+      border: 0;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--mf-text);
+      font-family: inherit;
+      font-size: 13.33px;
+      text-align: left;
+      cursor: pointer;
+      transition: background-color 110ms ease;
+    }
+
+    .mf-profile-row:hover {
+      background: var(--mf-surface-2);
+    }
+
+    .mf-profile-row[aria-pressed="true"] {
+      background: var(--mf-select);
+      color: #ffffff;
+    }
+
+    .mf-profile-row[aria-pressed="true"] .mf-check-box {
+      background: var(--mf-blue);
+      border-color: var(--mf-blue);
+      color: #ffffff;
+    }
+
+    .mf-group-row {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      margin: 2px 0;
+    }
+
+    .mf-group-members {
+      margin-left: 24px;
+    }
+
+    .mf-suggestions {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      margin: 4px 0 6px 86px;
+      max-width: 240px;
+    }
+
+    @media (max-width: 520px) {
+      .mf-suggestions {
+        margin-left: 0;
+      }
+    }
+
+    /* Prioridade */
+    .mf-prio-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 14px;
+      margin: 4px 0 8px 6px;
+    }
+
+    .mf-prio-list {
+      flex: 1 1 auto;
+      min-height: 180px;
+      overflow-y: auto;
+      padding: 4px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--mf-border);
+      background: var(--mf-surface);
+      scrollbar-width: thin;
+      scrollbar-color: var(--mf-border-strong) var(--mf-surface);
+    }
+
+    .mf-prio-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px 10px;
+      padding: 4px 2px;
+      border-radius: 4px;
+    }
+
+    .mf-prio-row:hover {
+      background: rgba(255, 255, 255, 0.03);
+    }
+
+    .mf-prio-left {
+      flex: 1 1 240px;
+      min-width: 0;
+    }
+
+    .mf-prio-right {
+      flex: 0 0 auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .mf-prio-wrap {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      padding: 10px 14px 12px;
+      overflow: hidden;
+    }
+
+    .mf-prio-top {
+      flex: 0 0 auto;
+      margin-bottom: 6px;
+    }
+
+    /* Ajuda */
+    .mf-ajuda-scroll {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 14px 18px 20px;
+      scrollbar-width: thin;
+      scrollbar-color: var(--mf-border-strong) var(--mf-bg);
+    }
+
+    .mf-ajuda-h {
+      margin: 14px 0 8px;
+      font-size: 14.67px;
+      font-weight: 700;
+      color: var(--mf-text);
+    }
+
+    .mf-ajuda-h:first-child {
+      margin-top: 2px;
+    }
+
+    .mf-ajuda-p {
+      margin: 0 0 8px;
+      font-size: 14.67px;
+      line-height: 1.48;
+      color: var(--mf-text-2);
+    }
+
+    .mf-link {
+      color: var(--mf-blue-light);
+      text-decoration: underline;
+      text-underline-offset: 2px;
+      font-size: 13.33px;
+      word-break: break-word;
+    }
+
+    .mf-link:hover {
+      color: #8cc4ff;
+    }
+
+    /* Diálogo modal simulado — bloqueia janela atrás */
+    .mf-modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 900;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      background: rgba(0, 0, 0, 0.62);
+    }
+
+    .mf-modal {
+      width: 100%;
+      max-width: 480px;
+      max-height: calc(100vh - 32px);
+      display: flex;
+      flex-direction: column;
+      border-radius: 8px;
+      border: 1px solid #505466;
+      background: #0d1117;
+      color: #e6edf3;
+      font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+      font-size: 13.33px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.78);
+      overflow: hidden;
+    }
+
+    .mf-modal-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 32px;
+      padding: 0 12px;
+      background: #0a0e14;
+      border-bottom: 1px solid #1f242c;
+      font-size: 12px;
+      font-weight: 600;
+      color: #c9d1d9;
+    }
+
+    .mf-modal-close {
+      appearance: none;
+      width: 24px;
+      height: 24px;
+      border: 0;
+      border-radius: 4px;
+      background: transparent;
+      color: #8b949e;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .mf-modal-close:hover {
+      background: #30363d;
+      color: #ffffff;
+    }
+
+    .mf-modal-body {
+      padding: 16px 18px 8px;
+      overflow-y: auto;
+      line-height: 1.48;
+    }
+
+    .mf-modal-title {
+      margin: 0 0 8px;
+      font-size: 18px;
+      font-weight: 700;
+      color: #58a6ff;
+    }
+
+    .mf-modal-title.is-danger {
+      color: #f85149;
+    }
+
+    .mf-modal-p {
+      margin: 0 0 8px;
+      color: #e6edf3;
+      white-space: pre-wrap;
+    }
+
+    .mf-modal-note {
+      margin: 6px 0 4px;
+      font-size: 12.67px;
+      color: #8b949e;
+    }
+
+    .mf-modal-list {
+      margin: 4px 0 10px 16px;
+      padding: 0;
+      list-style: disc;
+      color: #e6edf3;
+    }
+
+    .mf-modal-list li {
+      margin: 2px 0;
+    }
+
+    .mf-modal-error {
+      margin: 0;
+      padding: 6px 18px 0;
+      font-size: 13px;
+      color: #ff9492;
+      font-weight: 600;
+    }
+
+    .mf-modal-footer {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-start;
+      gap: 8px;
+      padding: 12px 18px 16px;
+    }
+
+    .mf-modal-field-label {
+      display: block;
+      margin: 0 0 6px;
+      color: #e6edf3;
+    }
+
+    .mf-modal-field-input {
+      width: 100%;
     }
   </style>
 </head>
@@ -1505,160 +2631,116 @@
       </div>
     </section>
 
-    <!-- Por dentro (9 prints reais) -->
+    <!-- Por dentro (simulação interativa das 9 abas + fallback sem JS) -->
     <section class="section section-divider" id="por-dentro">
       <div class="container">
         <p class="section-kicker">Por dentro</p>
         <h2 class="section-title">As 9 abas do aplicativo.</h2>
-        <p class="section-intro">Use as abas ou as setas do teclado para ver uma tela por vez.</p>
+        <p class="section-intro">Troque de aba, role as listas, marque o que pode rodar e teste os controles como no aplicativo.</p>
 
-        <div class="gallery-tabs" role="tablist" aria-label="Abas do Modo Foco">
-          <button class="gallery-tab" type="button" role="tab" id="tab-foco" aria-selected="true" aria-controls="panel-foco" tabindex="0">Foco</button>
-          <button class="gallery-tab" type="button" role="tab" id="tab-perfis" aria-selected="false" aria-controls="panel-perfis" tabindex="-1">Perfis</button>
-          <button class="gallery-tab" type="button" role="tab" id="tab-conexoes" aria-selected="false" aria-controls="panel-conexoes" tabindex="-1">Conexões</button>
-          <button class="gallery-tab" type="button" role="tab" id="tab-prioridade" aria-selected="false" aria-controls="panel-prioridade" tabindex="-1">Prioridade</button>
-          <button class="gallery-tab" type="button" role="tab" id="tab-limitador" aria-selected="false" aria-controls="panel-limitador" tabindex="-1">Limitador</button>
-          <button class="gallery-tab" type="button" role="tab" id="tab-valvula" aria-selected="false" aria-controls="panel-valvula" tabindex="-1">Válvula</button>
-          <button class="gallery-tab" type="button" role="tab" id="tab-configuracoes" aria-selected="false" aria-controls="panel-configuracoes" tabindex="-1">Configurações</button>
-          <button class="gallery-tab" type="button" role="tab" id="tab-novidades" aria-selected="false" aria-controls="panel-novidades" tabindex="-1">Novidades</button>
-          <button class="gallery-tab" type="button" role="tab" id="tab-ajuda" aria-selected="false" aria-controls="panel-ajuda" tabindex="-1">Ajuda</button>
-        </div>
+        <p class="sim-notice" role="note">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/>
+            <path d="M12 10.5v5.5M12 7.5h.01" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+          </svg>
+          <span>Esta é uma simulação para conhecer o aplicativo. Nada aqui mexe no seu computador e tudo volta ao início se você recarregar a página.</span>
+        </p>
 
-        <div class="gallery-stage">
-          <figure class="gallery-panel" role="tabpanel" id="panel-foco" aria-labelledby="tab-foco" data-tab="foco">
-            <div class="gallery-shot">
-              <img src="prints/foco.jpg" alt="Aba Foco do Modo Foco com seleção de perfil, lista de programas que podem ficar abertos e botão para ativar o foco." width="754" height="966" loading="lazy" decoding="async">
-            </div>
-            <figcaption class="gallery-caption">
-              <span class="gallery-counter">Aba 1 de 9</span>
-              <h3>Foco</h3>
-              <p>Escolha o perfil, marque o que pode ficar aberto e ative ou desative o foco na mesma tela.</p>
-              <div class="gallery-controls">
-                <button class="btn-ghost" type="button" data-step="-1">Anterior</button>
-                <button class="btn-ghost" type="button" data-step="1">Próxima</button>
+        <div id="mf-sim-mount" class="mf-sim-mount" aria-label="Simulação interativa do aplicativo Modo Foco"></div>
+
+        <div class="sim-fallback">
+          <p class="sim-nojs-note">Ative o JavaScript para usar a simulação interativa. Abaixo estão os prints reais das 9 abas do aplicativo.</p>
+          <div class="gallery-stage">
+            <figure class="gallery-panel" data-tab="foco">
+              <div class="gallery-shot">
+                <img src="prints/foco.jpg" alt="Aba Foco do Modo Foco com seleção de perfil, lista de programas que podem ficar abertos e botão para ativar o foco." width="754" height="966" loading="lazy" decoding="async">
               </div>
-            </figcaption>
-          </figure>
+              <figcaption class="gallery-caption">
+                <h3>Foco</h3>
+                <p>Escolha o perfil, marque o que pode ficar aberto e ative ou desative o foco na mesma tela.</p>
+              </figcaption>
+            </figure>
 
-          <figure class="gallery-panel" role="tabpanel" id="panel-perfis" aria-labelledby="tab-perfis" data-tab="perfis">
-            <div class="gallery-shot">
-              <img src="prints/perfis.jpg" alt="Aba Perfis do Modo Foco para criar, organizar e ligar perfis diferentes." width="754" height="966" loading="lazy" decoding="async">
-            </div>
-            <figcaption class="gallery-caption">
-              <span class="gallery-counter">Aba 2 de 9</span>
-              <h3>Perfis</h3>
-              <p>Crie, duplique e organize perfis ligados para cada jogo ou rotina no computador.</p>
-              <div class="gallery-controls">
-                <button class="btn-ghost" type="button" data-step="-1">Anterior</button>
-                <button class="btn-ghost" type="button" data-step="1">Próxima</button>
+            <figure class="gallery-panel" data-tab="perfis">
+              <div class="gallery-shot">
+                <img src="prints/perfis.jpg" alt="Aba Perfis do Modo Foco para criar, organizar e ligar perfis diferentes." width="754" height="966" loading="lazy" decoding="async">
               </div>
-            </figcaption>
-          </figure>
+              <figcaption class="gallery-caption">
+                <h3>Perfis</h3>
+                <p>Crie, duplique e organize perfis ligados para cada jogo ou rotina no computador.</p>
+              </figcaption>
+            </figure>
 
-          <figure class="gallery-panel" role="tabpanel" id="panel-conexoes" aria-labelledby="tab-conexoes" data-tab="conexoes">
-            <div class="gallery-shot">
-              <img src="prints/conexoes.jpg" alt="Aba Conexões do Modo Foco exibindo as conexões e integrações disponíveis no aplicativo." width="754" height="966" loading="lazy" decoding="async">
-            </div>
-            <figcaption class="gallery-caption">
-              <span class="gallery-counter">Aba 3 de 9</span>
-              <h3>Conexões</h3>
-              <p>Acompanhe o que está ligado ao perfil e o que precisa continuar funcionando junto.</p>
-              <div class="gallery-controls">
-                <button class="btn-ghost" type="button" data-step="-1">Anterior</button>
-                <button class="btn-ghost" type="button" data-step="1">Próxima</button>
+            <figure class="gallery-panel" data-tab="conexoes">
+              <div class="gallery-shot">
+                <img src="prints/conexoes.jpg" alt="Aba Conexões do Modo Foco exibindo as conexões e integrações disponíveis no aplicativo." width="754" height="966" loading="lazy" decoding="async">
               </div>
-            </figcaption>
-          </figure>
+              <figcaption class="gallery-caption">
+                <h3>Conexões</h3>
+                <p>Acompanhe o que está ligado ao perfil e o que precisa continuar funcionando junto.</p>
+              </figcaption>
+            </figure>
 
-          <figure class="gallery-panel" role="tabpanel" id="panel-prioridade" aria-labelledby="tab-prioridade" data-tab="prioridade">
-            <div class="gallery-shot">
-              <img src="prints/prioridade.jpg" alt="Aba Prioridade do Modo Foco com opções de prioridade de CPU para processos." width="754" height="966" loading="lazy" decoding="async">
-            </div>
-            <figcaption class="gallery-caption">
-              <span class="gallery-counter">Aba 4 de 9</span>
-              <h3>Prioridade</h3>
-              <p>Defina a prioridade de CPU do que continua aberto, inclusive serviços de launcher.</p>
-              <div class="gallery-controls">
-                <button class="btn-ghost" type="button" data-step="-1">Anterior</button>
-                <button class="btn-ghost" type="button" data-step="1">Próxima</button>
+            <figure class="gallery-panel" data-tab="prioridade">
+              <div class="gallery-shot">
+                <img src="prints/prioridade.jpg" alt="Aba Prioridade do Modo Foco com opções de prioridade de CPU para processos." width="754" height="966" loading="lazy" decoding="async">
               </div>
-            </figcaption>
-          </figure>
+              <figcaption class="gallery-caption">
+                <h3>Prioridade</h3>
+                <p>Defina a prioridade de CPU do que continua aberto, inclusive serviços de launcher.</p>
+              </figcaption>
+            </figure>
 
-          <figure class="gallery-panel" role="tabpanel" id="panel-limitador" aria-labelledby="tab-limitador" data-tab="limitador">
-            <div class="gallery-shot">
-              <img src="prints/limitador.jpg" alt="Aba Limitador do Modo Foco com o limitador de uso de CPU." width="754" height="966" loading="lazy" decoding="async">
-            </div>
-            <figcaption class="gallery-caption">
-              <span class="gallery-counter">Aba 5 de 9</span>
-              <h3>Limitador</h3>
-              <p>Controle o uso de CPU de programas que não fecham durante o foco.</p>
-              <div class="gallery-controls">
-                <button class="btn-ghost" type="button" data-step="-1">Anterior</button>
-                <button class="btn-ghost" type="button" data-step="1">Próxima</button>
+            <figure class="gallery-panel" data-tab="limitador">
+              <div class="gallery-shot">
+                <img src="prints/limitador.jpg" alt="Aba Limitador de CPU do Modo Foco com o limitador de uso de CPU." width="754" height="966" loading="lazy" decoding="async">
               </div>
-            </figcaption>
-          </figure>
+              <figcaption class="gallery-caption">
+                <h3>Limitador de CPU</h3>
+                <p>Controle o uso de CPU de programas que não fecham durante o foco.</p>
+              </figcaption>
+            </figure>
 
-          <figure class="gallery-panel" role="tabpanel" id="panel-valvula" aria-labelledby="tab-valvula" data-tab="valvula">
-            <div class="gallery-shot">
-              <img src="prints/valvula.jpg" alt="Aba Válvula de escape do Modo Foco com controles de recuperação rápida." width="754" height="966" loading="lazy" decoding="async">
-            </div>
-            <figcaption class="gallery-caption">
-              <span class="gallery-counter">Aba 6 de 9</span>
-              <h3>Válvula</h3>
-              <p>Ajustes da válvula de escape para retomar o controle rápido se precisar.</p>
-              <div class="gallery-controls">
-                <button class="btn-ghost" type="button" data-step="-1">Anterior</button>
-                <button class="btn-ghost" type="button" data-step="1">Próxima</button>
+            <figure class="gallery-panel" data-tab="valvula">
+              <div class="gallery-shot">
+                <img src="prints/valvula.jpg" alt="Aba Válvula de escape do Modo Foco com controles de recuperação rápida." width="754" height="966" loading="lazy" decoding="async">
               </div>
-            </figcaption>
-          </figure>
+              <figcaption class="gallery-caption">
+                <h3>Válvula de escape</h3>
+                <p>Ajustes da válvula de escape para retomar o controle rápido se precisar.</p>
+              </figcaption>
+            </figure>
 
-          <figure class="gallery-panel" role="tabpanel" id="panel-configuracoes" aria-labelledby="tab-configuracoes" data-tab="configuracoes">
-            <div class="gallery-shot">
-              <img src="prints/configuracoes.jpg" alt="Aba Configurações do Modo Foco com opções gerais, catálogo e desinstalação." width="754" height="966" loading="lazy" decoding="async">
-            </div>
-            <figcaption class="gallery-caption">
-              <span class="gallery-counter">Aba 7 de 9</span>
-              <h3>Configurações</h3>
-              <p>Opções gerais do aplicativo, catálogo de jogos, desinstalação e limpeza separadas.</p>
-              <div class="gallery-controls">
-                <button class="btn-ghost" type="button" data-step="-1">Anterior</button>
-                <button class="btn-ghost" type="button" data-step="1">Próxima</button>
+            <figure class="gallery-panel" data-tab="configuracoes">
+              <div class="gallery-shot">
+                <img src="prints/configuracoes.jpg" alt="Aba Configurações do Modo Foco com opções gerais, catálogo e desinstalação." width="754" height="966" loading="lazy" decoding="async">
               </div>
-            </figcaption>
-          </figure>
+              <figcaption class="gallery-caption">
+                <h3>Configurações</h3>
+                <p>Opções gerais do aplicativo, catálogo de jogos, desinstalação e limpeza separadas.</p>
+              </figcaption>
+            </figure>
 
-          <figure class="gallery-panel" role="tabpanel" id="novidades" aria-labelledby="tab-novidades" data-tab="novidades">
-            <div class="gallery-shot">
-              <img src="prints/novidades.jpg" alt="Aba Novidades dentro do aplicativo Modo Foco." width="754" height="966" loading="lazy" decoding="async">
-            </div>
-            <figcaption class="gallery-caption">
-              <span class="gallery-counter">Aba 8 de 9</span>
-              <h3>Novidades</h3>
-              <p>Espaço interno do aplicativo dedicado a avisos e novidades da versão instalada.</p>
-              <div class="gallery-controls">
-                <button class="btn-ghost" type="button" data-step="-1">Anterior</button>
-                <button class="btn-ghost" type="button" data-step="1">Próxima</button>
+            <figure class="gallery-panel" id="novidades" data-tab="novidades">
+              <div class="gallery-shot">
+                <img src="prints/novidades.jpg" alt="Aba Novidades dentro do aplicativo Modo Foco." width="754" height="966" loading="lazy" decoding="async">
               </div>
-            </figcaption>
-          </figure>
+              <figcaption class="gallery-caption">
+                <h3>Novidades</h3>
+                <p>Espaço interno do aplicativo dedicado a avisos e novidades da versão instalada.</p>
+              </figcaption>
+            </figure>
 
-          <figure class="gallery-panel" role="tabpanel" id="panel-ajuda" aria-labelledby="tab-ajuda" data-tab="ajuda">
-            <div class="gallery-shot">
-              <img src="prints/ajuda.jpg" alt="Aba Ajuda dentro do aplicativo Modo Foco com orientações de uso." width="754" height="966" loading="lazy" decoding="async">
-            </div>
-            <figcaption class="gallery-caption">
-              <span class="gallery-counter">Aba 9 de 9</span>
-              <h3>Ajuda</h3>
-              <p>Orientações diretas dentro do próprio programa para tirar dúvidas sem sair da janela.</p>
-              <div class="gallery-controls">
-                <button class="btn-ghost" type="button" data-step="-1">Anterior</button>
-                <button class="btn-ghost" type="button" data-step="1">Próxima</button>
+            <figure class="gallery-panel" data-tab="ajuda">
+              <div class="gallery-shot">
+                <img src="prints/ajuda.jpg" alt="Aba Ajuda dentro do aplicativo Modo Foco com orientações de uso." width="754" height="966" loading="lazy" decoding="async">
               </div>
-            </figcaption>
-          </figure>
+              <figcaption class="gallery-caption">
+                <h3>Ajuda</h3>
+                <p>Orientações diretas dentro do próprio programa para tirar dúvidas sem sair da janela.</p>
+              </figcaption>
+            </figure>
+          </div>
         </div>
       </div>
     </section>
@@ -1814,85 +2896,6 @@
 
   <script>
     (function () {
-      var tabs = Array.prototype.slice.call(document.querySelectorAll('.gallery-tab'));
-      var panels = Array.prototype.slice.call(document.querySelectorAll('.gallery-panel'));
-
-      if (tabs.length && panels.length) {
-        function activateTab(index, moveFocus) {
-          var count = tabs.length;
-          var target = ((index % count) + count) % count;
-
-          tabs.forEach(function (tab, i) {
-            var selected = i === target;
-            tab.setAttribute('aria-selected', selected ? 'true' : 'false');
-            tab.setAttribute('tabindex', selected ? '0' : '-1');
-            if (selected && moveFocus) {
-              tab.focus();
-            }
-          });
-
-          panels.forEach(function (panel, i) {
-            panel.hidden = i !== target;
-          });
-        }
-
-        tabs.forEach(function (tab, index) {
-          tab.addEventListener('click', function () {
-            activateTab(index, false);
-          });
-
-          tab.addEventListener('keydown', function (event) {
-            if (event.key === 'ArrowRight') {
-              event.preventDefault();
-              activateTab(index + 1, true);
-            } else if (event.key === 'ArrowLeft') {
-              event.preventDefault();
-              activateTab(index - 1, true);
-            } else if (event.key === 'Home') {
-              event.preventDefault();
-              activateTab(0, true);
-            } else if (event.key === 'End') {
-              event.preventDefault();
-              activateTab(tabs.length - 1, true);
-            }
-          });
-        });
-
-        panels.forEach(function (panel, index) {
-          var buttons = panel.querySelectorAll('[data-step]');
-          buttons.forEach(function (btn) {
-            btn.addEventListener('click', function () {
-              var step = parseInt(btn.getAttribute('data-step'), 10);
-              if (!isNaN(step)) {
-                activateTab(index + step, true);
-              }
-            });
-          });
-        });
-
-        var openTabLinks = document.querySelectorAll('[data-open-tab]');
-        openTabLinks.forEach(function (link) {
-          link.addEventListener('click', function () {
-            var name = link.getAttribute('data-open-tab');
-            var found = panels.findIndex(function (panel) {
-              return panel.getAttribute('data-tab') === name;
-            });
-            if (found >= 0) {
-              activateTab(found, false);
-            }
-          });
-        });
-
-        if (window.location.hash === '#novidades') {
-          var novIndex = panels.findIndex(function (panel) {
-            return panel.getAttribute('data-tab') === 'novidades';
-          });
-          activateTab(novIndex >= 0 ? novIndex : 0, false);
-        } else {
-          activateTab(0, false);
-        }
-      }
-
       var mobileMenu = document.querySelector('.mobile-menu');
       if (mobileMenu) {
         var drawerLinks = mobileMenu.querySelectorAll('a');
@@ -1921,6 +2924,2429 @@
             link.setAttribute('aria-current', 'true');
           });
         });
+      }
+
+      var section = document.getElementById('por-dentro');
+      var mount = document.getElementById('mf-sim-mount');
+      if (!section || !mount) {
+        return;
+      }
+
+      var simInstance = null;
+
+      function ensureSim() {
+        if (!simInstance) {
+          simInstance = initModoFocoSim(mount);
+        }
+        return simInstance;
+      }
+
+      var openTabLinks = document.querySelectorAll('[data-open-tab]');
+      openTabLinks.forEach(function (link) {
+        link.addEventListener('click', function () {
+          var name = link.getAttribute('data-open-tab');
+          var sim = ensureSim();
+          if (name === 'novidades') {
+            sim.setTab(7, false);
+          }
+          section.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+        });
+      });
+
+      if (window.location.hash === '#novidades') {
+        ensureSim().setTab(7, false);
+      } else if ('IntersectionObserver' in window) {
+        var obs = new IntersectionObserver(function (entries) {
+          for (var i = 0; i < entries.length; i++) {
+            if (entries[i].isIntersecting) {
+              obs.disconnect();
+              ensureSim();
+              break;
+            }
+          }
+        }, { rootMargin: '160px 0px' });
+        obs.observe(section);
+      } else {
+        ensureSim();
+      }
+
+      function initModoFocoSim(root) {
+        var ABAS = [
+          'Foco',
+          'Perfis',
+          'Conexões',
+          'Prioridade',
+          'Limitador de CPU',
+          'Válvula de escape',
+          'Configurações',
+          'Novidades',
+          'Ajuda'
+        ];
+
+        var ORDENACOES = [
+          'Padrão',
+          'Nome (A-Z)',
+          'Nome (Z-A)',
+          'RAM (maior primeiro)',
+          'RAM (menor primeiro)'
+        ];
+
+        var OPCOES_LIMITADOR = ['Meio núcleo', 'Um núcleo', 'Dois núcleos', 'Personalizado'];
+        var OPCOES_LIMITADOR_VAL = {
+          'Meio núcleo': 3.1,
+          'Um núcleo': 6.3,
+          'Dois núcleos': 12.5
+        };
+
+        var OPCOES_RAM = [
+          { nome: 'Desligado', mb: 0 },
+          { nome: '250 MB', mb: 250 },
+          { nome: '500 MB', mb: 500 },
+          { nome: '1 GB', mb: 1024 },
+          { nome: '2 GB', mb: 2048 },
+          { nome: 'Personalizado', mb: -1 }
+        ];
+
+        var OPCOES_INTERVALO = ['15', '30', '60', '120', 'Personalizado'];
+        var PRIORITY_LEVELS = [
+          'Tempo real',
+          'Alta',
+          'Acima do normal',
+          'Normal',
+          'Abaixo do normal',
+          'Baixa'
+        ];
+
+        var NUCLEOS_FISICOS = 8;
+        var NUCLEOS_LOGICOS = 16;
+
+        // Dados reais visíveis nos prints 03 e 06 (nenhum programa inventado)
+        var APPS_FOCO = [
+          {
+            lower: 'msedgewebview2.exe',
+            nome: 'WebView2 do WhatsApp',
+            editora: 'Microsoft Corporation',
+            memoria_mb: 404.2,
+            partes: 8,
+            prateleira: 0,
+            webview: true,
+            orfa: false,
+            pai: 'whatsapp.root.exe',
+            aviso_forte: false,
+            filhos: ['msedgewebview2.exe — 8 partes abertas']
+          },
+          {
+            lower: 'muse.root.exe',
+            nome: 'Muse.Root.exe',
+            editora: 'Muse.Root',
+            memoria_mb: 96.9,
+            partes: 1,
+            prateleira: 0,
+            webview: false,
+            orfa: false,
+            aviso_forte: false,
+            filhos: []
+          },
+          {
+            lower: 'steamwebhelper.exe',
+            nome: 'steamwebhelper.exe',
+            editora: 'Valve Corporation',
+            memoria_mb: 61.2,
+            partes: 7,
+            prateleira: 0,
+            webview: false,
+            orfa: false,
+            aviso_forte: false,
+            filhos: ['steamwebhelper.exe — 7 partes abertas']
+          },
+          {
+            lower: 'eacefsubprocess.exe',
+            nome: 'EACefSubProcess.exe',
+            editora: 'Electronic Arts',
+            memoria_mb: 36.5,
+            partes: 5,
+            prateleira: 0,
+            webview: false,
+            orfa: false,
+            aviso_forte: false,
+            filhos: ['EACefSubProcess.exe — 5 partes abertas']
+          },
+          {
+            lower: 'whatsapp.root.exe',
+            nome: 'WhatsApp.Root.exe',
+            editora: 'WhatsApp.Root',
+            memoria_mb: 21.1,
+            partes: 1,
+            prateleira: 0,
+            webview: false,
+            orfa: false,
+            aviso_forte: false,
+            filhos: ['WhatsApp.Root.exe — 1 parte aberta']
+          },
+          {
+            lower: 'eadesktop.exe',
+            nome: 'EADesktop.exe',
+            editora: 'Electronic Arts',
+            memoria_mb: 19.3,
+            partes: 1,
+            prateleira: 0,
+            webview: false,
+            orfa: false,
+            aviso_forte: false,
+            filhos: ['EADesktop.exe — 1 parte aberta']
+          },
+          {
+            lower: 'filecoauth.exe',
+            nome: 'FileCoAuth.exe',
+            editora: 'Microsoft Corporation',
+            memoria_mb: 2.0,
+            partes: 1,
+            prateleira: 0,
+            webview: false,
+            orfa: false,
+            aviso_forte: false,
+            filhos: []
+          },
+          {
+            lower: 'jarvispalmas.exe',
+            nome: 'JarvisPalmas.exe',
+            editora: '',
+            memoria_mb: 1.6,
+            partes: 1,
+            prateleira: 0,
+            webview: false,
+            orfa: false,
+            aviso_forte: false,
+            filhos: []
+          }
+        ];
+
+        // Lista visível no print 06 (inclui steam.exe, serviço de launcher que não fecha no Foco)
+        var APPS_PRIORIDADE = [
+          { lower: 'msedgewebview2.exe', nome: 'WebView2 do WhatsApp', editora: 'Microsoft Corporation', memoria_mb: 389.7, partes: 8 },
+          { lower: 'muse.root.exe', nome: 'Muse.Root.exe', editora: 'Muse.Root', memoria_mb: 109.2, partes: 1 },
+          { lower: 'steamwebhelper.exe', nome: 'steamwebhelper.exe', editora: 'Valve Corporation', memoria_mb: 62.1, partes: 7 },
+          { lower: 'eacefsubprocess.exe', nome: 'EACefSubProcess.exe', editora: 'Electronic Arts', memoria_mb: 36.6, partes: 5 },
+          { lower: 'whatsapp.root.exe', nome: 'WhatsApp.Root.exe', editora: 'WhatsApp.Root', memoria_mb: 21.2, partes: 1 },
+          { lower: 'eadesktop.exe', nome: 'EADesktop.exe', editora: 'Electronic Arts', memoria_mb: 19.4, partes: 1 },
+          { lower: 'steam.exe', nome: 'steam.exe', editora: 'Valve Corporation', memoria_mb: 10.2, partes: 1, launcher: true },
+          { lower: 'filecoauth.exe', nome: 'FileCoAuth.exe', editora: 'Microsoft Corporation', memoria_mb: 2.0, partes: 1 },
+          { lower: 'jarvispalmas.exe', nome: 'JarvisPalmas.exe', editora: '', memoria_mb: 1.6, partes: 1 },
+          { lower: 'microsoftstartfeedprovider.exe', nome: 'MicrosoftStartFeedProvider.exe', editora: 'Microsoft', memoria_mb: null, partes: null }
+        ];
+
+        var EXPLICACAO_TITULOS = {
+          foco_pode_rodar: 'O que pode rodar',
+          foco_vinculo_processo: 'Abrir um aplicativo e oferecer o perfil',
+          prioridade_aplicativos: 'Prioridade dos aplicativos',
+          prioridade_perfis_ligados: 'Perfis de foco ligados',
+          cpu_como_trabalha: 'Como o limitador trabalha',
+          cpu_desligado_padrao: 'Como ele nasce na instalação nova',
+          cpu_limite_aplicativo: 'Limite por aplicativo',
+          cpu_quanto_nesta_maquina: 'Quanto isso é nesta máquina',
+          cpu_ajuste_media: 'Ajuste para a média ficar no limite',
+          cpu_esperar: 'Esperar antes de limitar',
+          cpu_afinidade: 'Núcleos só para o fundo',
+          cpu_prioridade_disco: 'Fila do disco',
+          valvula_como_trabalha: 'Como a válvula trabalha',
+          valvula_erro_interno: 'Erro interno repetido',
+          valvula_renascendo: 'Aplicativo que abre de novo sem parar',
+          valvula_windows_recusando: 'Windows recusando o limite',
+          valvula_cpu_propria: 'O próprio Modo Foco pesando',
+          valvula_fechamento_fora: 'Só fecha o que está autorizado',
+          valvula_registro: 'O que a válvula já fez',
+          config_reabrir: 'Reabrir ao desativar',
+          config_aplicativo_fechar: 'Quando o aplicativo fechar',
+          config_atualizacao: 'Perguntas de atualização',
+          config_memoria_voltar: 'Memória de quem voltar',
+          config_jogo_abrir: 'Quando um jogo abrir',
+          config_icones_ocultos: 'Ícones ocultos',
+          config_assistente: 'Assistente inicial',
+          config_copias_antigas: 'Cópias antigas na pasta',
+          config_limpar_dados: 'Limpar dados',
+          config_desinstalar: 'Desinstalar'
+        };
+
+        var state = {
+          aba: 0,
+          focoAtivo: false,
+          perfilAtual: 'Battlefield + WhatsApp',
+          perfis: {
+            'Asseto': { apps: ['steamwebhelper.exe', 'whatsapp.root.exe', 'eadesktop.exe'], countBase: 3, pasta: null },
+            'Battlefield + WhatsApp': { apps: ['steamwebhelper.exe', 'whatsapp.root.exe', 'eadesktop.exe'], countBase: 8, pasta: null },
+            'Battlefield solo': { apps: ['steamwebhelper.exe', 'eadesktop.exe'], countBase: 6, pasta: null },
+            'Estudo': { apps: ['whatsapp.root.exe'], countBase: 2, pasta: null },
+            'nada': { apps: [], countBase: 6, pasta: null }
+          },
+          perfisCpu: {},
+          perfisConfig: {
+            'normal': {
+              reabrir_fechadas: false,
+              restaurar_ao_fechar_jogo: true,
+              perguntar_atualizacao_aberto: true,
+              intervalo_minutos: 30,
+              limitador_ram_mb: 1,
+              ativar_ao_abrir_jogo: false,
+              fechar_ocultos: true,
+              minimizar_ocultos: false
+            }
+          },
+          ligacoesCpu: {},
+          ligacoesConfig: { 'Asseto': 'normal' },
+          prioridadeSelecionada: 'BF4 +WPP',
+          perfisPrioridade: {
+            'BF4 +WPP': {
+              niveis: { 'msedgewebview2.exe': 'Normal', 'steam.exe': 'Normal' },
+              ligados: ['Battlefield + WhatsApp']
+            },
+            'Padrao': {
+              niveis: { 'steam.exe': 'Normal' },
+              ligados: ['Asseto']
+            },
+            'asseto': {
+              niveis: { 'steam.exe': 'Alta' },
+              ligados: ['Asseto']
+            }
+          },
+          vinculos: { 'assetto corsa.exe': 'Asseto' },
+          vinculoPerfil: 'Battlefield + WhatsApp',
+          vinculoTexto: '',
+          pesquisaFoco: '',
+          ordenacaoFoco: 0,
+          pesquisaPrio: '',
+          ordenacaoPrio: 0,
+          explicacoesAbertas: {},
+          filhosAbertos: {},
+          gruposRecolhidos: {},
+          perfisSelecionados: {},
+          agrupado: false,
+          detalhesPerfil: null,
+          conexaoFoco: 'Battlefield + WhatsApp',
+          conexaoCpu: 'Não ligar',
+          conexaoConfig: 'Não ligar',
+          conexaoPrio: 'Não ligar',
+          registro: [
+            'Última ativação: 01/01/2027 16:04, perfil "Asseto". Fechou 4 aplicativos: chrome.exe, Muse.Root.exe, WhatsApp.Root.exe, Muse.ChromeHost.exe.'
+          ],
+          ultimaAtivacao: {
+            quando: '01/01/2027 16:04',
+            perfil: 'Asseto',
+            fechou: ['chrome.exe', 'Muse.Root.exe', 'WhatsApp.Root.exe', 'Muse.ChromeHost.exe'],
+            configSnapshot: [
+              'Limitador de CPU: desligado',
+              'Núcleos para o fundo: 1',
+              'Baixar prioridade de disco: sim',
+              'Fechar quem voltar com mais de: 1 MB',
+              'Reabrir ao desativar: não'
+            ]
+          },
+          fechadosNaAtivacao: [],
+          limitador: {
+            ligado: false,
+            opcao: 'Personalizado',
+            personalizado: 1,
+            esperaTexto: '',
+            esperaSalva: 3,
+            afinidade: true,
+            nucleosFundo: 1,
+            disco: true
+          },
+          valvula: {
+            ligada: true,
+            limite: 10,
+            registro: [
+              '01/01 16:04  -  Algo tentou fechar phoneexperiencehost.exe, que não está na lista de aplicativos conhecidos. Não fechei nada dele. Isso nunca deveria acontecer; é defeito nosso. Ignorei e continuei rodando (1 de 10); nada foi desligado. Se o mesmo problema chegar a 10 vezes, desligo a parte com problema e aviso.',
+              '01/01 14:45  -  Algo tentou fechar gamebarftserver.exe, que não está na lista de aplicativos conhecidos. Não fechei nada dele. Isso nunca deveria acontecer; é defeito nosso. Ignorei e continuei rodando (1 de 10); nada foi desligado. Se o mesmo problema chegar a 10 vezes, desligo a parte com problema e aviso.'
+            ]
+          },
+          config: {
+            reabrir_fechadas: false,
+            restaurar_ao_fechar_jogo: true,
+            perguntar_atualizacao_aberto: true,
+            intervalo_minutos: 30,
+            intervalo_personalizado: false,
+            limitador_ram_mb: 1,
+            ram_personalizado: true,
+            ativar_ao_abrir_jogo: false,
+            fechar_ocultos: true,
+            minimizar_ocultos: false
+          }
+        };
+
+        // Helpers de formatação (iguais a 13-rust-exibicao.rs)
+        function formatarNumero(v, casas) {
+          return Math.max(0, v).toFixed(casas).replace('.', ',');
+        }
+        function formatarPercent(v) {
+          var s = v.toFixed(1).replace(/\.0$/, '');
+          return s.replace('.', ',');
+        }
+        function formatarNucleos(v) {
+          return v.toFixed(2).replace(/\.?0+$/, '').replace('.', ',');
+        }
+        function mb(v) {
+          return formatarNumero(v, 1) + ' MB';
+        }
+        function plural(n, sing, plur) {
+          return n + ' ' + (n === 1 ? sing : plur);
+        }
+        function textoTetoPercent(percent) {
+          var p = Math.min(100, Math.max(0.1, percent));
+          var threads = (p / 100) * NUCLEOS_LOGICOS;
+          var unid = Math.abs(threads - 1) < 0.001 ? 'processador lógico' : 'processadores lógicos';
+          return 'Isso é ' + formatarNumero(p, 1) + '% da CPU inteira, mais ou menos ' + formatarNucleos(threads) + ' ' + unid + '.';
+        }
+        function parsePercent(texto, fallback) {
+          var n = parseFloat(String(texto || '').trim().replace(',', '.'));
+          if (isNaN(n)) return fallback;
+          return Math.min(100, Math.max(0.1, n));
+        }
+        function normalizarPesquisa(texto) {
+          return String(texto || '').trim().toLowerCase();
+        }
+        function nomeVinculoDigitado(texto) {
+          var nome = String(texto || '').trim().toLowerCase().replace(/\\/g, '/');
+          var parts = nome.split('/');
+          nome = parts[parts.length - 1] || '';
+          if (nome && nome.slice(-4) !== '.exe') nome += '.exe';
+          return nome;
+        }
+        function nomeDisponivel(base, conjunto) {
+          var limpo = base.trim();
+          if (!conjunto[limpo]) return limpo;
+          var i = 1;
+          while (conjunto[limpo + ' (' + i + ')']) i++;
+          return limpo + ' (' + i + ')';
+        }
+        function nomesPerfis() {
+          return Object.keys(state.perfis);
+        }
+        function nomesPrioridade() {
+          return Object.keys(state.perfisPrioridade);
+        }
+        function nomesCpu() {
+          return Object.keys(state.perfisCpu);
+        }
+        function nomesConfig() {
+          return Object.keys(state.perfisConfig);
+        }
+        function appsMarcadosDoPerfil(nome) {
+          var p = state.perfis[nome];
+          return p ? p.apps : [];
+        }
+        function isTravado(app, marcados) {
+          return !!(app.webview && app.pai && marcados.indexOf(app.pai) >= 0);
+        }
+        function rotuloFoco(app) {
+          var tipo = app.webview
+            ? (app.orfa ? '  -  sem aplicativo principal aberto, fecha sozinho' : '  -  ajudante: fica aberto junto (clique para marcar também)')
+            : '';
+          var ed = app.editora ? '  -  ' + app.editora : '';
+          var partesTxt = app.partes === 1 ? '1 parte aberta' : app.partes + ' partes abertas';
+          return app.nome + ed + '  -  ' + mb(app.memoria_mb) + tipo + '  (' + partesTxt + ')';
+        }
+        function linhaCombinaPesquisa(app, q) {
+          if (!q) return true;
+          return app.nome.toLowerCase().indexOf(q) >= 0 ||
+            app.lower.indexOf(q) >= 0 ||
+            (app.editora && app.editora.toLowerCase().indexOf(q) >= 0);
+        }
+        function ordenarLinhas(arr, ord) {
+          var copy = arr.slice();
+          if (ord === 1) {
+            copy.sort(function (a, b) { return (a.prateleira || 0) - (b.prateleira || 0) || a.nome.toLowerCase().localeCompare(b.nome.toLowerCase(), 'pt-BR'); });
+          } else if (ord === 2) {
+            copy.sort(function (a, b) { return (a.prateleira || 0) - (b.prateleira || 0) || b.nome.toLowerCase().localeCompare(a.nome.toLowerCase(), 'pt-BR'); });
+          } else if (ord === 3) {
+            copy.sort(function (a, b) { return (a.prateleira || 0) - (b.prateleira || 0) || (b.memoria_mb || 0) - (a.memoria_mb || 0); });
+          } else if (ord === 4) {
+            copy.sort(function (a, b) { return (a.prateleira || 0) - (b.prateleira || 0) || (a.memoria_mb || 0) - (b.memoria_mb || 0); });
+          }
+          return copy;
+        }
+        function perfilCountLabel(nome) {
+          var p = state.perfis[nome];
+          if (!p) return '0 aplicativos ficam abertos';
+          var n = p.apps.length;
+          return plural(n, 'aplicativo fica aberto', 'aplicativos ficam abertos');
+        }
+        function chaveSel(tipo, nome) {
+          return tipo + '::' + nome;
+        }
+        function agoraCurto() {
+          return '01/01/2027 16:05';
+        }
+        function svgCheck() {
+          var s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          s.setAttribute('width', '12');
+          s.setAttribute('height', '12');
+          s.setAttribute('viewBox', '0 0 16 16');
+          s.setAttribute('fill', 'none');
+          s.setAttribute('aria-hidden', 'true');
+          var p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          p.setAttribute('d', 'M3.2 8.2 6.5 11.4 12.8 4.6');
+          p.setAttribute('stroke', 'currentColor');
+          p.setAttribute('stroke-width', '2.1');
+          p.setAttribute('stroke-linecap', 'round');
+          p.setAttribute('stroke-linejoin', 'round');
+          s.appendChild(p);
+          return s;
+        }
+        function svgChevron(aberta) {
+          var s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          s.setAttribute('width', '10');
+          s.setAttribute('height', '10');
+          s.setAttribute('viewBox', '0 0 12 12');
+          s.setAttribute('fill', 'currentColor');
+          s.setAttribute('aria-hidden', 'true');
+          var p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          p.setAttribute('d', aberta ? 'M2 3.5h8L6 9.2z' : 'M3.8 2l5.6 4-5.6 4z');
+          s.appendChild(p);
+          return s;
+        }
+        function svgSpin(up) {
+          var s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          s.setAttribute('width', '10');
+          s.setAttribute('height', '8');
+          s.setAttribute('viewBox', '0 0 12 8');
+          s.setAttribute('fill', 'none');
+          s.setAttribute('aria-hidden', 'true');
+          var p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          p.setAttribute('d', up ? 'M2 6l4-4 4 4' : 'M2 2l4 4 4-4');
+          p.setAttribute('stroke', 'currentColor');
+          p.setAttribute('stroke-width', '1.7');
+          p.setAttribute('stroke-linecap', 'round');
+          p.setAttribute('stroke-linejoin', 'round');
+          s.appendChild(p);
+          return s;
+        }
+        function el(tag, cls, text) {
+          var node = document.createElement(tag);
+          if (cls) node.className = cls;
+          if (text !== undefined && text !== null) node.textContent = text;
+          return node;
+        }
+        function makeBtn(label, cls, onClick, disabled) {
+          var b = el('button', 'mf-btn' + (cls ? ' ' + cls : ''), label);
+          b.type = 'button';
+          if (disabled) b.disabled = true;
+          b.addEventListener('click', function () {
+            if (!b.disabled) onClick();
+          });
+          return b;
+        }
+        function makeCheckbox(text, checked, onChange, opts) {
+          opts = opts || {};
+          var wrap = el('label', 'mf-check' + (opts.travado ? ' is-travado' : '') + (opts.full ? ' mf-check-wrap' : ''));
+          var input = document.createElement('input');
+          input.type = 'checkbox';
+          input.className = 'mf-check-input';
+          input.checked = !!checked;
+          if (opts.ariaLabel) input.setAttribute('aria-label', opts.ariaLabel);
+          input.addEventListener('change', function () { onChange(input.checked); });
+          var box = el('span', 'mf-check-box');
+          box.appendChild(svgCheck());
+          var span = el('span', 'mf-check-text', text);
+          wrap.appendChild(input);
+          wrap.appendChild(box);
+          wrap.appendChild(span);
+          return wrap;
+        }
+
+        // Gerenciador de popup (combo e menu de contexto) — um por vez
+        var activePopup = null;
+        function closePopup(restoreFocus) {
+          if (!activePopup) return;
+          var info = activePopup;
+          activePopup = null;
+          if (info.el && info.el.parentNode) info.el.parentNode.removeChild(info.el);
+          document.removeEventListener('mousedown', info.onOutside, true);
+          document.removeEventListener('keydown', info.onKey, true);
+          if (info.ownerBtn) info.ownerBtn.setAttribute('aria-expanded', 'false');
+          if (restoreFocus && info.ownerBtn && document.body.contains(info.ownerBtn)) {
+            info.ownerBtn.focus();
+          }
+        }
+        function openPopup(opts) {
+          closePopup(false);
+          var list = el('ul', 'mf-combo-popup');
+          list.setAttribute('role', 'listbox');
+          if (opts.ariaLabel) list.setAttribute('aria-label', opts.ariaLabel);
+          var hi = Math.max(0, opts.selectedIndex || 0);
+          var buttons = [];
+
+          opts.options.forEach(function (opt, idx) {
+            var li = document.createElement('li');
+            li.setAttribute('role', 'option');
+            li.setAttribute('aria-selected', idx === opts.selectedIndex ? 'true' : 'false');
+            var b = el('button', 'mf-combo-opt' + (idx === hi ? ' is-hi' : ''), opt);
+            b.type = 'button';
+            b.setAttribute('aria-selected', idx === opts.selectedIndex ? 'true' : 'false');
+            b.addEventListener('click', function () {
+              closePopup(true);
+              opts.onPick(opt, idx);
+            });
+            b.addEventListener('mousemove', function () {
+              if (hi !== idx) {
+                if (buttons[hi]) buttons[hi].classList.remove('is-hi');
+                hi = idx;
+                b.classList.add('is-hi');
+              }
+            });
+            buttons.push(b);
+            li.appendChild(b);
+            list.appendChild(li);
+          });
+
+          document.body.appendChild(list);
+
+          var rect = opts.anchorRect;
+          var popW = Math.max(opts.minWidth || 120, rect.width || 160);
+          list.style.width = Math.min(popW, window.innerWidth - 16) + 'px';
+          var listRect = list.getBoundingClientRect();
+          var x = Math.min(rect.left, window.innerWidth - listRect.width - 8);
+          x = Math.max(8, x);
+          var spaceBelow = window.innerHeight - rect.bottom - 8;
+          var y = rect.bottom + 2;
+          if (listRect.height > spaceBelow && rect.top > spaceBelow) {
+            y = Math.max(8, rect.top - listRect.height - 2);
+          }
+          list.style.left = x + 'px';
+          list.style.top = Math.min(y, Math.max(8, window.innerHeight - listRect.height - 8)) + 'px';
+
+          function setHi(next) {
+            if (!buttons.length) return;
+            var n = buttons.length;
+            if (buttons[hi]) buttons[hi].classList.remove('is-hi');
+            hi = ((next % n) + n) % n;
+            buttons[hi].classList.add('is-hi');
+            buttons[hi].scrollIntoView({ block: 'nearest' });
+          }
+
+          var info = {
+            el: list,
+            ownerBtn: opts.ownerBtn || null,
+            onOutside: function (ev) {
+              if (!list.contains(ev.target) && (!opts.ownerBtn || !opts.ownerBtn.contains(ev.target))) {
+                closePopup(false);
+              }
+            },
+            onKey: function (ev) {
+              if (ev.key === 'Escape') {
+                ev.preventDefault();
+                ev.stopPropagation();
+                closePopup(true);
+              } else if (ev.key === 'ArrowDown') {
+                ev.preventDefault();
+                setHi(hi + 1);
+              } else if (ev.key === 'ArrowUp') {
+                ev.preventDefault();
+                setHi(hi - 1);
+              } else if (ev.key === 'Home') {
+                ev.preventDefault();
+                setHi(0);
+              } else if (ev.key === 'End') {
+                ev.preventDefault();
+                setHi(buttons.length - 1);
+              } else if (ev.key === 'Enter' || ev.key === ' ') {
+                ev.preventDefault();
+                var chosen = opts.options[hi];
+                var idxChosen = hi;
+                closePopup(true);
+                opts.onPick(chosen, idxChosen);
+              } else if (ev.key === 'Tab') {
+                closePopup(false);
+              }
+            }
+          };
+          if (opts.ownerBtn) opts.ownerBtn.setAttribute('aria-expanded', 'true');
+          activePopup = info;
+          setTimeout(function () {
+            if (activePopup === info) {
+              document.addEventListener('mousedown', info.onOutside, true);
+              document.addEventListener('keydown', info.onKey, true);
+            }
+          }, 0);
+        }
+
+        function makeCombo(value, options, onPick, ariaLabel, minWidth) {
+          var wrap = el('span', 'mf-combo');
+          var btn = el('button', 'mf-combo-btn');
+          btn.type = 'button';
+          btn.setAttribute('role', 'combobox');
+          btn.setAttribute('aria-haspopup', 'listbox');
+          btn.setAttribute('aria-expanded', 'false');
+          if (ariaLabel) btn.setAttribute('aria-label', ariaLabel);
+          if (minWidth) btn.style.minWidth = minWidth + 'px';
+          var txt = el('span', 'mf-combo-text', value);
+          var arr = el('span', 'mf-combo-arrow');
+          var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          svg.setAttribute('width', '10');
+          svg.setAttribute('height', '10');
+          svg.setAttribute('viewBox', '0 0 12 12');
+          svg.setAttribute('fill', 'currentColor');
+          svg.setAttribute('aria-hidden', 'true');
+          var p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          p.setAttribute('d', 'M2 4l4 4.5L10 4z');
+          svg.appendChild(p);
+          arr.appendChild(svg);
+          btn.appendChild(txt);
+          btn.appendChild(arr);
+
+          function triggerOpen() {
+            var r = btn.getBoundingClientRect();
+            openPopup({
+              anchorRect: r,
+              options: options,
+              selectedIndex: Math.max(0, options.indexOf(value)),
+              onPick: onPick,
+              ownerBtn: btn,
+              ariaLabel: ariaLabel,
+              minWidth: Math.max(minWidth || 120, r.width)
+            });
+          }
+
+          btn.addEventListener('click', function () {
+            if (activePopup && activePopup.ownerBtn === btn) {
+              closePopup(true);
+            } else {
+              triggerOpen();
+            }
+          });
+          btn.addEventListener('keydown', function (ev) {
+            if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+              ev.preventDefault();
+              triggerOpen();
+            }
+          });
+          wrap.appendChild(btn);
+          return wrap;
+        }
+
+        // Diálogo modal simulado — bloqueia janela atrás, Esc cancela, foco lógico
+        var activeModal = null;
+        function closeModal() {
+          if (!activeModal) return;
+          closePopup(false);
+          var m = activeModal;
+          activeModal = null;
+          if (m.backdrop && m.backdrop.parentNode) m.backdrop.parentNode.removeChild(m.backdrop);
+          document.removeEventListener('keydown', m.onKey, true);
+          if (m.prevFocus && document.body.contains(m.prevFocus)) m.prevFocus.focus();
+        }
+
+        function openModal(spec) {
+          closePopup(false);
+          closeModal();
+          var prevFocus = document.activeElement;
+          var backdrop = el('div', 'mf-modal-backdrop');
+          var dlg = el('div', 'mf-modal');
+          dlg.setAttribute('role', 'dialog');
+          dlg.setAttribute('aria-modal', 'true');
+          var titleId = 'mf-modal-title-' + Math.random().toString(36).slice(2, 8);
+          dlg.setAttribute('aria-labelledby', titleId);
+
+          var bar = el('div', 'mf-modal-bar');
+          bar.appendChild(el('span', '', spec.titulo));
+          var closeX = el('button', 'mf-modal-close');
+          closeX.type = 'button';
+          closeX.setAttribute('aria-label', 'Fechar diálogo');
+          closeX.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+          closeX.addEventListener('click', function () {
+            closeModal();
+            if (spec.onCancel) spec.onCancel();
+          });
+          bar.appendChild(closeX);
+          dlg.appendChild(bar);
+
+          var body = el('div', 'mf-modal-body');
+          var errBox = el('p', 'mf-modal-error');
+          errBox.hidden = true;
+
+          var fieldRefs = [];
+          var checkRefs = [];
+          var firstRequiredEl = null;
+          var firstInputEl = null;
+
+          (spec.linhas || []).forEach(function (linha) {
+            if (linha.tipo === 'titulo') {
+              var h = el('h3', 'mf-modal-title' + (spec.tituloVermelho ? ' is-danger' : ''), linha.texto);
+              h.id = titleId;
+              body.appendChild(h);
+            } else if (linha.tipo === 'paragrafo') {
+              var p = el('p', 'mf-modal-p', linha.texto);
+              if (!dlg.querySelector('#' + titleId)) p.id = titleId;
+              body.appendChild(p);
+            } else if (linha.tipo === 'nota') {
+              body.appendChild(el('p', 'mf-modal-note', linha.texto));
+            } else if (linha.tipo === 'lista') {
+              var ul = el('ul', 'mf-modal-list');
+              linha.itens.forEach(function (it) {
+                ul.appendChild(el('li', '', it));
+              });
+              body.appendChild(ul);
+            } else if (linha.tipo === 'campo') {
+              var lbl = el('label', 'mf-modal-field-label', linha.rotulo);
+              var inp = document.createElement('input');
+              inp.type = 'text';
+              inp.className = 'mf-input mf-modal-field-input';
+              inp.value = linha.valor || '';
+              inp.maxLength = 200;
+              inp.addEventListener('keydown', function (ev) {
+                if (ev.key === 'Enter') {
+                  ev.preventDefault();
+                  submitButton(spec.padrao || 0);
+                }
+              });
+              lbl.appendChild(inp);
+              body.appendChild(lbl);
+              fieldRefs.push(inp);
+              if (!firstInputEl) firstInputEl = inp;
+            } else if (linha.tipo === 'caixa') {
+              var idxCheck = checkRefs.length;
+              var stateObj = { checked: !!linha.marcado, texto: linha.texto, obrigatoria: !!linha.obrigatoria, el: null };
+              var cb = makeCheckbox(linha.texto, stateObj.checked, function (val) {
+                stateObj.checked = val;
+                if (errBox.hidden === false) errBox.hidden = true;
+              });
+              var inpCb = cb.querySelector('input');
+              stateObj.el = inpCb;
+              checkRefs.push(stateObj);
+              if (linha.obrigatoria && !firstRequiredEl) firstRequiredEl = inpCb;
+              body.appendChild(cb);
+              void idxCheck;
+            }
+          });
+
+          if (!dlg.querySelector('#' + titleId)) {
+            bar.firstChild.id = titleId;
+          }
+
+          dlg.appendChild(body);
+          dlg.appendChild(errBox);
+
+          var footer = el('div', 'mf-modal-footer');
+          var btnEls = [];
+
+          function submitButton(idx) {
+            if (idx === spec.padrao) {
+              for (var i = 0; i < checkRefs.length; i++) {
+                if (checkRefs[i].obrigatoria && !checkRefs[i].checked) {
+                  errBox.textContent = 'Marque \u201c' + checkRefs[i].texto + '\u201d para continuar.';
+                  errBox.hidden = false;
+                  checkRefs[i].el.focus();
+                  return;
+                }
+              }
+            }
+            var valoresCampos = fieldRefs.map(function (f) { return f.value; });
+            var btn = spec.botoes[idx];
+            closeModal();
+            if (btn && btn.onClick) btn.onClick(valoresCampos);
+          }
+
+          (spec.botoes || []).forEach(function (b, idx) {
+            var cls = b.estilo === 'primario' ? 'mf-btn-primary' : (b.estilo === 'perigo' ? 'mf-btn-danger' : '');
+            var btnEl = makeBtn(b.texto, cls, function () { submitButton(idx); });
+            btnEls.push(btnEl);
+            footer.appendChild(btnEl);
+          });
+          dlg.appendChild(footer);
+          backdrop.appendChild(dlg);
+          document.body.appendChild(backdrop);
+
+          function onKey(ev) {
+            if (activePopup) return;
+            if (ev.key === 'Escape') {
+              ev.preventDefault();
+              ev.stopPropagation();
+              closeModal();
+              if (spec.onCancel) spec.onCancel();
+            } else if (ev.key === 'Tab') {
+              var focusables = Array.prototype.slice.call(
+                dlg.querySelectorAll('button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])')
+              );
+              if (!focusables.length) return;
+              var first = focusables[0];
+              var last = focusables[focusables.length - 1];
+              if (ev.shiftKey && document.activeElement === first) {
+                ev.preventDefault();
+                last.focus();
+              } else if (!ev.shiftKey && document.activeElement === last) {
+                ev.preventDefault();
+                first.focus();
+              }
+            }
+          }
+
+          document.addEventListener('keydown', onKey, true);
+          activeModal = { backdrop: backdrop, onKey: onKey, prevFocus: prevFocus };
+
+          // Foco inicial igual a exibicao.rs (foco_inicial_dialogo): obrigatória -> campo -> cancelar -> padrão
+          if (firstRequiredEl) {
+            firstRequiredEl.focus();
+          } else if (firstInputEl) {
+            firstInputEl.focus();
+            firstInputEl.select();
+          } else if (typeof spec.cancelar === 'number' && btnEls[spec.cancelar]) {
+            btnEls[spec.cancelar].focus();
+          } else if (btnEls[spec.padrao || 0]) {
+            btnEls[spec.padrao || 0].focus();
+          }
+        }
+
+        function dlgMensagem(titulo, texto) {
+          openModal({
+            titulo: titulo,
+            linhas: [{ tipo: 'paragrafo', texto: texto }],
+            botoes: [{ texto: 'Fechar', estilo: 'primario' }],
+            padrao: 0,
+            cancelar: 0
+          });
+        }
+
+        function dlgPedirNome(titulo, rotulo, valor, botaoTexto, onOk) {
+          openModal({
+            titulo: titulo,
+            linhas: [{ tipo: 'campo', rotulo: rotulo, valor: valor || '' }],
+            botoes: [
+              { texto: botaoTexto, estilo: 'primario', onClick: function (vals) { onOk(vals[0] || ''); } },
+              { texto: 'Cancelar', estilo: 'secundario' }
+            ],
+            padrao: 0,
+            cancelar: 1
+          });
+        }
+
+        function dlgConfirmarDestrutivo(titulo, texto, botaoTexto, onConfirm) {
+          openModal({
+            titulo: titulo,
+            tituloVermelho: true,
+            linhas: [
+              { tipo: 'titulo', texto: titulo },
+              { tipo: 'paragrafo', texto: texto }
+            ],
+            botoes: [
+              { texto: botaoTexto, estilo: 'perigo', onClick: onConfirm },
+              { texto: 'Cancelar', estilo: 'secundario' }
+            ],
+            padrao: 1,
+            cancelar: 1
+          });
+        }
+
+        function dlgConfirmarBotoes(titulo, texto, botaoTexto, cancelarTexto, onConfirm) {
+          openModal({
+            titulo: titulo,
+            linhas: [{ tipo: 'paragrafo', texto: texto }],
+            botoes: [
+              { texto: botaoTexto, estilo: 'primario', onClick: onConfirm },
+              { texto: cancelarTexto, estilo: 'secundario' }
+            ],
+            padrao: 1,
+            cancelar: 1
+          });
+        }
+
+        // Disclosure / explicação
+        function makeDisclosure(chave, titulo, corpo, opts) {
+          opts = opts || {};
+          var wrap = el('div', 'mf-disc-block');
+          var aberta = !!state.explicacoesAbertas[chave];
+          var btn = el('button', 'mf-disc-btn' + (opts.version ? ' is-version' : ''));
+          btn.type = 'button';
+          btn.setAttribute('aria-expanded', aberta ? 'true' : 'false');
+          var icon = el('span', 'mf-disc-icon');
+          icon.appendChild(svgChevron(aberta));
+          btn.appendChild(icon);
+          btn.appendChild(document.createTextNode(titulo));
+          btn.addEventListener('click', function () {
+            state.explicacoesAbertas[chave] = !state.explicacoesAbertas[chave];
+            render();
+          });
+          wrap.appendChild(btn);
+          if (aberta && corpo) {
+            wrap.appendChild(el('p', 'mf-disc-body', corpo));
+          }
+          return wrap;
+        }
+
+        function makeExplicacao(key, customText) {
+          var titulo = EXPLICACAO_TITULOS[key] || key;
+          var texto = customText || 'Texto completo desta explicação não está nos arquivos enviados para a simulação.';
+          return makeDisclosure('exp:' + key, titulo, texto);
+        }
+
+        // Construção do shell fixo da janela
+        var win = el('div', 'mf-window');
+
+        var titlebar = el('div', 'mf-titlebar');
+        var tbLeft = el('div', 'mf-titlebar-left');
+        tbLeft.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="7.5" stroke="#58a6ff" stroke-width="2"/><circle cx="12" cy="12" r="3" stroke="#58a6ff" stroke-width="1.8"/><path d="M12 2.5v3.5M12 18v3.5M2.5 12H6M18 12h3.5" stroke="#58a6ff" stroke-width="2" stroke-linecap="round"/></svg><span>Modo Foco v2.1.0.0</span>';
+        var tbBtns = el('div', 'mf-titlebar-btns');
+        tbBtns.setAttribute('aria-hidden', 'true');
+        tbBtns.innerHTML = '<svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 5h8" stroke="currentColor" stroke-width="1.2"/></svg><svg width="10" height="10" viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.1"/></svg><svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 2l6 6M8 2l-6 6" stroke="currentColor" stroke-width="1.2"/></svg>';
+        titlebar.appendChild(tbLeft);
+        titlebar.appendChild(tbBtns);
+        win.appendChild(titlebar);
+
+        var header = el('div', 'mf-header');
+        var hBrand = el('div', 'mf-header-brand');
+        hBrand.appendChild(el('p', 'mf-app-title', 'MODO FOCO'));
+        hBrand.appendChild(el('p', 'mf-app-slogan', 'O máximo possível. O mínimo necessário.'));
+        var ramEl = el('p', 'mf-ram-status', 'RAM 6.3 de 11.4 GB | disponível 5.0 GB');
+        header.appendChild(hBrand);
+        header.appendChild(ramEl);
+        win.appendChild(header);
+
+        var tablist = el('div', 'mf-tablist');
+        tablist.setAttribute('role', 'tablist');
+        tablist.setAttribute('aria-label', 'Abas do Modo Foco');
+        var tabButtons = ABAS.map(function (nome, i) {
+          var t = el('button', 'mf-tab', nome);
+          t.type = 'button';
+          t.id = 'mf-tab-' + i;
+          t.setAttribute('role', 'tab');
+          t.setAttribute('aria-controls', 'mf-panel-' + i);
+          t.setAttribute('aria-selected', i === state.aba ? 'true' : 'false');
+          t.setAttribute('tabindex', i === state.aba ? '0' : '-1');
+          t.addEventListener('click', function () { setTab(i, false); });
+          t.addEventListener('keydown', function (ev) {
+            if (ev.key === 'ArrowRight') { ev.preventDefault(); setTab(i + 1, true); }
+            else if (ev.key === 'ArrowLeft') { ev.preventDefault(); setTab(i - 1, true); }
+            else if (ev.key === 'Home') { ev.preventDefault(); setTab(0, true); }
+            else if (ev.key === 'End') { ev.preventDefault(); setTab(ABAS.length - 1, true); }
+          });
+          tablist.appendChild(t);
+          return t;
+        });
+        win.appendChild(tablist);
+
+        var bodyHost = el('div', 'mf-body');
+        win.appendChild(bodyHost);
+        root.appendChild(win);
+
+        function setTab(idx, moveFocus) {
+          closePopup(false);
+          var count = ABAS.length;
+          state.aba = ((idx % count) + count) % count;
+          tabButtons.forEach(function (btn, i) {
+            var sel = i === state.aba;
+            btn.setAttribute('aria-selected', sel ? 'true' : 'false');
+            btn.setAttribute('tabindex', sel ? '0' : '-1');
+            if (sel && moveFocus) btn.focus();
+          });
+          render();
+          if (state.aba === 8) {
+            ramEl.textContent = 'RAM 6.3 de 11.4 GB | disponível 5.1 GB';
+          } else {
+            ramEl.textContent = 'RAM 6.3 de 11.4 GB | disponível 5.0 GB';
+          }
+        }
+
+        function ativarOuDesativarFoco() {
+          if (state.focoAtivo) {
+            state.focoAtivo = false;
+            var reabriu = state.config.reabrir_fechadas && state.fechadosNaAtivacao.length > 0;
+            state.registro.push(
+              'Foco desativado em ' + agoraCurto() + ' (simulação).' +
+              (reabriu ? ' Reabriria: ' + state.fechadosNaAtivacao.join(', ') + '.' : ' Nada foi fechado de verdade.')
+            );
+            state.fechadosNaAtivacao = [];
+            render();
+            return;
+          }
+          var marcados = appsMarcadosDoPerfil(state.perfilAtual);
+          var comuns = [];
+          var avisos = [];
+          var desconhecidos = [];
+          APPS_FOCO.forEach(function (app) {
+            var ficaAberto = marcados.indexOf(app.lower) >= 0 || isTravado(app, marcados);
+            if (app.prateleira === 0 && !ficaAberto) {
+              if (app.aviso_forte) avisos.push(app);
+              else comuns.push(app);
+            } else if (app.prateleira !== 0 && marcados.indexOf(app.lower) >= 0) {
+              desconhecidos.push(app);
+            }
+          });
+          if (!comuns.length && !avisos.length && !desconhecidos.length) {
+            executarAtivacao([]);
+            return;
+          }
+          var linhas = [{ tipo: 'titulo', texto: 'Fechar estes aplicativos?' }];
+          if (comuns.length) {
+            linhas.push({
+              tipo: 'lista',
+              itens: comuns.map(function (a) { return a.nome + '  -  ' + mb(a.memoria_mb); })
+            });
+          }
+          if (avisos.length) {
+            linhas.push({ tipo: 'paragrafo', texto: 'Aviso forte — estes aplicativos pedem confirmação extra:' });
+            linhas.push({
+              tipo: 'lista',
+              itens: avisos.map(function (a) { return a.nome + '  -  ' + mb(a.memoria_mb); })
+            });
+            linhas.push({ tipo: 'caixa', texto: 'Entendi, fechar mesmo assim', marcado: false, obrigatoria: true });
+          }
+          if (desconhecidos.length) {
+            linhas.push({ tipo: 'paragrafo', texto: 'Desconhecidos marcados:' });
+            linhas.push({
+              tipo: 'lista',
+              itens: desconhecidos.map(function (a) { return a.nome + '  -  ' + mb(a.memoria_mb); })
+            });
+            linhas.push({ tipo: 'paragrafo', texto: 'Não sei o que são nem se são seguros.' });
+            linhas.push({ tipo: 'caixa', texto: 'Entendi, fechar os desconhecidos mesmo assim', marcado: false, obrigatoria: true });
+          }
+          linhas.push({ tipo: 'nota', texto: 'Simulação: nenhum aplicativo será fechado de verdade.' });
+
+          openModal({
+            titulo: 'Ativar foco',
+            linhas: linhas,
+            botoes: [
+              {
+                texto: 'Ativar foco',
+                estilo: 'primario',
+                onClick: function () {
+                  executarAtivacao(comuns.concat(avisos, desconhecidos));
+                }
+              },
+              { texto: 'Cancelar', estilo: 'secundario' }
+            ],
+            padrao: 0,
+            cancelar: 1
+          });
+        }
+
+        function executarAtivacao(listaFechar) {
+          state.focoAtivo = true;
+          state.fechadosNaAtivacao = listaFechar.map(function (a) { return a.nome; });
+          var texto = 'Ativado em ' + agoraCurto() + ', perfil "' + state.perfilAtual + '" (simulação). ' +
+            (state.fechadosNaAtivacao.length
+              ? 'Fecharia ' + plural(state.fechadosNaAtivacao.length, 'aplicativo', 'aplicativos') + ': ' + state.fechadosNaAtivacao.join(', ') + '.'
+              : 'Nenhum aplicativo precisou fechar.');
+          state.registro.push(texto);
+          state.ultimaAtivacao = {
+            quando: agoraCurto(),
+            perfil: state.perfilAtual,
+            fechou: state.fechadosNaAtivacao.slice(),
+            configSnapshot: [
+              'Limitador de CPU: ' + (state.limitador.ligado ? 'ligado em ' + limitadorPercentAtual() + '%' : 'desligado'),
+              'Núcleos para o fundo: ' + state.limitador.nucleosFundo,
+              'Baixar prioridade de disco: ' + (state.limitador.disco ? 'sim' : 'não'),
+              'Fechar quem voltar com mais de: ' + (state.config.limitador_ram_mb > 0 ? state.config.limitador_ram_mb + ' MB' : 'desligado'),
+              'Reabrir ao desativar: ' + (state.config.reabrir_fechadas ? 'sim' : 'não')
+            ]
+          };
+          render();
+        }
+
+        function limitadorPercentAtual() {
+          if (state.limitador.opcao === 'Personalizado') return state.limitador.personalizado;
+          return OPCOES_LIMITADOR_VAL[state.limitador.opcao] || 6.3;
+        }
+
+        function abrirMenuPerfil(tipo, nome, x, y, ownerBtn) {
+          var key = chaveSel(tipo, nome);
+          var sel = !!state.perfisSelecionados[key];
+          var opcoes = [
+            sel ? 'Tirar da seleção' : 'Selecionar para exportar/agrupar',
+            'Detalhes',
+            'Duplicar',
+            'Renomear',
+            'Exportar este perfil',
+            'Excluir perfil'
+          ];
+          openPopup({
+            anchorRect: { left: x, top: y, right: x + 1, bottom: y + 1, width: 230 },
+            options: opcoes,
+            selectedIndex: -1,
+            ownerBtn: ownerBtn || null,
+            ariaLabel: 'Opções de ' + nome,
+            minWidth: 230,
+            onPick: function (esc) {
+              acaoMenuPerfil(tipo, nome, esc);
+            }
+          });
+        }
+
+        function rotuloTipoPerfil(tipo) {
+          if (tipo === 'foco') return 'perfil de foco';
+          if (tipo === 'cpu') return 'perfil de CPU';
+          if (tipo === 'configuracao') return 'perfil de configuração';
+          return 'perfil de prioridade';
+        }
+
+        function alternarSelPerfil(tipo, nome) {
+          var k = chaveSel(tipo, nome);
+          var marcar = !state.perfisSelecionados[k];
+          if (marcar) state.perfisSelecionados[k] = true;
+          else delete state.perfisSelecionados[k];
+          if (tipo === 'foco') {
+            if (state.ligacoesCpu[nome]) {
+              var kc = chaveSel('cpu', state.ligacoesCpu[nome]);
+              if (marcar) state.perfisSelecionados[kc] = true; else delete state.perfisSelecionados[kc];
+            }
+            if (state.ligacoesConfig[nome]) {
+              var kg = chaveSel('configuracao', state.ligacoesConfig[nome]);
+              if (marcar) state.perfisSelecionados[kg] = true; else delete state.perfisSelecionados[kg];
+            }
+          }
+        }
+
+        function acaoMenuPerfil(tipo, nome, esc) {
+          if (esc === 'Selecionar para exportar/agrupar' || esc === 'Tirar da seleção') {
+            alternarSelPerfil(tipo, nome);
+            render();
+          } else if (esc === 'Detalhes') {
+            state.detalhesPerfil = { tipo: tipo, nome: nome };
+            render();
+          } else if (esc === 'Duplicar') {
+            var map = tipo === 'foco' ? state.perfis : (tipo === 'cpu' ? state.perfisCpu : (tipo === 'configuracao' ? state.perfisConfig : state.perfisPrioridade));
+            var novo = nomeDisponivel(nome, map);
+            map[novo] = JSON.parse(JSON.stringify(map[nome]));
+            render();
+            dlgMensagem('Duplicar perfil', 'Perfil duplicado como "' + novo + '".');
+          } else if (esc === 'Renomear') {
+            dlgPedirNome('Renomear perfil', 'Nome do perfil:', nome, 'Renomear', function (novo) {
+              novo = novo.trim();
+              if (!novo || novo === nome) return;
+              var map = tipo === 'foco' ? state.perfis : (tipo === 'cpu' ? state.perfisCpu : (tipo === 'configuracao' ? state.perfisConfig : state.perfisPrioridade));
+              if (map[novo]) {
+                dlgMensagem('Renomear perfil', 'Já existe um perfil com esse nome.');
+                return;
+              }
+              map[novo] = map[nome];
+              delete map[nome];
+              if (tipo === 'foco') {
+                if (state.perfilAtual === nome) state.perfilAtual = novo;
+                if (state.vinculoPerfil === nome) state.vinculoPerfil = novo;
+                if (state.conexaoFoco === nome) state.conexaoFoco = novo;
+                if (state.ligacoesCpu[nome]) { state.ligacoesCpu[novo] = state.ligacoesCpu[nome]; delete state.ligacoesCpu[nome]; }
+                if (state.ligacoesConfig[nome]) { state.ligacoesConfig[novo] = state.ligacoesConfig[nome]; delete state.ligacoesConfig[nome]; }
+                Object.keys(state.vinculos).forEach(function (exe) {
+                  if (state.vinculos[exe] === nome) state.vinculos[exe] = novo;
+                });
+                Object.keys(state.perfisPrioridade).forEach(function (pr) {
+                  var lg = state.perfisPrioridade[pr].ligados;
+                  var i = lg.indexOf(nome);
+                  if (i >= 0) lg[i] = novo;
+                });
+              } else if (tipo === 'prioridade') {
+                if (state.prioridadeSelecionada === nome) state.prioridadeSelecionada = novo;
+              } else if (tipo === 'cpu') {
+                Object.keys(state.ligacoesCpu).forEach(function (f) { if (state.ligacoesCpu[f] === nome) state.ligacoesCpu[f] = novo; });
+              } else if (tipo === 'configuracao') {
+                Object.keys(state.ligacoesConfig).forEach(function (f) { if (state.ligacoesConfig[f] === nome) state.ligacoesConfig[f] = novo; });
+              }
+              if (state.perfisSelecionados[chaveSel(tipo, nome)]) {
+                delete state.perfisSelecionados[chaveSel(tipo, nome)];
+                state.perfisSelecionados[chaveSel(tipo, novo)] = true;
+              }
+              if (state.detalhesPerfil && state.detalhesPerfil.tipo === tipo && state.detalhesPerfil.nome === nome) {
+                state.detalhesPerfil = { tipo: tipo, nome: novo };
+              }
+              render();
+            });
+          } else if (esc === 'Exportar este perfil') {
+            dlgMensagem('Exportar perfis', 'Simulação: 1 perfil exportado num arquivo só (modo-foco-perfis.json). Nenhum arquivo foi baixado.');
+          } else if (esc === 'Excluir perfil') {
+            if (tipo === 'foco' && nomesPerfis().length <= 1) {
+              dlgMensagem('Excluir perfil', 'É o único perfil. Crie outro perfil antes de excluir este.');
+              return;
+            }
+            if (tipo === 'prioridade' && nomesPrioridade().length <= 1) {
+              dlgMensagem('Excluir perfil', 'É o único perfil de prioridade. Crie outro antes de excluir este.');
+              return;
+            }
+            dlgConfirmarDestrutivo(
+              'Excluir perfil',
+              'Excluir o ' + rotuloTipoPerfil(tipo) + ' "' + nome + '"? Não volta. As ligações dele saem junto.',
+              'Excluir perfil',
+              function () {
+                if (tipo === 'foco') {
+                  delete state.perfis[nome];
+                  delete state.ligacoesCpu[nome];
+                  delete state.ligacoesConfig[nome];
+                  Object.keys(state.perfisPrioridade).forEach(function (pr) {
+                    state.perfisPrioridade[pr].ligados = state.perfisPrioridade[pr].ligados.filter(function (f) { return f !== nome; });
+                  });
+                  if (state.perfilAtual === nome) state.perfilAtual = nomesPerfis()[0];
+                  if (state.vinculoPerfil === nome) state.vinculoPerfil = state.perfilAtual;
+                  if (state.conexaoFoco === nome) state.conexaoFoco = state.perfilAtual;
+                } else if (tipo === 'prioridade') {
+                  delete state.perfisPrioridade[nome];
+                  if (state.prioridadeSelecionada === nome) state.prioridadeSelecionada = nomesPrioridade()[0];
+                } else if (tipo === 'cpu') {
+                  delete state.perfisCpu[nome];
+                  Object.keys(state.ligacoesCpu).forEach(function (f) { if (state.ligacoesCpu[f] === nome) delete state.ligacoesCpu[f]; });
+                } else if (tipo === 'configuracao') {
+                  delete state.perfisConfig[nome];
+                  Object.keys(state.ligacoesConfig).forEach(function (f) { if (state.ligacoesConfig[f] === nome) delete state.ligacoesConfig[f]; });
+                }
+                delete state.perfisSelecionados[chaveSel(tipo, nome)];
+                if (state.detalhesPerfil && state.detalhesPerfil.tipo === tipo && state.detalhesPerfil.nome === nome) state.detalhesPerfil = null;
+                render();
+              }
+            );
+          }
+        }
+
+        // Renderizadores das 9 abas
+        function renderFoco() {
+          var wrap = el('div', 'mf-foco-wrap');
+          var top = el('div', 'mf-foco-top');
+
+          // Linha do perfil
+          var pRow = el('div', 'mf-row');
+          pRow.appendChild(el('span', 'mf-label', 'Perfil:'));
+          pRow.appendChild(makeCombo(state.perfilAtual, nomesPerfis(), function (esc) {
+            state.perfilAtual = esc;
+            state.vinculoPerfil = esc;
+            render();
+          }, 'Perfil de foco', 210));
+          pRow.appendChild(makeBtn('Novo perfil', '', function () {
+            dlgPedirNome('Novo perfil', 'Nome do perfil:', '', 'Criar', function (nome) {
+              nome = nome.trim();
+              if (!nome) return;
+              if (state.perfis[nome]) { dlgMensagem('Novo perfil', 'Já existe um perfil com esse nome.'); return; }
+              state.perfis[nome] = { apps: [], countBase: 0, pasta: null };
+              state.perfilAtual = nome;
+              state.vinculoPerfil = nome;
+              render();
+            });
+          }));
+          pRow.appendChild(makeBtn('Duplicar perfil', '', function () {
+            var novo = nomeDisponivel(state.perfilAtual, state.perfis);
+            state.perfis[novo] = JSON.parse(JSON.stringify(state.perfis[state.perfilAtual]));
+            state.perfilAtual = novo;
+            state.vinculoPerfil = novo;
+            render();
+          }));
+          pRow.appendChild(makeBtn('Excluir perfil', '', function () {
+            if (nomesPerfis().length <= 1) {
+              dlgMensagem('Excluir perfil', 'É o único perfil. Crie outro perfil antes de excluir este.');
+              return;
+            }
+            dlgConfirmarDestrutivo('Excluir perfil', 'Excluir "' + state.perfilAtual + '"? Não volta.', 'Excluir perfil', function () {
+              var alvo = state.perfilAtual;
+              delete state.perfis[alvo];
+              delete state.ligacoesCpu[alvo];
+              delete state.ligacoesConfig[alvo];
+              nomesPrioridade().forEach(function (pr) {
+                state.perfisPrioridade[pr].ligados = state.perfisPrioridade[pr].ligados.filter(function (f) { return f !== alvo; });
+              });
+              state.perfilAtual = nomesPerfis()[0];
+              state.vinculoPerfil = state.perfilAtual;
+              if (state.conexaoFoco === alvo) state.conexaoFoco = state.perfilAtual;
+              render();
+            });
+          }));
+          top.appendChild(pRow);
+          top.appendChild(el('p', 'mf-note', 'Marcação salva sozinha neste perfil.'));
+          top.appendChild(makeExplicacao('foco_pode_rodar'));
+
+          // Pesquisa + Ordenação
+          var q = normalizarPesquisa(state.pesquisaFoco);
+          var filtradas = ordenarLinhas(APPS_FOCO, state.ordenacaoFoco).filter(function (a) { return linhaCombinaPesquisa(a, q); });
+          var sRow = el('div', 'mf-row');
+          sRow.appendChild(el('span', 'mf-label', 'Pesquisar:'));
+          var searchInput = document.createElement('input');
+          searchInput.type = 'text';
+          searchInput.className = 'mf-input mf-input-search';
+          searchInput.value = state.pesquisaFoco;
+          searchInput.setAttribute('aria-label', 'Pesquisar na lista de processos');
+          searchInput.addEventListener('input', function () {
+            state.pesquisaFoco = searchInput.value;
+            render();
+            var ref = bodyHost.querySelector('.mf-input-search');
+            if (ref) { ref.focus(); ref.setSelectionRange(ref.value.length, ref.value.length); }
+          });
+          searchInput.addEventListener('keydown', function (ev) {
+            if (ev.key === 'Escape') {
+              state.pesquisaFoco = '';
+              render();
+            }
+          });
+          sRow.appendChild(searchInput);
+          sRow.appendChild(makeBtn('Limpar', '', function () {
+            state.pesquisaFoco = '';
+            render();
+          }));
+          sRow.appendChild(el('span', 'mf-label-muted', filtradas.length + ' de ' + APPS_FOCO.length));
+          sRow.appendChild(el('span', 'mf-label', 'Ordenar:'));
+          sRow.appendChild(makeCombo(ORDENACOES[state.ordenacaoFoco], ORDENACOES, function (_v, idx) {
+            state.ordenacaoFoco = idx;
+            render();
+          }, 'Ordenar lista', 150));
+          top.appendChild(sRow);
+
+          // Registro da última ativação
+          var regRow = el('div', 'mf-row');
+          regRow.appendChild(el('span', 'mf-label-muted',
+            state.ultimaAtivacao
+              ? 'Registro da ativação: ' + state.ultimaAtivacao.quando + ' · perfil "' + state.ultimaAtivacao.perfil + '"'
+              : 'Registro da ativação: nenhuma ainda.'
+          ));
+          regRow.appendChild(makeBtn('Configurações', '', function () {
+            if (!state.ultimaAtivacao) return;
+            openModal({
+              titulo: 'Configurações da ativação',
+              linhas: [
+                { tipo: 'paragrafo', texto: 'Registro da ativação: ' + state.ultimaAtivacao.quando + ' · perfil "' + state.ultimaAtivacao.perfil + '".' },
+                { tipo: 'lista', itens: state.ultimaAtivacao.configSnapshot }
+              ],
+              botoes: [{ texto: 'Fechar', estilo: 'primario' }],
+              padrao: 0,
+              cancelar: 0
+            });
+          }, !state.ultimaAtivacao));
+          top.appendChild(regRow);
+          wrap.appendChild(top);
+
+          // Lista rolável
+          var listBox = el('div', 'mf-foco-list-box');
+          var marcados = appsMarcadosDoPerfil(state.perfilAtual);
+          var prateleiraAtual = null;
+          filtradas.forEach(function (app) {
+            if (prateleiraAtual !== app.prateleira) {
+              prateleiraAtual = app.prateleira;
+              listBox.appendChild(el('p', 'mf-shelf-title', app.prateleira === 0 ? 'Conhecidos — marque o que pode rodar' : 'Desconhecidos — marque o que quer fechar'));
+              if (app.prateleira !== 0) {
+                listBox.appendChild(el('p', 'mf-shelf-title', 'Não sei o que são nem se são seguros. Marque só o que você conhece.'));
+              }
+            }
+            var row = el('div', 'mf-foco-row');
+            var slot = el('span', 'mf-chev-slot');
+            if (app.filhos && app.filhos.length) {
+              var aberto = !!state.filhosAbertos[app.lower];
+              var cb = el('button', 'mf-chev-btn');
+              cb.type = 'button';
+              cb.setAttribute('aria-expanded', aberto ? 'true' : 'false');
+              cb.setAttribute('aria-label', (aberto ? 'Esconder ajudantes de ' : 'Mostrar ajudantes de ') + app.nome);
+              cb.appendChild(svgChevron(aberto));
+              cb.addEventListener('click', function () {
+                state.filhosAbertos[app.lower] = !state.filhosAbertos[app.lower];
+                render();
+              });
+              slot.appendChild(cb);
+            }
+            row.appendChild(slot);
+
+            var travado = isTravado(app, marcados);
+            var isMarcado = marcados.indexOf(app.lower) >= 0;
+            var txt = rotuloFoco(app) + (travado ? '  -  ajudante de aplicativo marcado; fica aberto junto (clique para marcar também)' : '');
+            var cbWrap = makeCheckbox(txt, isMarcado, function (val) {
+              var list = state.perfis[state.perfilAtual].apps;
+              var pos = list.indexOf(app.lower);
+              if (travado || val) {
+                if (pos < 0) list.push(app.lower);
+              } else if (pos >= 0) {
+                list.splice(pos, 1);
+              }
+              render();
+            }, { travado: travado, full: true });
+            row.appendChild(cbWrap);
+            listBox.appendChild(row);
+
+            if (app.filhos && app.filhos.length && state.filhosAbertos[app.lower]) {
+              var ul = el('ul', 'mf-child-list');
+              app.filhos.forEach(function (f) { ul.appendChild(el('li', '', f)); });
+              listBox.appendChild(ul);
+            }
+          });
+          if (!filtradas.length) {
+            listBox.appendChild(el('p', 'mf-note', 'Nenhum aplicativo com esse nome. Limpe a pesquisa para ver todos.'));
+          }
+          wrap.appendChild(listBox);
+
+          // Rodapé fixo: botão ATIVAR/DESATIVAR + status + registro
+          var footer = el('div', 'mf-foco-footer');
+          footer.appendChild(makeBtn(
+            state.focoAtivo ? 'DESATIVAR FOCO' : 'ATIVAR FOCO',
+            'mf-btn-big ' + (state.focoAtivo ? 'mf-btn-danger' : 'mf-btn-primary'),
+            ativarOuDesativarFoco
+          ));
+
+          var totalMb = 0;
+          var livreMb = 0;
+          APPS_FOCO.forEach(function (a) {
+            totalMb += a.memoria_mb;
+            var fica = marcados.indexOf(a.lower) >= 0 || isTravado(a, marcados);
+            if (!fica) livreMb += a.memoria_mb;
+          });
+          footer.appendChild(el(
+            'p',
+            'mf-status-line',
+            APPS_FOCO.length + ' aplicativos na lista  -  ' + mb(totalMb) + ' somados  -  ativar libera ~' + mb(Math.min(livreMb, totalMb)) + '  -  Modo Foco agora: 7,2 MB de memória, 0,2% de CPU'
+          ));
+
+          var logBox = el('div', 'mf-log-box');
+          logBox.setAttribute('aria-label', 'Registro da aba Foco');
+          state.registro.slice(-8).forEach(function (line) {
+            logBox.appendChild(el('p', '', line));
+          });
+          footer.appendChild(logBox);
+          wrap.appendChild(footer);
+          return wrap;
+        }
+
+        function renderPerfis() {
+          var scroll = el('div', 'mf-page-scroll');
+          if (state.detalhesPerfil) {
+            var det = state.detalhesPerfil;
+            scroll.appendChild(makeBtn('← Voltar', '', function () { state.detalhesPerfil = null; render(); }));
+            scroll.appendChild(el('h3', 'mf-page-title', 'Detalhes — ' + det.nome));
+            scroll.appendChild(el('p', 'mf-note', 'Tipo: ' + rotuloTipoPerfil(det.tipo)));
+            if (det.tipo === 'foco') {
+              var p = state.perfis[det.nome];
+              scroll.appendChild(el('p', 'mf-body-text', 'Pasta: ' + ((p && p.pasta) || 'sem pasta')));
+              scroll.appendChild(el('p', 'mf-body-text', perfilCountLabel(det.nome)));
+              var prios = nomesPrioridade().filter(function (pr) {
+                return state.perfisPrioridade[pr].ligados.indexOf(det.nome) >= 0;
+              });
+              scroll.appendChild(el('p', 'mf-body-text', 'Prioridade ligada: ' + (prios.length ? prios.join(', ') : 'nenhuma')));
+              scroll.appendChild(el('h4', 'mf-section-title', 'Ligar a este perfil'));
+              var rCpu = el('div', 'mf-row');
+              rCpu.appendChild(el('span', 'mf-label', 'Perfil de CPU:'));
+              var optsCpu = ['Não ligar'].concat(nomesCpu());
+              rCpu.appendChild(makeCombo(state.ligacoesCpu[det.nome] || 'Não ligar', optsCpu, function (esc) {
+                if (esc === 'Não ligar') delete state.ligacoesCpu[det.nome];
+                else state.ligacoesCpu[det.nome] = esc;
+                render();
+              }, 'Perfil de CPU ligado', 180));
+              scroll.appendChild(rCpu);
+
+              var rCfg = el('div', 'mf-row');
+              rCfg.appendChild(el('span', 'mf-label', 'Perfil de configuração:'));
+              var optsCfg = ['Não ligar'].concat(nomesConfig());
+              rCfg.appendChild(makeCombo(state.ligacoesConfig[det.nome] || 'Não ligar', optsCfg, function (esc) {
+                if (esc === 'Não ligar') delete state.ligacoesConfig[det.nome];
+                else state.ligacoesConfig[det.nome] = esc;
+                render();
+              }, 'Perfil de configuração ligado', 180));
+              scroll.appendChild(rCfg);
+              scroll.appendChild(el('p', 'mf-note', 'Perfil ligado entra valendo ao ativar este foco. Sem ligação, nada muda.'));
+            } else if (det.tipo === 'cpu') {
+              scroll.appendChild(el('p', 'mf-body-text', 'Ajustes salvos do limitador na criação deste perfil.'));
+              var lfCpu = nomesPerfis().filter(function (f) { return state.ligacoesCpu[f] === det.nome; });
+              scroll.appendChild(el('p', 'mf-body-text', 'Ligado a: ' + (lfCpu.length ? lfCpu.join(' - ') : 'nenhum perfil de foco')));
+            } else if (det.tipo === 'configuracao') {
+              scroll.appendChild(el('p', 'mf-body-text', 'Ajustes gerais salvos na criação deste perfil.'));
+              var lfCfg = nomesPerfis().filter(function (f) { return state.ligacoesConfig[f] === det.nome; });
+              scroll.appendChild(el('p', 'mf-body-text', 'Ligado a: ' + (lfCfg.length ? lfCfg.join(' - ') : 'nenhum perfil de foco')));
+            } else {
+              var prObj = state.perfisPrioridade[det.nome];
+              var keys = prObj ? Object.keys(prObj.niveis) : [];
+              scroll.appendChild(el('p', 'mf-body-text', plural(keys.length, 'aplicativo com nível', 'aplicativos com nível')));
+              keys.forEach(function (k) {
+                scroll.appendChild(el('p', 'mf-body-text', k + ': ' + prObj.niveis[k]));
+              });
+            }
+            return scroll;
+          }
+
+          scroll.appendChild(el('h3', 'mf-page-title', 'Perfis'));
+          scroll.appendChild(el('p', 'mf-note', 'Selecione perfis para exportar ou agrupar. Botão direito num perfil abre Detalhes, Duplicar, Renomear e Exportar este perfil.'));
+
+          var selCount = Object.keys(state.perfisSelecionados).length;
+          var btnRow = el('div', 'mf-row');
+          btnRow.appendChild(makeBtn('Exportar selecionados (' + selCount + ')', 'mf-btn-primary', function () {
+            if (!selCount) {
+              dlgMensagem('Exportar perfis', 'Selecione pelo menos um perfil para exportar.');
+              return;
+            }
+            dlgMensagem('Exportar perfis', 'Simulação: ' + plural(selCount, 'perfil exportado', 'perfis exportados') + ' num arquivo só. Nenhum arquivo foi baixado.');
+          }));
+          btnRow.appendChild(makeBtn('Importar perfis…', '', function () {
+            if (state.focoAtivo) {
+              dlgMensagem('Importar perfis', 'Desative o foco para importar perfis. Nada foi importado.');
+              return;
+            }
+            dlgMensagem('Importar perfis', 'Simulação: o seletor de arquivo .json e a prévia de importação abrem aqui no aplicativo real. Nenhum arquivo foi lido.');
+          }));
+          btnRow.appendChild(makeBtn(state.agrupado ? 'Desagrupar marcados' : 'Agrupar marcados em pasta', '', function () {
+            var focosSel = Object.keys(state.perfisSelecionados).filter(function (k) { return k.indexOf('foco::') === 0; }).map(function (k) { return k.slice(6); });
+            if (!focosSel.length) {
+              dlgMensagem('Agrupar marcados em pasta', 'Selecione os perfis de foco que vão entrar na pasta.');
+              return;
+            }
+            if (state.agrupado) {
+              focosSel.forEach(function (n) { if (state.perfis[n]) state.perfis[n].pasta = null; });
+              state.agrupado = false;
+              render();
+            } else {
+              dlgPedirNome('Agrupar marcados em pasta', 'Nome da pasta:', '', 'Agrupar marcados', function (pasta) {
+                pasta = pasta.trim();
+                if (!pasta) return;
+                focosSel.forEach(function (n) { if (state.perfis[n]) state.perfis[n].pasta = pasta; });
+                state.agrupado = true;
+                render();
+              });
+            }
+          }));
+          btnRow.appendChild(makeBtn('Exportar backup de tudo', '', function () {
+            dlgMensagem('Exportar perfis', 'Simulação: backup completo (modo-foco-backup-perfis.json) seria salvo aqui. Nenhum arquivo foi baixado.');
+          }));
+          scroll.appendChild(btnRow);
+
+          // Quando abrir um aplicativo
+          scroll.appendChild(el('h4', 'mf-section-title', 'Quando abrir um aplicativo'));
+          var vRow = el('div', 'mf-row');
+          vRow.appendChild(el('span', 'mf-label', 'Quando abrir:'));
+          var vInput = document.createElement('input');
+          vInput.type = 'text';
+          vInput.className = 'mf-input mf-input-vinculo';
+          vInput.value = state.vinculoTexto;
+          vInput.setAttribute('aria-label', 'Nome do aplicativo para vínculo');
+          vInput.addEventListener('input', function () {
+            state.vinculoTexto = vInput.value;
+            render();
+            var ref = bodyHost.querySelector('.mf-input-vinculo');
+            if (ref) { ref.focus(); ref.setSelectionRange(ref.value.length, ref.value.length); }
+          });
+          vRow.appendChild(vInput);
+          vRow.appendChild(el('span', 'mf-label', 'oferecer o perfil:'));
+          vRow.appendChild(makeCombo(state.vinculoPerfil, nomesPerfis(), function (esc) {
+            state.vinculoPerfil = esc;
+            render();
+          }, 'Perfil oferecido', 180));
+          vRow.appendChild(makeBtn('Vincular', '', function () {
+            var exe = nomeVinculoDigitado(state.vinculoTexto);
+            if (!exe) {
+              dlgMensagem('Vincular aplicativo', 'Escreva o nome do aplicativo (ex.: bf4.exe) e escolha o perfil.');
+              return;
+            }
+            if (state.vinculos[exe] && state.vinculos[exe] !== state.vinculoPerfil) {
+              dlgConfirmarBotoes('Trocar vínculo', exe + ' já está vinculado a "' + state.vinculos[exe] + '". Trocar para "' + state.vinculoPerfil + '"?', 'Trocar vínculo', 'Cancelar', function () {
+                state.vinculos[exe] = state.vinculoPerfil;
+                render();
+              });
+              return;
+            }
+            state.vinculos[exe] = state.vinculoPerfil;
+            render();
+          }));
+          vRow.appendChild(makeBtn('Remover vínculo deste aplicativo', '', function () {
+            var exe = nomeVinculoDigitado(state.vinculoTexto);
+            if (!state.vinculos[exe]) {
+              dlgMensagem('Remover vínculo deste aplicativo', 'Escreva o nome de um aplicativo vinculado para remover o vínculo dele.');
+              return;
+            }
+            delete state.vinculos[exe];
+            render();
+          }));
+          scroll.appendChild(vRow);
+
+          var vq = state.vinculoTexto.trim().toLowerCase();
+          if (vq) {
+            var sugs = APPS_FOCO.filter(function (a) {
+              return (a.nome.toLowerCase().indexOf(vq) === 0 || a.lower.indexOf(vq) === 0) && a.lower !== vq;
+            }).slice(0, 6);
+            if (sugs.length) {
+              var sBox = el('div', 'mf-suggestions');
+              sugs.forEach(function (a) {
+                sBox.appendChild(makeBtn(a.nome, '', function () {
+                  state.vinculoTexto = a.lower;
+                  render();
+                }));
+              });
+              scroll.appendChild(sBox);
+            }
+          }
+
+          var vincList = Object.keys(state.vinculos).map(function (exe) { return exe + ' oferece ' + state.vinculos[exe]; });
+          scroll.appendChild(el('p', 'mf-note', vincList.length ? 'Vinculados: ' + vincList.join('; ') : 'Nenhum aplicativo vinculado ainda.'));
+          scroll.appendChild(makeExplicacao('foco_vinculo_processo'));
+
+          function makePerfilRow(tipo, nome, rotulo) {
+            var marcado = !!state.perfisSelecionados[chaveSel(tipo, nome)];
+            var btn = el('button', 'mf-profile-row');
+            btn.type = 'button';
+            btn.setAttribute('aria-pressed', marcado ? 'true' : 'false');
+            var box = el('span', 'mf-check-box');
+            box.appendChild(svgCheck());
+            btn.appendChild(box);
+            btn.appendChild(el('span', '', rotulo));
+            btn.addEventListener('click', function () {
+              alternarSelPerfil(tipo, nome);
+              render();
+            });
+            btn.addEventListener('contextmenu', function (ev) {
+              ev.preventDefault();
+              abrirMenuPerfil(tipo, nome, ev.clientX, ev.clientY, btn);
+            });
+            btn.addEventListener('keydown', function (ev) {
+              if (ev.key === 'ContextMenu' || (ev.shiftKey && ev.key === 'F10')) {
+                ev.preventDefault();
+                var r = btn.getBoundingClientRect();
+                abrirMenuPerfil(tipo, nome, r.left + 24, r.bottom, btn);
+              }
+            });
+            return btn;
+          }
+
+          // Perfis de foco (com suporte a pastas)
+          scroll.appendChild(el('h4', 'mf-section-title', 'Perfis de foco'));
+          var grupos = {};
+          var semPasta = [];
+          nomesPerfis().forEach(function (n) {
+            var pasta = state.perfis[n].pasta;
+            if (pasta) {
+              if (!grupos[pasta]) grupos[pasta] = [];
+              grupos[pasta].push(n);
+            } else {
+              semPasta.push(n);
+            }
+          });
+          var temGrupos = Object.keys(grupos).length > 0;
+          Object.keys(grupos).forEach(function (pasta) {
+            var membros = grupos[pasta];
+            var recolhido = !!state.gruposRecolhidos[pasta];
+            var gRow = el('div', 'mf-group-row');
+            var gChev = el('button', 'mf-chev-btn');
+            gChev.type = 'button';
+            gChev.setAttribute('aria-expanded', recolhido ? 'false' : 'true');
+            gChev.setAttribute('aria-label', (recolhido ? 'Mostrar perfis da pasta ' : 'Esconder perfis da pasta ') + pasta);
+            gChev.appendChild(svgChevron(!recolhido));
+            gChev.addEventListener('click', function () {
+              state.gruposRecolhidos[pasta] = !state.gruposRecolhidos[pasta];
+              render();
+            });
+            gRow.appendChild(gChev);
+            var todos = membros.every(function (m) { return !!state.perfisSelecionados[chaveSel('foco', m)]; });
+            var gBtn = el('button', 'mf-profile-row');
+            gBtn.type = 'button';
+            gBtn.setAttribute('aria-pressed', todos ? 'true' : 'false');
+            var gBox = el('span', 'mf-check-box');
+            gBox.appendChild(svgCheck());
+            gBtn.appendChild(gBox);
+            gBtn.appendChild(el('span', '', pasta + ' · ' + plural(membros.length, 'perfil', 'perfis')));
+            gBtn.addEventListener('click', function () {
+              membros.forEach(function (m) {
+                if (todos) delete state.perfisSelecionados[chaveSel('foco', m)];
+                else state.perfisSelecionados[chaveSel('foco', m)] = true;
+              });
+              render();
+            });
+            gRow.appendChild(gBtn);
+            scroll.appendChild(gRow);
+            if (!recolhido) {
+              var gm = el('div', 'mf-group-members');
+              membros.forEach(function (nome) {
+                var rot = nome + ' · ' + perfilCountLabel(nome) +
+                  (state.ligacoesCpu[nome] ? ' · CPU: ' + state.ligacoesCpu[nome] : '') +
+                  (state.ligacoesConfig[nome] ? ' · Configuração: ' + state.ligacoesConfig[nome] : '');
+                gm.appendChild(makePerfilRow('foco', nome, rot));
+              });
+              scroll.appendChild(gm);
+            }
+          });
+          semPasta.forEach(function (nome) {
+            var rot = nome + ' · ' + perfilCountLabel(nome) +
+              (temGrupos ? ' · sem pasta' : '') +
+              (state.ligacoesCpu[nome] ? ' · CPU: ' + state.ligacoesCpu[nome] : '') +
+              (state.ligacoesConfig[nome] ? ' · Configuração: ' + state.ligacoesConfig[nome] : '');
+            scroll.appendChild(makePerfilRow('foco', nome, rot));
+          });
+
+          // Perfis de CPU
+          scroll.appendChild(el('h4', 'mf-section-title', 'Perfis de CPU'));
+          var cpus = nomesCpu();
+          if (!cpus.length) {
+            scroll.appendChild(el('p', 'mf-note', 'Nenhum ainda. Crie um das configurações atuais do limitador e ligue a um perfil de foco nos Detalhes.'));
+          }
+          cpus.forEach(function (n) {
+            var ligs = nomesPerfis().filter(function (f) { return state.ligacoesCpu[f] === n; });
+            scroll.appendChild(makePerfilRow('cpu', n, n + (ligs.length ? ' - ' + ligs.join(' - ') : '')));
+          });
+          scroll.appendChild(makeBtn('Novo perfil de CPU das configurações atuais', '', function () {
+            dlgPedirNome('Novo perfil de CPU', 'Nome do perfil de CPU:', '', 'Criar', function (nome) {
+              nome = nome.trim();
+              if (!nome) return;
+              if (state.perfisCpu[nome]) { dlgMensagem('Novo perfil de CPU', 'Já existe um perfil de CPU com esse nome.'); return; }
+              state.perfisCpu[nome] = JSON.parse(JSON.stringify(state.limitador));
+              render();
+            });
+          }));
+
+          // Perfis de configuração
+          scroll.appendChild(el('h4', 'mf-section-title', 'Perfis de configuração'));
+          var cfgs = nomesConfig();
+          if (!cfgs.length) {
+            scroll.appendChild(el('p', 'mf-note', 'Nenhum ainda. Crie um das configurações atuais e ligue a um perfil de foco nos Detalhes.'));
+          }
+          cfgs.forEach(function (n) {
+            var ligs = nomesPerfis().filter(function (f) { return state.ligacoesConfig[f] === n; });
+            scroll.appendChild(makePerfilRow('configuracao', n, n + (ligs.length ? ' - ' + ligs.join(' - ') : '')));
+          });
+          scroll.appendChild(makeBtn('Novo perfil de configuração das atuais', '', function () {
+            dlgPedirNome('Novo perfil de configuração', 'Nome do perfil de configuração:', '', 'Criar', function (nome) {
+              nome = nome.trim();
+              if (!nome) return;
+              if (state.perfisConfig[nome]) { dlgMensagem('Novo perfil de configuração', 'Já existe um perfil de configuração com esse nome.'); return; }
+              state.perfisConfig[nome] = JSON.parse(JSON.stringify(state.config));
+              render();
+            });
+          }));
+
+          // Perfis de prioridade
+          scroll.appendChild(el('h4', 'mf-section-title', 'Perfis de prioridade'));
+          nomesPrioridade().forEach(function (n) {
+            var count = Object.keys(state.perfisPrioridade[n].niveis).length;
+            scroll.appendChild(makePerfilRow('prioridade', n, n + ' · ' + plural(count, 'aplicativo', 'aplicativos')));
+          });
+          return scroll;
+        }
+
+        function renderConexoes() {
+          var scroll = el('div', 'mf-page-scroll');
+          scroll.appendChild(el('h3', 'mf-page-title', 'Conexões'));
+          scroll.appendChild(el('p', 'mf-note', 'Perfil ligado a um perfil de foco entra valendo junto ao ativar esse foco.'));
+          scroll.appendChild(el('h4', 'mf-section-title', 'Ligações atuais'));
+
+          var alguma = false;
+          nomesPerfis().forEach(function (foco) {
+            var cpu = state.ligacoesCpu[foco];
+            var cfg = state.ligacoesConfig[foco];
+            var prios = nomesPrioridade().filter(function (pr) {
+              return state.perfisPrioridade[pr].ligados.indexOf(foco) >= 0;
+            });
+            if (!cpu && !cfg && !prios.length) return;
+            alguma = true;
+            var pasta = state.perfis[foco].pasta;
+            scroll.appendChild(el('h4', 'mf-section-title', pasta ? foco + ' (' + pasta + ')' : foco));
+            if (cpu) {
+              var rc = el('div', 'mf-row mf-row-tight');
+              rc.appendChild(el('span', 'mf-label', 'CPU: ' + cpu));
+              rc.appendChild(makeBtn('Desfazer ligação de CPU', '', function () {
+                delete state.ligacoesCpu[foco];
+                state.registro.push('Ligação desfeita: perfil de CPU "' + cpu + '" saiu do perfil "' + foco + '".');
+                render();
+              }));
+              scroll.appendChild(rc);
+            }
+            if (cfg) {
+              var rg = el('div', 'mf-row mf-row-tight');
+              rg.appendChild(el('span', 'mf-label', 'Configuração: ' + cfg));
+              rg.appendChild(makeBtn('Desfazer ligação de configuração', '', function () {
+                delete state.ligacoesConfig[foco];
+                state.registro.push('Ligação desfeita: perfil de configuração "' + cfg + '" saiu do perfil "' + foco + '".');
+                render();
+              }));
+              scroll.appendChild(rg);
+            }
+            prios.forEach(function (pr) {
+              var rp = el('div', 'mf-row mf-row-tight');
+              rp.appendChild(el('span', 'mf-label', 'Prioridade: ' + pr));
+              rp.appendChild(makeBtn('Desfazer ligação de prioridade', '', function () {
+                state.perfisPrioridade[pr].ligados = state.perfisPrioridade[pr].ligados.filter(function (f) { return f !== foco; });
+                state.registro.push('Ligação desfeita: perfil de prioridade "' + pr + '" saiu do perfil "' + foco + '".');
+                render();
+              }));
+              scroll.appendChild(rp);
+            });
+          });
+          if (!alguma) {
+            scroll.appendChild(el('p', 'mf-note', 'Nenhuma ligação ainda. Crie a primeira aqui embaixo.'));
+          }
+
+          scroll.appendChild(el('h4', 'mf-section-title', 'Criar ligação'));
+          var fList = nomesPerfis();
+          if (fList.indexOf(state.conexaoFoco) < 0) state.conexaoFoco = state.perfilAtual;
+          var r1 = el('div', 'mf-row');
+          r1.appendChild(el('span', 'mf-label', 'Perfil de foco:'));
+          r1.appendChild(makeCombo(state.conexaoFoco, fList, function (esc) { state.conexaoFoco = esc; render(); }, 'Perfil de foco', 210));
+          scroll.appendChild(r1);
+
+          var r2 = el('div', 'mf-row');
+          r2.appendChild(el('span', 'mf-label', 'Perfil de CPU:'));
+          r2.appendChild(makeCombo(state.conexaoCpu, ['Não ligar'].concat(nomesCpu()), function (esc) { state.conexaoCpu = esc; render(); }, 'Perfil de CPU', 180));
+          scroll.appendChild(r2);
+
+          var r3 = el('div', 'mf-row');
+          r3.appendChild(el('span', 'mf-label', 'Perfil de configuração:'));
+          r3.appendChild(makeCombo(state.conexaoConfig, ['Não ligar'].concat(nomesConfig()), function (esc) { state.conexaoConfig = esc; render(); }, 'Perfil de configuração', 180));
+          scroll.appendChild(r3);
+
+          var r4 = el('div', 'mf-row');
+          r4.appendChild(el('span', 'mf-label', 'Perfil de prioridade:'));
+          r4.appendChild(makeCombo(state.conexaoPrio, ['Não ligar'].concat(nomesPrioridade()), function (esc) { state.conexaoPrio = esc; render(); }, 'Perfil de prioridade', 180));
+          scroll.appendChild(r4);
+
+          var r5 = el('div', 'mf-row');
+          r5.appendChild(makeBtn('Criar ligação', 'mf-btn-primary', function () {
+            var foco = state.conexaoFoco;
+            var conflitos = [];
+            if (state.conexaoCpu !== 'Não ligar' && state.ligacoesCpu[foco] && state.ligacoesCpu[foco] !== state.conexaoCpu) {
+              conflitos.push('a ligação de CPU "' + state.ligacoesCpu[foco] + '" sai e entra "' + state.conexaoCpu + '"');
+            }
+            if (state.conexaoConfig !== 'Não ligar' && state.ligacoesConfig[foco] && state.ligacoesConfig[foco] !== state.conexaoConfig) {
+              conflitos.push('a ligação de configuração "' + state.ligacoesConfig[foco] + '" sai e entra "' + state.conexaoConfig + '"');
+            }
+            function aplicar() {
+              var ligou = false;
+              if (state.conexaoCpu !== 'Não ligar') { state.ligacoesCpu[foco] = state.conexaoCpu; ligou = true; }
+              if (state.conexaoConfig !== 'Não ligar') { state.ligacoesConfig[foco] = state.conexaoConfig; ligou = true; }
+              if (state.conexaoPrio !== 'Não ligar') {
+                var lg = state.perfisPrioridade[state.conexaoPrio].ligados;
+                if (lg.indexOf(foco) < 0) lg.push(foco);
+                ligou = true;
+              }
+              if (!ligou) {
+                dlgMensagem('Criar ligação', 'Escolha pelo menos um perfil para ligar. "Não ligar" não cria ligação.');
+                return;
+              }
+              state.registro.push('Ligação criada para o perfil "' + foco + '".');
+              render();
+            }
+            if (conflitos.length) {
+              dlgConfirmarBotoes('Trocar ligação', 'No perfil "' + foco + '", ' + conflitos.join('; ') + '. Trocar a ligação?', 'Trocar ligação', 'Cancelar', aplicar);
+            } else {
+              aplicar();
+            }
+          }));
+          scroll.appendChild(r5);
+          scroll.appendChild(el('p', 'mf-note', '"Não ligar" não cria nem desfaz ligação. Para desfazer, use o botão da ligação aqui em cima.'));
+          return scroll;
+        }
+
+        function renderPrioridade() {
+          var wrap = el('div', 'mf-prio-wrap');
+          var top = el('div', 'mf-prio-top');
+          top.appendChild(makeExplicacao('prioridade_aplicativos'));
+
+          var pRow = el('div', 'mf-row');
+          pRow.appendChild(el('span', 'mf-label', 'Perfil de prioridade:'));
+          pRow.appendChild(makeCombo(state.prioridadeSelecionada, nomesPrioridade(), function (esc) {
+            state.prioridadeSelecionada = esc;
+            render();
+          }, 'Perfil de prioridade', 180));
+          pRow.appendChild(makeBtn('Novo perfil', '', function () {
+            dlgPedirNome('Novo perfil de prioridade', 'Nome do perfil:', '', 'Criar', function (nome) {
+              nome = nome.trim();
+              if (!nome) return;
+              if (state.perfisPrioridade[nome]) { dlgMensagem('Novo perfil de prioridade', 'Já existe um perfil de prioridade com esse nome.'); return; }
+              state.perfisPrioridade[nome] = { niveis: {}, ligados: [] };
+              state.prioridadeSelecionada = nome;
+              render();
+            });
+          }));
+          pRow.appendChild(makeBtn('Excluir perfil', '', function () {
+            if (nomesPrioridade().length <= 1) {
+              dlgMensagem('Excluir perfil', 'É o único perfil de prioridade. Crie outro antes de excluir este.');
+              return;
+            }
+            dlgConfirmarDestrutivo('Excluir perfil', 'Excluir "' + state.prioridadeSelecionada + '"? Não volta.', 'Excluir perfil', function () {
+              delete state.perfisPrioridade[state.prioridadeSelecionada];
+              state.prioridadeSelecionada = nomesPrioridade()[0];
+              render();
+            });
+          }));
+          top.appendChild(pRow);
+          top.appendChild(el('p', 'mf-note', 'Marcação e nível salvos sozinhos neste perfil.'));
+          top.appendChild(makeExplicacao('prioridade_perfis_ligados'));
+
+          var prObj = state.perfisPrioridade[state.prioridadeSelecionada];
+          var linksRow = el('div', 'mf-prio-links');
+          nomesPerfis().forEach(function (foco) {
+            var ligado = prObj.ligados.indexOf(foco) >= 0;
+            linksRow.appendChild(makeCheckbox(foco, ligado, function (val) {
+              var i = prObj.ligados.indexOf(foco);
+              if (val && i < 0) prObj.ligados.push(foco);
+              if (!val && i >= 0) prObj.ligados.splice(i, 1);
+              render();
+            }));
+          });
+          top.appendChild(linksRow);
+
+          var aRow = el('div', 'mf-row');
+          aRow.appendChild(makeBtn('Aplicar agora aos marcados', 'mf-btn-primary', function () {
+            var keys = Object.keys(prObj.niveis);
+            if (!keys.length) {
+              dlgMensagem('Aplicar agora aos marcados', 'Selecione pelo menos um aplicativo.');
+              return;
+            }
+            var temTempoReal = keys.some(function (k) { return prObj.niveis[k] === 'Tempo real'; });
+            function concluir() {
+              dlgMensagem('Aplicar agora aos marcados', 'Simulação: prioridade seria aplicada em ' + plural(keys.length, 'aplicativo', 'aplicativos') + '. Nada mudou no computador.');
+            }
+            if (temTempoReal) {
+              dlgConfirmarBotoes('Aplicar agora aos marcados', 'Tempo real pode travar o PC inteiro. Aplicar mesmo assim?', 'Aplicar mesmo assim', 'Cancelar', concluir);
+            } else {
+              concluir();
+            }
+          }));
+          top.appendChild(aRow);
+
+          var q = normalizarPesquisa(state.pesquisaPrio);
+          var filtradas = ordenarLinhas(APPS_PRIORIDADE, state.ordenacaoPrio).filter(function (a) { return linhaCombinaPesquisa(a, q); });
+          var sRow = el('div', 'mf-row');
+          sRow.appendChild(el('span', 'mf-label', 'Pesquisar:'));
+          var sInput = document.createElement('input');
+          sInput.type = 'text';
+          sInput.className = 'mf-input mf-input-search mf-prio-search';
+          sInput.value = state.pesquisaPrio;
+          sInput.setAttribute('aria-label', 'Pesquisar na lista de prioridade');
+          sInput.addEventListener('input', function () {
+            state.pesquisaPrio = sInput.value;
+            render();
+            var ref = bodyHost.querySelector('.mf-prio-search');
+            if (ref) { ref.focus(); ref.setSelectionRange(ref.value.length, ref.value.length); }
+          });
+          sInput.addEventListener('keydown', function (ev) {
+            if (ev.key === 'Escape') { state.pesquisaPrio = ''; render(); }
+          });
+          sRow.appendChild(sInput);
+          sRow.appendChild(makeBtn('Limpar', '', function () { state.pesquisaPrio = ''; render(); }));
+          sRow.appendChild(el('span', 'mf-label-muted', filtradas.length + ' de ' + APPS_PRIORIDADE.length));
+          sRow.appendChild(el('span', 'mf-label', 'Ordenar:'));
+          sRow.appendChild(makeCombo(ORDENACOES[state.ordenacaoPrio], ORDENACOES, function (_v, idx) {
+            state.ordenacaoPrio = idx;
+            render();
+          }, 'Ordenar prioridade', 150));
+          top.appendChild(sRow);
+          wrap.appendChild(top);
+
+          var list = el('div', 'mf-prio-list');
+          if (!filtradas.length) {
+            list.appendChild(el('p', 'mf-note', 'Nenhum aplicativo com esse nome. Limpe a pesquisa para ver todos.'));
+          }
+          filtradas.forEach(function (app) {
+            var row = el('div', 'mf-prio-row');
+            var left = el('div', 'mf-prio-left');
+            var ed = app.editora ? '  -  ' + app.editora : '';
+            var memTxt = app.memoria_mb !== null ? '  -  ' + mb(app.memoria_mb) : '';
+            var parTxt = app.partes !== null ? '  -  ' + plural(app.partes, 'parte', 'partes') : '';
+            var marcado = Object.prototype.hasOwnProperty.call(prObj.niveis, app.lower);
+            var nivel = prObj.niveis[app.lower] || 'Alta';
+            left.appendChild(makeCheckbox(app.nome + ed + memTxt + parTxt, marcado, function (val) {
+              if (val) prObj.niveis[app.lower] = nivel;
+              else delete prObj.niveis[app.lower];
+              render();
+            }));
+            var right = el('div', 'mf-prio-right');
+            right.appendChild(el('span', 'mf-label', 'Nível:'));
+            right.appendChild(makeCombo(nivel, PRIORITY_LEVELS, function (esc) {
+              prObj.niveis[app.lower] = esc;
+              render();
+            }, 'Nível de prioridade de ' + app.nome, 130));
+            row.appendChild(left);
+            row.appendChild(right);
+            list.appendChild(row);
+          });
+          wrap.appendChild(list);
+          return wrap;
+        }
+
+        function renderLimitador() {
+          var scroll = el('div', 'mf-page-scroll');
+          scroll.appendChild(el('h3', 'mf-page-title', 'Limitador de CPU'));
+          scroll.appendChild(makeExplicacao('cpu_como_trabalha'));
+          scroll.appendChild(makeCheckbox('Ligar o limitador de CPU durante o foco', state.limitador.ligado, function (v) {
+            state.limitador.ligado = v;
+            render();
+          }));
+          scroll.appendChild(makeExplicacao('cpu_desligado_padrao'));
+
+          var pRow = el('div', 'mf-row');
+          pRow.appendChild(el('span', 'mf-label', 'Limite por aplicativo:'));
+          pRow.appendChild(makeCombo(state.limitador.opcao, OPCOES_LIMITADOR, function (esc) {
+            state.limitador.opcao = esc;
+            render();
+          }, 'Limite por aplicativo', 135));
+          if (state.limitador.opcao === 'Personalizado') {
+            var pInp = document.createElement('input');
+            pInp.type = 'text';
+            pInp.className = 'mf-input mf-input-num';
+            pInp.value = formatarPercent(state.limitador.personalizado);
+            pInp.setAttribute('aria-label', 'Porcentagem personalizada da CPU inteira');
+            pInp.setAttribute('inputmode', 'decimal');
+            pInp.addEventListener('input', function () {
+              var cleaned = pInp.value.replace(/[^0-9.,]/g, '');
+              if (cleaned !== pInp.value) pInp.value = cleaned;
+            });
+            pInp.addEventListener('blur', function () {
+              state.limitador.personalizado = parsePercent(pInp.value, state.limitador.personalizado);
+              render();
+            });
+            pInp.addEventListener('keydown', function (ev) {
+              if (ev.key === 'Enter') { ev.preventDefault(); pInp.blur(); }
+              if (ev.key === 'Escape') { pInp.value = formatarPercent(state.limitador.personalizado); pInp.blur(); }
+            });
+            pRow.appendChild(pInp);
+            pRow.appendChild(el('span', 'mf-label-muted', '% da CPU inteira'));
+          }
+          scroll.appendChild(pRow);
+          scroll.appendChild(makeExplicacao('cpu_limite_aplicativo'));
+          if (state.limitador.opcao === 'Personalizado') {
+            scroll.appendChild(el('p', 'mf-note', 'Escreva de 0,1 a 100 (% da CPU inteira), com vírgula ou ponto.'));
+          }
+          scroll.appendChild(makeExplicacao('cpu_quanto_nesta_maquina', textoTetoPercent(limitadorPercentAtual())));
+          scroll.appendChild(makeExplicacao('cpu_ajuste_media'));
+
+          var eRow = el('div', 'mf-row');
+          eRow.appendChild(el('span', 'mf-label', 'Esperar antes de limitar:'));
+          var eInp = document.createElement('input');
+          eInp.type = 'text';
+          eInp.className = 'mf-input mf-input-spin';
+          eInp.value = state.limitador.esperaTexto;
+          eInp.setAttribute('aria-label', 'Segundos para esperar antes de limitar');
+          eInp.setAttribute('inputmode', 'numeric');
+          eInp.addEventListener('input', function () {
+            var cleaned = eInp.value.replace(/\D/g, '');
+            if (cleaned !== eInp.value) eInp.value = cleaned;
+          });
+          eInp.addEventListener('blur', function () {
+            var raw = eInp.value.trim();
+            var n = raw === '' ? 3 : parseInt(raw, 10);
+            if (isNaN(n)) n = 3;
+            n = Math.min(30, Math.max(0, n));
+            state.limitador.esperaSalva = n;
+            state.limitador.esperaTexto = String(n);
+            render();
+          });
+          eInp.addEventListener('keydown', function (ev) {
+            if (ev.key === 'Enter') { ev.preventDefault(); eInp.blur(); }
+            if (ev.key === 'Escape') { eInp.value = state.limitador.esperaTexto; eInp.blur(); }
+          });
+          eRow.appendChild(eInp);
+
+          var spin = el('span', 'mf-spin-stack');
+          var sUp = el('button', 'mf-spin-btn');
+          sUp.type = 'button';
+          sUp.setAttribute('aria-label', 'Aumentar espera em 1 segundo');
+          sUp.appendChild(svgSpin(true));
+          sUp.addEventListener('click', function () {
+            var cur = state.limitador.esperaTexto === '' ? 3 : parseInt(state.limitador.esperaTexto, 10);
+            if (isNaN(cur)) cur = 3;
+            cur = Math.min(30, Math.max(0, cur + 1));
+            state.limitador.esperaSalva = cur;
+            state.limitador.esperaTexto = String(cur);
+            render();
+          });
+          var sDown = el('button', 'mf-spin-btn');
+          sDown.type = 'button';
+          sDown.setAttribute('aria-label', 'Diminuir espera em 1 segundo');
+          sDown.appendChild(svgSpin(false));
+          sDown.addEventListener('click', function () {
+            var cur = state.limitador.esperaTexto === '' ? 3 : parseInt(state.limitador.esperaTexto, 10);
+            if (isNaN(cur)) cur = 3;
+            cur = Math.min(30, Math.max(0, cur - 1));
+            state.limitador.esperaSalva = cur;
+            state.limitador.esperaTexto = String(cur);
+            render();
+          });
+          spin.appendChild(sUp);
+          spin.appendChild(sDown);
+          eRow.appendChild(spin);
+          eRow.appendChild(el('span', 'mf-label-muted', 'segundos'));
+          scroll.appendChild(eRow);
+          scroll.appendChild(makeExplicacao('cpu_esperar'));
+
+          scroll.appendChild(el('h4', 'mf-section-title', 'Núcleos e disco dos aplicativos de fundo'));
+          scroll.appendChild(makeCheckbox('Mandar os aplicativos de fundo para poucos núcleos durante o foco', state.limitador.afinidade, function (v) {
+            state.limitador.afinidade = v;
+            render();
+          }));
+          var nRow = el('div', 'mf-row');
+          nRow.appendChild(el('span', 'mf-label', 'Núcleos para os aplicativos de fundo:'));
+          var optsNucleos = ['1', '2', '3', '4', '5', '6', '7'];
+          nRow.appendChild(makeCombo(String(state.limitador.nucleosFundo), optsNucleos, function (esc) {
+            state.limitador.nucleosFundo = parseInt(esc, 10) || 1;
+            render();
+          }, 'Núcleos para os aplicativos de fundo', 60));
+          nRow.appendChild(el('span', 'mf-label-muted', 'esta máquina tem ' + NUCLEOS_FISICOS + ' núcleos; o resto fica para o jogo'));
+          scroll.appendChild(nRow);
+          scroll.appendChild(makeExplicacao('cpu_afinidade'));
+          scroll.appendChild(makeCheckbox('Baixar a prioridade de disco dos aplicativos de fundo', state.limitador.disco, function (v) {
+            state.limitador.disco = v;
+            render();
+          }));
+          scroll.appendChild(makeExplicacao('cpu_prioridade_disco'));
+
+          scroll.appendChild(el('h4', 'mf-section-title', 'Limitados nesta ativação do foco'));
+          var box = el('div', 'mf-mono-box mf-mono-box-cpu');
+          if (!state.focoAtivo) {
+            box.appendChild(el('p', '', 'Foco desativado: o limitador só age durante o foco.'));
+          } else if (!state.limitador.ligado) {
+            box.appendChild(el('p', '', 'Limitador de CPU desligado.'));
+          } else {
+            var pTxt = formatarPercent(limitadorPercentAtual()) + '% da CPU inteira';
+            box.appendChild(el('p', '', 'steam.exe  -  teto simulado: ' + pTxt));
+            appsMarcadosDoPerfil(state.perfilAtual).forEach(function (a) {
+              box.appendChild(el('p', '', a + '  -  teto simulado: ' + pTxt));
+            });
+          }
+          scroll.appendChild(box);
+          return scroll;
+        }
+
+        function renderValvula() {
+          var scroll = el('div', 'mf-page-scroll');
+          scroll.appendChild(el('h3', 'mf-page-title', 'Válvula de escape'));
+          scroll.appendChild(makeCheckbox('Ligar a válvula de escape', state.valvula.ligada, function (v) {
+            state.valvula.ligada = v;
+            render();
+          }));
+          if (!state.valvula.ligada) {
+            scroll.appendChild(el('p', 'mf-warn', 'A válvula está desligada: ela não vai agir.'));
+          }
+          ['valvula_como_trabalha', 'valvula_erro_interno', 'valvula_renascendo', 'valvula_windows_recusando'].forEach(function (k) {
+            scroll.appendChild(makeExplicacao(k));
+          });
+
+          var lRow = el('div', 'mf-row');
+          lRow.appendChild(el('span', 'mf-label', 'Limite do peso do próprio Modo Foco:'));
+          var vInp = document.createElement('input');
+          vInp.type = 'text';
+          vInp.className = 'mf-input mf-input-num';
+          vInp.value = formatarPercent(state.valvula.limite);
+          vInp.setAttribute('aria-label', 'Limite do peso do próprio Modo Foco em porcentagem da CPU inteira');
+          vInp.setAttribute('inputmode', 'decimal');
+          vInp.addEventListener('input', function () {
+            var cleaned = vInp.value.replace(/[^0-9.,]/g, '');
+            if (cleaned !== vInp.value) vInp.value = cleaned;
+          });
+          vInp.addEventListener('blur', function () {
+            var n = parseFloat(vInp.value.trim().replace(',', '.'));
+            if (isNaN(n)) n = state.valvula.limite;
+            state.valvula.limite = Math.min(50, Math.max(1, n));
+            render();
+          });
+          vInp.addEventListener('keydown', function (ev) {
+            if (ev.key === 'Enter') { ev.preventDefault(); vInp.blur(); }
+            if (ev.key === 'Escape') { vInp.value = formatarPercent(state.valvula.limite); vInp.blur(); }
+          });
+          lRow.appendChild(vInp);
+          lRow.appendChild(el('span', 'mf-label', '% da CPU inteira'));
+          scroll.appendChild(lRow);
+
+          ['valvula_cpu_propria', 'valvula_fechamento_fora', 'valvula_registro'].forEach(function (k) {
+            scroll.appendChild(makeExplicacao(k));
+          });
+          var box = el('div', 'mf-mono-box mf-mono-box-valvula');
+          state.valvula.registro.forEach(function (linha) {
+            box.appendChild(el('p', '', linha));
+          });
+          scroll.appendChild(box);
+          return scroll;
+        }
+
+        function renderConfiguracoes() {
+          var scroll = el('div', 'mf-page-scroll');
+          scroll.appendChild(el('h3', 'mf-page-title', 'Configurações'));
+
+          scroll.appendChild(makeCheckbox('Reabrir aplicativos fechados ao desativar o foco', state.config.reabrir_fechadas, function (v) { state.config.reabrir_fechadas = v; render(); }));
+          scroll.appendChild(makeExplicacao('config_reabrir'));
+
+          scroll.appendChild(makeCheckbox('Desativar o foco sozinho quando o aplicativo vinculado fechar', state.config.restaurar_ao_fechar_jogo, function (v) { state.config.restaurar_ao_fechar_jogo = v; render(); }));
+          scroll.appendChild(makeExplicacao('config_aplicativo_fechar'));
+
+          scroll.appendChild(makeCheckbox('Perguntar atualização com o aplicativo aberto', state.config.perguntar_atualizacao_aberto, function (v) { state.config.perguntar_atualizacao_aberto = v; render(); }));
+          scroll.appendChild(makeExplicacao('config_atualizacao'));
+          if (state.config.perguntar_atualizacao_aberto) {
+            var iRow = el('div', 'mf-row');
+            iRow.appendChild(el('span', 'mf-label', 'Perguntar a cada'));
+            var iLabel = state.config.intervalo_personalizado ? 'Personalizado' : String(state.config.intervalo_minutos);
+            iRow.appendChild(makeCombo(iLabel, OPCOES_INTERVALO, function (esc) {
+              if (esc === 'Personalizado') {
+                state.config.intervalo_personalizado = true;
+              } else {
+                state.config.intervalo_personalizado = false;
+                state.config.intervalo_minutos = parseInt(esc, 10) || 30;
+              }
+              render();
+            }, 'Intervalo de verificação de atualização', 95));
+            if (state.config.intervalo_personalizado) {
+              var iInp = document.createElement('input');
+              iInp.type = 'text';
+              iInp.className = 'mf-input mf-input-spin';
+              iInp.value = String(state.config.intervalo_minutos);
+              iInp.setAttribute('aria-label', 'Minutos personalizados para perguntar atualização');
+              iInp.setAttribute('inputmode', 'numeric');
+              iInp.addEventListener('input', function () {
+                var cleaned = iInp.value.replace(/\D/g, '');
+                if (cleaned !== iInp.value) iInp.value = cleaned;
+              });
+              iInp.addEventListener('blur', function () {
+                var n = parseInt(iInp.value.trim(), 10);
+                if (isNaN(n)) n = 30;
+                state.config.intervalo_minutos = Math.min(1440, Math.max(1, n));
+                render();
+              });
+              iInp.addEventListener('keydown', function (ev) {
+                if (ev.key === 'Enter') { ev.preventDefault(); iInp.blur(); }
+                if (ev.key === 'Escape') { iInp.value = String(state.config.intervalo_minutos); iInp.blur(); }
+              });
+              iRow.appendChild(iInp);
+            }
+            iRow.appendChild(el('span', 'mf-label', 'minutos'));
+            scroll.appendChild(iRow);
+          }
+
+          var rRow = el('div', 'mf-row');
+          rRow.appendChild(el('span', 'mf-label', 'Fechar quem voltar durante o foco com mais de'));
+          var ramOpt = OPCOES_RAM.find(function (o) { return o.mb === state.config.limitador_ram_mb; });
+          var ramLabel = state.config.ram_personalizado || !ramOpt ? 'Personalizado' : ramOpt.nome;
+          rRow.appendChild(makeCombo(ramLabel, OPCOES_RAM.map(function (o) { return o.nome; }), function (esc) {
+            if (esc === 'Personalizado') {
+              state.config.ram_personalizado = true;
+            } else {
+              var found = OPCOES_RAM.find(function (o) { return o.nome === esc; });
+              state.config.ram_personalizado = false;
+              state.config.limitador_ram_mb = found ? found.mb : 0;
+            }
+            render();
+          }, 'Limite de memória de quem voltar', 120));
+          if (ramLabel === 'Personalizado') {
+            var rInp = document.createElement('input');
+            rInp.type = 'text';
+            rInp.className = 'mf-input mf-input-num';
+            rInp.value = state.config.limitador_ram_mb > 0 ? String(state.config.limitador_ram_mb) : '';
+            rInp.setAttribute('aria-label', 'Memória personalizada em MB');
+            rInp.setAttribute('inputmode', 'numeric');
+            rInp.addEventListener('input', function () {
+              var cleaned = rInp.value.replace(/\D/g, '');
+              if (cleaned !== rInp.value) rInp.value = cleaned;
+            });
+            rInp.addEventListener('blur', function () {
+              var raw = rInp.value.trim();
+              if (!raw) { render(); return; }
+              var n = parseInt(raw, 10);
+              if (isNaN(n)) n = 1;
+              state.config.limitador_ram_mb = Math.min(65536, Math.max(1, n));
+              render();
+            });
+            rInp.addEventListener('keydown', function (ev) {
+              if (ev.key === 'Enter') { ev.preventDefault(); rInp.blur(); }
+              if (ev.key === 'Escape') { rInp.value = state.config.limitador_ram_mb > 0 ? String(state.config.limitador_ram_mb) : ''; rInp.blur(); }
+            });
+            rRow.appendChild(rInp);
+          }
+          rRow.appendChild(el('span', 'mf-label', 'MB'));
+          scroll.appendChild(rRow);
+          scroll.appendChild(makeExplicacao('config_memoria_voltar'));
+
+          scroll.appendChild(makeCheckbox('Oferecer ativar o foco quando um jogo abrir', state.config.ativar_ao_abrir_jogo, function (v) { state.config.ativar_ao_abrir_jogo = v; render(); }));
+          scroll.appendChild(makeExplicacao('config_jogo_abrir'));
+
+          scroll.appendChild(makeCheckbox('Fechar no X vai para os ícones ocultos (continua rodando)', state.config.fechar_ocultos, function (v) { state.config.fechar_ocultos = v; render(); }));
+          scroll.appendChild(makeCheckbox('Minimizar vai para os ícones ocultos (continua rodando)', state.config.minimizar_ocultos, function (v) { state.config.minimizar_ocultos = v; render(); }));
+          scroll.appendChild(makeExplicacao('config_icones_ocultos'));
+
+          var b1 = el('div', 'mf-row');
+          b1.appendChild(makeBtn('Reabrir o assistente inicial', '', function () {
+            dlgMensagem('Assistente inicial', 'Simulação: o assistente inicial guiaria pelas abas do aplicativo. Ele não é exibido nesta simulação.');
+          }));
+          scroll.appendChild(b1);
+          scroll.appendChild(makeExplicacao('config_assistente'));
+
+          var b2 = el('div', 'mf-row');
+          b2.appendChild(makeBtn('Mandar cópias antigas para a Lixeira', '', function () {
+            dlgConfirmarBotoes('Cópias antigas', 'Cópias antigas que não são mais usadas: perfis, configurações. Mandar para a Lixeira? Dá para recuperar de lá.', 'Mandar para a Lixeira', 'Manter por enquanto', function () {
+              dlgMensagem('Cópias antigas', 'Simulação: as cópias antigas iriam para a Lixeira recuperável. Nada foi apagado.');
+            });
+          }));
+          scroll.appendChild(b2);
+          scroll.appendChild(makeExplicacao('config_copias_antigas'));
+
+          var b3 = el('div', 'mf-row');
+          b3.appendChild(makeBtn('Limpar perfis e configurações', 'mf-btn-danger', function () {
+            if (state.focoAtivo) {
+              dlgMensagem('Limpar perfis e configurações', 'O foco está ativo ou mudando. Desative o foco e tente de novo; nada foi apagado.');
+              return;
+            }
+            dlgConfirmarDestrutivo(
+              'Limpar perfis e configurações',
+              'Mandar para a Lixeira e limpar? O Modo Foco continua instalado e abre como novo. Dá para recuperar da Lixeira. (Simulação: nada será apagado.)',
+              'Mandar para a Lixeira e limpar',
+              function () {
+                dlgMensagem('Limpar perfis e configurações', 'Simulação concluída: perfis e configurações iriam para a Lixeira. Nada foi apagado.');
+              }
+            );
+          }));
+          scroll.appendChild(b3);
+          scroll.appendChild(makeExplicacao('config_limpar_dados'));
+
+          var b4 = el('div', 'mf-row');
+          b4.appendChild(makeBtn('Desinstalar o Modo Foco', 'mf-btn-danger', function () {
+            if (state.focoAtivo) {
+              dlgMensagem('Desinstalar o Modo Foco', 'O foco está ativo ou mudando. Desative o foco e tente de novo; nada foi apagado.');
+              return;
+            }
+            dlgConfirmarDestrutivo(
+              'Desinstalar o Modo Foco',
+              'Mandar para a Lixeira e desinstalar? O Modo Foco fecha e sai junto. Dá para recuperar da Lixeira. Para só começar do zero, cancele e use Limpar perfis e configurações. (Simulação: nada será apagado.)',
+              'Mandar para a Lixeira e desinstalar',
+              function () {
+                dlgMensagem('Desinstalar o Modo Foco', 'Simulação concluída: o programa, os perfis e os atalhos iriam para a Lixeira. Nada foi apagado.');
+              }
+            );
+          }));
+          scroll.appendChild(b4);
+          scroll.appendChild(makeExplicacao('config_desinstalar'));
+          return scroll;
+        }
+
+        function renderNovidades() {
+          var scroll = el('div', 'mf-page-scroll');
+          scroll.appendChild(el('h3', 'mf-page-title', 'Novidades'));
+          scroll.appendChild(el('p', 'mf-note', 'O que mudou nas últimas versões. Clique na setinha da versão para ver os assuntos, e na seta do assunto para ler o que mudou.'));
+          ['v2.1', 'v2.0', 'v1.14'].forEach(function (ver) {
+            scroll.appendChild(makeDisclosure('nov:' + ver, ver, 'Os assuntos internos desta versão não estavam nos arquivos enviados para a simulação.', { version: true }));
+          });
+          scroll.appendChild(el('p', 'mf-note', 'Quer ver as versões mais antigas a fundo? O histórico completo de cada versão fica no site:'));
+          var a = el('a', 'mf-link', 'https://developer-freitas.github.io/Modo-Foco/');
+          a.href = 'https://developer-freitas.github.io/Modo-Foco/';
+          a.rel = 'noopener';
+          scroll.appendChild(a);
+          return scroll;
+        }
+
+        function renderAjuda() {
+          var scroll = el('div', 'mf-ajuda-scroll');
+          scroll.appendChild(el('h4', 'mf-ajuda-h', 'COMO USAR'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', '1. Escolha o perfil no topo: Battlefield solo, Battlefield + WhatsApp ou Estudo.'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', '2. Em Conhecidos, marque o que pode rodar. Em Desconhecidos, marque o que quer fechar.'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', '3. Clique em ATIVAR FOCO e confirme a lista do que vai fechar. A lista confirmada é exatamente a que fecha: aplicativo que abrir durante a confirmação fica aberto.'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', '4. Para voltar ao normal, clique no mesmo botão: DESATIVAR FOCO.'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', 'Marcação, prioridade, configuração, vínculo e conexão salvam sozinhos na hora, no mesmo perfil. Se não der para gravar, ele avisa na tela em vez de fingir que salvou.'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', 'CPU é porcentagem da CPU inteira. Memória é a privada de cada aplicativo, sem somar a parte compartilhada com outros programas.'));
+
+          scroll.appendChild(el('h4', 'mf-ajuda-h', 'COMO ELE NASCE NA INSTALAÇÃO NOVA'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', 'Limitador de CPU ligado em 1% esperando 1 segundo, fechar de novo quem voltar usando mais de 1 MB, fundo em 1 núcleo, prioridade de disco ligada, válvula ligada com limite de 10% para o próprio Modo Foco, reabrir ao desativar desligado, oferecer foco ao abrir jogo desligado e minimizar para os ícones ocultos desligado.'));
+
+          scroll.appendChild(el('h4', 'mf-ajuda-h', 'PERFIS E CONEXÕES'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', 'Aba Perfis: todos os perfis num lugar só — foco, prioridade, CPU e configuração. Marque para exportar os selecionados num arquivo só, faça backup de tudo ou importe com prévia; nome repetido entra como (1), sem sobrescrever, salvo se você escolher substituir na prévia. A prévia avisa se o arquivo desligar a válvula ou puser aplicativo em Tempo real. Botão direito num perfil abre Detalhes, Duplicar, Renomear, Exportar este perfil e Excluir. No perfil de foco só entra aplicativo conhecido; prioridade pode levar aplicativo que você'));
+          scroll.appendChild(el('p', 'mf-note', 'O restante do texto da aba Ajuda está cortado abaixo da área visível do print enviado.'));
+          return scroll;
+        }
+
+        function render() {
+          closePopup(false);
+          bodyHost.innerHTML = '';
+          var panel = el('div', 'mf-panel');
+          panel.id = 'mf-panel-' + state.aba;
+          panel.setAttribute('role', 'tabpanel');
+          panel.setAttribute('aria-labelledby', 'mf-tab-' + state.aba);
+          var content;
+          switch (state.aba) {
+            case 0: content = renderFoco(); break;
+            case 1: content = renderPerfis(); break;
+            case 2: content = renderConexoes(); break;
+            case 3: content = renderPrioridade(); break;
+            case 4: content = renderLimitador(); break;
+            case 5: content = renderValvula(); break;
+            case 6: content = renderConfiguracoes(); break;
+            case 7: content = renderNovidades(); break;
+            default: content = renderAjuda(); break;
+          }
+          panel.appendChild(content);
+          bodyHost.appendChild(panel);
+        }
+
+        render();
+        return { setTab: setTab };
       }
     })();
   </script>

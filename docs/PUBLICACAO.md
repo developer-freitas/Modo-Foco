@@ -30,9 +30,8 @@ o código ou depois dele.
 `catalogo-manifesto.json` **não** são gatilho de propósito: é o
 commit que o passo do site faz, e ele não pode criar laço.
 Disparo manual fora da branch principal é recusado pela esteira.
-A esteira Python antiga (`.github/workflows/release.yml`) está
-desarmada, só como histórico: push em `modo_foco.pyw` não publica
-mais nada.
+A esteira Python antiga e o código Python saíram do repositório:
+histórico fica no git, nada de registro morto ocupando a árvore.
 
 ## Arquivos novos que precisam entrar (17)
 
@@ -115,8 +114,8 @@ esteira precisa conseguir commitá-los.
       esteira atualizar: botão do site baixa o executável direto da
       versão mais nova publicada, e o zip leva só o executável
       (licença vai na nota e no rodapé do site, não no zip).
-- [ ] Testes verdes: porteiro da esteira executa Rust e a suíte
-      histórica do Python no Windows; workflow de testes roda
+- [ ] Testes verdes: porteiro da esteira executa Rust e os testes
+      dos scripts de publicação no Windows; workflow de testes roda
       `cargo test` e `cargo check` no alvo Windows.
 
 ## Decisões pendentes do dono

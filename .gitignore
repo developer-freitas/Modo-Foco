@@ -8,8 +8,8 @@ dist/
 *.exe
 *.lnk
 rust/target/
-# Icone gerado do modo_foco.ico.b64 (raiz e crate app) e metadados
-# gerados da esteira Python historica: nunca versionar o gerado.
+# Icone gerado do modo_foco.ico.b64 (raiz e crate app): nunca
+# versionar o gerado.
 modo_foco.ico
 rust/crates/app/resources/modo_foco.ico
 version_info.txt

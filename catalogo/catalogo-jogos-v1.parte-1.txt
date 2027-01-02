@@ -1,4 +1,4 @@
-# modo-foco-catalogo-jogos formato=1 gerado=2027-01-01 jogos=151482 jogos_steam=151462 jogos_ea=20 executaveis_unicos=137625 referencias=156811
+# modo-foco-catalogo-jogos formato=1 gerado=2027-01-02 jogos=151482 jogos_steam=151462 jogos_ea=20 executaveis_unicos=137625 referencias=156811
 0	Battlefield 1	bf1.exe
 0	Battlefield 2042	bf2042.exe
 0	Battlefield 3	bf3.exe

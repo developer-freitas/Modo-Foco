@@ -1,13 +1,13 @@
 {
   "arquivo": "catalogo-jogos-v1.txt",
   "versao_formato": 1,
-  "gerado": "2027-01-01",
+  "gerado": "2027-01-02",
   "jogos": 151482,
   "jogos_steam": 151462,
   "jogos_ea": 20,
   "executaveis_unicos": 137625,
   "referencias_executavel": 156811,
   "bytes": 6752341,
-  "bytes_gzip": 3007809,
-  "sha256": "e4c9bb06e12ef34802f7dea40471bfc5070502e5a0faf3a0ae09bc2ba0aa80d9"
+  "bytes_gzip": 3007811,
+  "sha256": "fc6df8d78613c958459ce947a418d1b8f75136fe306807b55048cd4e28838213"
 }

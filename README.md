@@ -205,15 +205,15 @@ O Modo Foco não coleta, não envia e não vende dado nenhum. Sem conta, sem tel
 
 ## Python x Rust
 
-Medido na mesma máquina, com o mesmo teste geral automatizado: processos descartáveis, foco ativado de verdade, limitador, disco, afinidade e válvula. Números do Rust são da v2.0.0.3, medidos em 2026-12-29.
+Medido na mesma máquina. Executável, memória e CPU em repouso do Rust são da v2.1.0.0, medidos em 2027-01-02: janela aberta em meia tela (960×1020), cinco leituras, memória privada e CPU em porcentagem da CPU inteira. As demais linhas do Rust são da v2.0.0.3, medidas em 2026-12-29 com o teste geral automatizado: processos descartáveis, foco ativado de verdade, limitador, disco, afinidade e válvula.
 
 | | Python v1.14 | Rust v2 |
 |---|---|---|
 | Linguagem | Python 3 + tkinter | Rust, janela nativa Win32 |
-| Executável para baixar | 21,6 MB | 1,6 MB |
+| Executável para baixar | 21,6 MB | 2,7 MB |
 | Peças internas em `%APPDATA%` | Sim, `_internal` com o Python junto | Não, só perfis e configurações |
-| Memória, janela aberta | 50,7 MB | 26,8 MB |
-| CPU em repouso, janela aberta | 0,12% | 0,8% |
+| Memória, janela aberta | 50,7 MB | 7,9 a 8,1 MB (meia tela) |
+| CPU em repouso, janela aberta | 0,12% | 0,1% |
 | CPU do próprio aplicativo durante o foco | 1,05% (média de 3 amostras de 5 s) | Cerca de 1% em 5 s |
 | Limitador, teto de 6,25% por queimador | Média de 8,33% | Média de 5,90% |
 | Teste geral na máquina real | 12 de 14 itens | 14 de 14 itens |

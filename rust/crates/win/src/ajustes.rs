@@ -254,7 +254,7 @@ mod imp {
     use windows::Win32::System::Power::{PowerGetActiveScheme, PowerSetActiveScheme};
     use windows::Win32::System::Registry::{
         RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
-        HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_DWORD, REG_VALUE_TYPE,
+        HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_READ, KEY_SET_VALUE, REG_DWORD, REG_VALUE_TYPE,
     };
     use windows::Win32::System::Threading::{
         GetActiveProcessorCount, GetPriorityClass, GetProcessAffinityMask, SetPriorityClass,
@@ -480,23 +480,23 @@ mod imp {
 
     fn abrir_chave_barra() -> Option<ChaveGuard> {
         let caminho = texto_largo(CHAVE_BARRA);
-        let mut chave = HKEY::default();
-        // SAFETY: `caminho` e UTF-16 com terminador vivo ate a chamada
-        // terminar e `chave` e um HKEY vivo para receber o resultado.
-        let resultado = unsafe {
-            RegOpenKeyExW(
-                HKEY_CURRENT_USER,
-                pcwstr(&caminho),
-                None,
-                KEY_READ | KEY_SET_VALUE,
-                &mut chave,
-            )
-        };
-        if resultado.is_err() || chave.is_invalid() {
-            None
-        } else {
-            Some(ChaveGuard(chave))
+        // Direitos minimos primeiro (ler e escrever valor): pedir
+        // KEY_READ inteiro pode ser recusado por ACL/antivirus
+        // mesmo com escrita liberada, e foi assim que restaurar
+        // falhava com a barra ja certa. KEY_READ fica de reserva.
+        for direitos in [KEY_QUERY_VALUE | KEY_SET_VALUE, KEY_READ | KEY_SET_VALUE] {
+            let mut chave = HKEY::default();
+            // SAFETY: `caminho` e UTF-16 com terminador vivo ate a
+            // chamada terminar e `chave` e um HKEY vivo para
+            // receber o resultado.
+            let resultado = unsafe {
+                RegOpenKeyExW(HKEY_CURRENT_USER, pcwstr(&caminho), None, direitos, &mut chave)
+            };
+            if resultado.is_ok() && !chave.is_invalid() {
+                return Some(ChaveGuard(chave));
+            }
         }
+        None
     }
 
     fn ler_estado_dword(chave: HKEY, nome: &str) -> EstadoValorBarra {
@@ -583,6 +583,38 @@ mod imp {
         };
     }
 
+    /// Executa a acao decidida e confere lendo de volta. Ja no
+    /// estado nao escreve nada (escrever 0 sobre 0 recusado
+    /// prendia a desativacao com a barra ja certa). Escrita ou
+    /// apagamento recusado tenta uma segunda vez e so falha se
+    /// o valor lido continuar diferente do desejado: recusa que
+    /// mesmo assim deixou o valor certo nao e falha.
+    fn executar_acao_barra(chave: HKEY, nome: &str, acao: crate::puro::AcaoBarra) -> bool {
+        use crate::puro::AcaoBarra;
+        let desejado = match acao {
+            AcaoBarra::JaEsta | AcaoBarra::NaoTocar => return true,
+            AcaoBarra::Escrever(v) => EstadoValorBarra::Valor(v),
+            AcaoBarra::Apagar => EstadoValorBarra::Ausente,
+        };
+        for _ in 0..2 {
+            let feito = match acao {
+                AcaoBarra::Escrever(v) => escrever_dword(chave, nome, v),
+                AcaoBarra::Apagar => apagar_valor(chave, nome),
+                _ => unreachable!(),
+            };
+            if ler_estado_dword(chave, nome) == desejado {
+                return true;
+            }
+            if !feito {
+                // Recusa declarada e valor diferente: uma segunda
+                // tentativa cobre recusa passageira; depois disso
+                // quem chama declara, sem prender o foco.
+                continue;
+            }
+        }
+        ler_estado_dword(chave, nome) == desejado
+    }
+
     pub(super) fn barra_tarefas_quieta() -> Option<ValoresBarraTarefas> {
         let chave = abrir_chave_barra()?;
         let leitura = LeituraBarraTarefas {
@@ -590,16 +622,21 @@ mod imp {
             widgets: ler_estado_dword(chave.0, VALOR_WIDGETS),
         };
         // Valor ilegive nao se sobrescreve: sem original legivel
-        // nao ha restauracao honesta depois. Ausente e valor
-        // legivel escrevem 0; o retorno guarda o valor (None =
-        // ausente ou ilegive, e a restauracao antiga so apaga o
-        // 0 que daqui saiu, nunca o ilegive).
-        let escrever = |estado: EstadoValorBarra, nome: &str| match estado {
+        // nao ha restauracao honesta depois. Ja em 0 nao escreve
+        // nada. Ausente e valor legivel escrevem 0 conferido; o
+        // retorno guarda o valor (None = ausente ou ilegive, e a
+        // restauracao antiga so apaga o 0 que daqui saiu, nunca
+        // o ilegive).
+        let quietar = |estado: EstadoValorBarra, nome: &str| match estado {
             EstadoValorBarra::Ilegivel => false,
-            _ => escrever_dword(chave.0, nome, 0),
+            atual => executar_acao_barra(
+                chave.0,
+                nome,
+                crate::puro::acao_barra(atual, EstadoValorBarra::Valor(0)),
+            ),
         };
-        let pesquisa_ok = escrever(leitura.pesquisa, VALOR_PESQUISA);
-        let widgets_ok = escrever(leitura.widgets, VALOR_WIDGETS);
+        let pesquisa_ok = quietar(leitura.pesquisa, VALOR_PESQUISA);
+        let widgets_ok = quietar(leitura.widgets, VALOR_WIDGETS);
         if !pesquisa_ok && !widgets_ok {
             return None;
         }
@@ -617,17 +654,8 @@ mod imp {
     }
 
     fn restaurar_um(chave: HKEY, nome: &str, estado: EstadoValorBarra) -> bool {
-        match estado {
-            EstadoValorBarra::Valor(valor) => escrever_dword(chave, nome, valor),
-            // Nao existia antes: apagar devolve o estado original.
-            // Se ja nao existe, esta como devia.
-            EstadoValorBarra::Ausente => {
-                apagar_valor(chave, nome)
-                    || matches!(ler_estado_dword(chave, nome), EstadoValorBarra::Ausente)
-            }
-            // Ilegive nao se toca: nem apaga, nem sobrescreve.
-            EstadoValorBarra::Ilegivel => true,
-        }
+        let atual = ler_estado_dword(chave, nome);
+        executar_acao_barra(chave, nome, crate::puro::acao_barra(atual, estado))
     }
 
     pub(super) fn restaurar_barra_tarefas_estado(leitura: &LeituraBarraTarefas) -> bool {
@@ -647,13 +675,10 @@ mod imp {
         // API antiga: None mistura ausente com ilegive. So apaga
         // se o atual for o 0 da barra quieta; ilegive ou outro
         // valor fica intocado (antes o ilegive era apagado aqui).
-        let um = |valor: Option<u32>, nome: &str| match valor {
-            Some(v) => escrever_dword(chave.0, nome, v),
-            None => match ler_estado_dword(chave.0, nome) {
-                EstadoValorBarra::Valor(0) => apagar_valor(chave.0, nome),
-                EstadoValorBarra::Ausente => true,
-                _ => true,
-            },
+        // Ja igual nao escreve, igual ao caminho novo.
+        let um = |valor: Option<u32>, nome: &str| {
+            let atual = ler_estado_dword(chave.0, nome);
+            executar_acao_barra(chave.0, nome, crate::puro::acao_barra_antigo(atual, valor))
         };
         let pesquisa_ok = um(valores.pesquisa, VALOR_PESQUISA);
         let widgets_ok = um(valores.widgets, VALOR_WIDGETS);

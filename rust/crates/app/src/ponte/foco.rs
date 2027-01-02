@@ -225,6 +225,12 @@ fn barra_de_json(estado: &Value) -> Option<BarraParaRestaurar> {
     }
 }
 
+/// Aviso exato quando só a barra de tarefas não volta: declara o
+/// que travou e onde conferir, sem prender o foco ativo.
+fn aviso_barra_nao_voltou() -> &'static str {
+    "Foco desativado e o resto voltou, mas o Windows recusou voltar a barra de tarefas (pesquisa e Widgets). Confira em Configurações > Personalização > Barra de tarefas."
+}
+
 impl EstadoPonte {
     pub(crate) fn permitidos_da_ativacao(&self, grupos: &[Grupo]) -> BTreeSet<String> {
         let base: BTreeSet<String> = self
@@ -1017,9 +1023,12 @@ impl EstadoPonte {
             }
             None => true,
         };
-        if !barra_ok {
-            falhas.push("voltar a barra de tarefas".into());
-        }
+        // Barra recusada pelo Windows nao prende a desativacao:
+        // o resto volta, quem fechou relanca e a falha e
+        // declarada no fim, com onde conferir. Prender o foco
+        // ativo repetindo a mesma escrita recusada foi o defeito
+        // da v2.1.0.0 na maquina do dono.
+        let barra_falhou = !barra_ok;
         for (identidade, nivel) in self.prioridades_originais.values() {
             if let Some(classe) = priority_level(nivel) {
                 if let Some(original) = PrioridadeProcesso::de_valor(classe) {
@@ -1039,6 +1048,9 @@ impl EstadoPonte {
             falhas.push("voltar as configurações de antes do perfil ligado".into());
         }
         if !falhas.is_empty() {
+            if barra_falhou {
+                falhas.push("voltar a barra de tarefas".into());
+            }
             let aviso = format!(
                 "Não consegui voltar tudo: {}. O foco continua ativo; tente desativar de novo.",
                 falhas.join(", "));
@@ -1171,7 +1183,13 @@ impl EstadoPonte {
         self.desistidos.clear();
         self.erro_limitador.clear();
         self.enviar_config_trabalhador();
-        self.registrar("Foco desativado: tudo voltou ao normal.");
+        if barra_falhou {
+            let aviso = aviso_barra_nao_voltou().to_string();
+            self.erro_gravacao = Some(aviso.clone());
+            self.registrar(&aviso);
+        } else {
+            self.registrar("Foco desativado: tudo voltou ao normal.");
+        }
         if !relancados_sem_janela.is_empty() {
             self.registrar(&format!(
                 "Reabri {} sem janela, do jeito que estava antes de fechar.",
@@ -1614,6 +1632,23 @@ mod testes_confirmacao {
             _ => panic!("formato antigo tinha que ser antigo"),
         }
         assert!(barra_de_json(&json!({})).is_none());
+        // O caso da v2.1.0.0: antes 0 e 0, restaurar nao pode
+        // prender a desativacao; o aviso declara sem beco.
+        let estado = json!({"taskbar_before": {
+            "SearchboxTaskbarMode": {"estado": "valor", "valor": 0},
+            "TaskbarDa": {"estado": "valor", "valor": 0},
+        }});
+        match barra_de_json(&estado) {
+            Some(BarraParaRestaurar::Estado(lida)) => {
+                assert_eq!(lida.pesquisa, EstadoValorBarra::Valor(0));
+                assert_eq!(lida.widgets, EstadoValorBarra::Valor(0));
+            }
+            _ => panic!("0 e 0 tinha que voltar como estado"),
+        }
+        let aviso = aviso_barra_nao_voltou();
+        assert!(aviso.contains("Foco desativado"), "{aviso}");
+        assert!(aviso.contains("barra de tarefas"), "{aviso}");
+        assert!(!aviso.contains("continua ativo"), "{aviso}");
     }
 
     #[test]

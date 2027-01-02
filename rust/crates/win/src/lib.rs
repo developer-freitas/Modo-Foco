@@ -368,6 +368,51 @@ pub(crate) mod puro {
         necessarios > 0 && devolvidos > 0 && retomar == 0
     }
 
+    /// O que fazer com um valor da barra de tarefas para ele ficar
+    /// no estado desejado. Ja igual nao escreve nada: escrever 0
+    /// sobre 0 foi o que prendeu a desativacao na maquina do dono
+    /// (o Windows/antivirus recusou a escrita e o foco ficou
+    /// ativo tentando de novo para sempre, com a barra ja certa).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum AcaoBarra {
+        JaEsta,
+        Escrever(u32),
+        Apagar,
+        NaoTocar,
+    }
+
+    pub(crate) fn acao_barra(
+        atual: super::EstadoValorBarra,
+        desejado: super::EstadoValorBarra,
+    ) -> AcaoBarra {
+        use super::EstadoValorBarra::*;
+        match desejado {
+            // Ilegivel guardado nunca se toca.
+            Ilegivel => AcaoBarra::NaoTocar,
+            Valor(_) | Ausente if atual == desejado => AcaoBarra::JaEsta,
+            Valor(v) => AcaoBarra::Escrever(v),
+            Ausente => AcaoBarra::Apagar,
+        }
+    }
+
+    /// Formato antigo (None mistura ausente com ilegive): so apaga
+    /// o 0 que a barra quieta escreveu; ausente ja esta, o resto
+    /// nao se toca.
+    pub(crate) fn acao_barra_antigo(
+        atual: super::EstadoValorBarra,
+        guardado: Option<u32>,
+    ) -> AcaoBarra {
+        use super::EstadoValorBarra::*;
+        match guardado {
+            Some(v) => acao_barra(atual, Valor(v)),
+            None => match atual {
+                Valor(0) => AcaoBarra::Apagar,
+                Ausente => AcaoBarra::JaEsta,
+                _ => AcaoBarra::NaoTocar,
+            },
+        }
+    }
+
 
     #[cfg(test)]
     mod testes {
@@ -481,6 +526,30 @@ pub(crate) mod puro {
             assert!(!enum_servicos_valida(4096, 120, 7), "sobrou para retomar");
         }
 
+
+        #[test]
+        fn barra_ja_no_estado_nao_escreve() {
+            use crate::EstadoValorBarra::*;
+            // O caso da maquina do dono: antes 0, quieta 0,
+            // restaurar 0 sobre 0 nao pode escrever nem falhar.
+            assert_eq!(acao_barra(Valor(0), Valor(0)), AcaoBarra::JaEsta);
+            assert_eq!(acao_barra(Ausente, Ausente), AcaoBarra::JaEsta);
+            assert_eq!(acao_barra(Valor(0), Valor(2)), AcaoBarra::Escrever(2));
+            assert_eq!(acao_barra(Ausente, Valor(1)), AcaoBarra::Escrever(1));
+            assert_eq!(acao_barra(Valor(0), Ausente), AcaoBarra::Apagar);
+            assert_eq!(acao_barra(Ilegivel, Ilegivel), AcaoBarra::NaoTocar);
+            assert_eq!(acao_barra(Valor(1), Ilegivel), AcaoBarra::NaoTocar);
+            // Atual ilegive com valor guardado legivel: escreve o
+            // guardado de volta (a quieta, sem guardado, recusa
+            // antes de chegar aqui).
+            assert_eq!(acao_barra(Ilegivel, Valor(0)), AcaoBarra::Escrever(0));
+            // Antigo: None so apaga o 0 da quieta.
+            assert_eq!(acao_barra_antigo(Valor(0), None), AcaoBarra::Apagar);
+            assert_eq!(acao_barra_antigo(Ausente, None), AcaoBarra::JaEsta);
+            assert_eq!(acao_barra_antigo(Valor(2), None), AcaoBarra::NaoTocar);
+            assert_eq!(acao_barra_antigo(Ilegivel, None), AcaoBarra::NaoTocar);
+            assert_eq!(acao_barra_antigo(Valor(2), Some(2)), AcaoBarra::JaEsta);
+        }
 
         #[test]
         fn guid_ida_e_volta() {

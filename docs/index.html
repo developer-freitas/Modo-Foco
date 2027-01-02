@@ -2740,14 +2740,14 @@
               </svg>
             </span>
             <span>
-              <strong class="metric-value">142 vezes</strong>
+              <strong class="metric-value" id="contador-downloads-valor">—</strong>
               <span class="metric-label">já foi baixado</span>
             </span>
           </div>
         </div>
 
         <p class="metrics-note">Medido na v2.1.0.0 em 02/01/2027, janela aberta em meia tela (960×1020) em cinco leituras: memória entre 7,9 e 8,1 MB e CPU em repouso.</p>
-        <p class="metrics-note">O Modo Foco já foi baixado 142 vezes nas releases do GitHub, conferido em 02/01/2027.</p>
+        <p class="metrics-note">O Modo Foco já foi baixado <span id="contador-downloads-texto">—</span>. Downloads únicos por navegador, desde 02/01/2027.</p>
       </div>
     </section>
 
@@ -6239,6 +6239,91 @@
   input.addEventListener('input', function () {
     clearTimeout(timer);
     timer = setTimeout(function () { mostrar(input.value); }, 120);
+  });
+})();
+</script>
+
+
+<script>
+(function () {
+  var valor = document.getElementById('contador-downloads-valor');
+  var texto = document.getElementById('contador-downloads-texto');
+  if (!valor || !texto) return;
+
+  var BASE = 'https://abacus.jasoncameron.dev';
+  var NAMESPACE = 'modo-foco-7a4dc830bb32e3ac';
+  var CHAVE = 'downloads-unicos';
+  var MARCA_CONTADO = 'modoFocoDownloadContado';
+  var MARCA_NAO_CONTAR = 'modoFocoNaoContar';
+
+  function lerMarca(chave) {
+    try { return window.localStorage.getItem(chave) === '1'; } catch (e) { return false; }
+  }
+  function gravarMarca(chave) {
+    try { window.localStorage.setItem(chave, '1'); } catch (e) {}
+  }
+  function apagarMarca(chave) {
+    try { window.localStorage.removeItem(chave); } catch (e) {}
+  }
+
+  try {
+    var params = new URLSearchParams(window.location.search);
+    if (params.get('naocontar') === '1') {
+      gravarMarca(MARCA_NAO_CONTAR);
+      params.delete('naocontar');
+      var busca = params.toString();
+      window.history.replaceState(null, '', window.location.pathname + (busca ? '?' + busca : '') + window.location.hash);
+    }
+  } catch (e) {}
+
+  function mostrar(total) {
+    if (!Number.isInteger(total) || total < 0) return false;
+    var numero = total.toLocaleString('pt-BR');
+    var vezes = total === 1 ? ' vez' : ' vezes';
+    valor.textContent = numero + vezes;
+    texto.textContent = numero + vezes;
+    return true;
+  }
+
+  function pedir(acao) {
+    var controle = window.AbortController ? new AbortController() : null;
+    var timer = controle ? window.setTimeout(function () { controle.abort(); }, 4000) : null;
+    var opcoes = { cache: 'no-store', keepalive: true };
+    if (controle) opcoes.signal = controle.signal;
+    return fetch(BASE + '/' + acao + '/' + NAMESPACE + '/' + CHAVE, opcoes)
+      .then(function (resposta) {
+        if (timer) window.clearTimeout(timer);
+        if (acao === 'get' && resposta.status === 404) return 0;
+        if (!resposta.ok) throw new Error('contador indisponível');
+        return resposta.json();
+      })
+      .then(function (dados) {
+        var total = dados === 0 ? 0 : dados && dados.value;
+        if (!mostrar(total)) throw new Error('contador inválido');
+        return total;
+      })
+      .catch(function (erro) {
+        if (timer) window.clearTimeout(timer);
+        throw erro;
+      });
+  }
+
+  pedir('get').catch(function () {
+    valor.textContent = '—';
+    texto.textContent = '—';
+  });
+
+  document.addEventListener('click', function (ev) {
+    var link = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
+    if (!link) return;
+    var href = link.getAttribute('href') || '';
+    if (!/\/releases\/download\/[^/]+\/ModoFoco\.(exe|zip)(?:[?#]|$)/i.test(href)) return;
+    if (lerMarca(MARCA_NAO_CONTAR) || lerMarca(MARCA_CONTADO)) return;
+
+    gravarMarca(MARCA_CONTADO);
+    pedir('hit').catch(function () {
+      apagarMarca(MARCA_CONTADO);
+    });
   });
 })();
 </script>

@@ -2480,6 +2480,50 @@
       .hero-sim .mf-app-title { font-size: 20px; }
       .hero-sim .mf-foco-top { max-height: 118px; }
     }
+  
+    /* Detalhes do app + busca de jogos */
+    .detalhes-head { margin-bottom: 22px; }
+    .detalhes-head .section-title { margin-bottom: 6px; }
+    .detalhes-head p { margin: 0; color: var(--text-muted); max-width: 640px; }
+    @media (min-width: 860px) {
+      .metrics-card-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+      .metrics-card-5 .metric-item { padding: 28px 12px; gap: 10px; }
+    }
+    .metric-badge {
+      display: inline-block; margin-top: 6px; padding: 1px 7px; border-radius: 999px;
+      border: 1px solid #6d7cff; color: #b9c2ff; font-size: 0.66rem; font-weight: 700;
+      letter-spacing: 0.08em; text-transform: uppercase;
+    }
+    .jogos-section { padding-top: 56px; padding-bottom: 8px; }
+    .jogos-card {
+      border-radius: var(--radius-lg); border: 1px solid var(--border);
+      background: var(--bg-card); box-shadow: inset 0 1px 0 rgba(255,255,255,0.045);
+      padding: 28px;
+    }
+    .jogos-card .section-title { margin-bottom: 8px; }
+    .jogos-intro { margin: 0 0 20px; color: var(--text-muted); max-width: 720px; }
+    .jogos-busca { display: flex; gap: 10px; flex-wrap: wrap; }
+    .jogos-busca input {
+      flex: 1 1 320px; min-height: 52px; padding: 0 18px; border-radius: 14px;
+      border: 1px solid var(--border); background: rgba(255,255,255,0.04);
+      color: var(--text); font-size: 1rem; outline: none;
+    }
+    .jogos-busca input:focus { border-color: #6d7cff; box-shadow: 0 0 0 3px rgba(109,124,255,0.25); }
+    .jogos-status { margin: 14px 2px 0; color: var(--text-muted); font-size: 0.9rem; }
+    .jogos-resultados { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 10px; }
+    .jogos-resultados li {
+      display: flex; justify-content: space-between; gap: 18px; flex-wrap: wrap;
+      padding: 14px 18px; border: 1px solid var(--border); border-radius: 14px;
+      background: rgba(255,255,255,0.03);
+    }
+    .jogos-nome { font-weight: 650; }
+    .jogos-exe { color: #b9c2ff; font-family: ui-monospace, Consolas, monospace; font-size: 0.88rem; word-break: break-all; }
+    .jogos-vazio {
+      margin-top: 16px; padding: 16px 18px; border: 1px dashed var(--border);
+      border-radius: 14px; color: var(--text-muted);
+    }
+    .jogos-vazio strong { color: var(--text); }
+
   </style>
 </head>
 <body>
@@ -2626,10 +2670,15 @@
       </div>
     </section>
 
-    <!-- Faixa de números -->
-    <section class="metrics-section" aria-label="Números medidos">
+    <!-- Detalhes do app -->
+    <section class="metrics-section" aria-label="Detalhes do app">
       <div class="container">
-        <div class="metrics-card">
+        <div class="detalhes-head">
+          <p class="section-kicker">Detalhes do app</p>
+          <h2 class="section-title">Pequeno, leve e <span class="grad-text">medido.</span></h2>
+          <p>Tamanho, consumo e catálogo conferidos na versão atual, sem número de enfeite.</p>
+        </div>
+        <div class="metrics-card metrics-card-5">
           <div class="metric-item">
             <span class="metric-icon" aria-hidden="true">
               <svg width="28" height="28" viewBox="0 0 24 24" fill="none">
@@ -2682,9 +2731,23 @@
               <span class="metric-label">jogos no catálogo</span>
             </span>
           </div>
+
+          <div class="metric-item">
+            <span class="metric-icon" aria-hidden="true">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none">
+                <path d="M12 3v11m0 0 4.5-4.5M12 14 7.5 9.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M4 17v2.5A1.5 1.5 0 0 0 5.5 21h13A1.5 1.5 0 0 0 20 19.5V17" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+              </svg>
+            </span>
+            <span>
+              <strong class="metric-value">142 vezes</strong>
+              <span class="metric-label">já foi baixado</span>
+            </span>
+          </div>
         </div>
 
         <p class="metrics-note">Medido na v2.1.0.0 em 02/01/2027, janela aberta em meia tela (960×1020) em cinco leituras: memória entre 7,9 e 8,1 MB e CPU em repouso.</p>
+        <p class="metrics-note">O Modo Foco já foi baixado 142 vezes nas releases do GitHub, conferido em 02/01/2027.</p>
       </div>
     </section>
 
@@ -2703,6 +2766,24 @@
               <a href="https://portfolio-freitasdev.vercel.app" target="_blank" rel="noopener">Portfólio <span aria-hidden="true">↗</span></a>
             </nav>
           </div>
+        </div>
+      </div>
+    </section>
+
+
+    <!-- Busca de jogos -->
+    <section class="jogos-section" aria-label="Busca de jogos">
+      <div class="container">
+        <div class="jogos-card">
+          <p class="section-kicker">Catálogo de jogos</p>
+          <h2 class="section-title">Seu jogo está na lista?</h2>
+          <p class="jogos-intro">Pesquise pelo nome e veja o executável que o Modo Foco reconhece. Estar na lista significa só isso: o aplicativo reconhece o jogo pelo executável. Quem decide fechar continua sendo você, marcando no perfil.</p>
+          <div class="jogos-busca">
+            <input id="jogos-input" type="search" placeholder="Ex.: Forza Horizon 5" autocomplete="off" aria-label="Pesquisar jogo pelo nome">
+          </div>
+          <p class="jogos-status" id="jogos-status">A lista de jogos só baixa quando você começa a pesquisar, e a pesquisa fica no seu navegador.</p>
+          <ul class="jogos-resultados" id="jogos-resultados"></ul>
+          <div class="jogos-vazio" id="jogos-vazio" hidden></div>
         </div>
       </div>
     </section>
@@ -6070,5 +6151,97 @@
       }
     })();
   </script>
+
+<script>
+(function () {
+  var input = document.getElementById('jogos-input');
+  var status = document.getElementById('jogos-status');
+  var lista = document.getElementById('jogos-resultados');
+  var vazio = document.getElementById('jogos-vazio');
+  if (!input) return;
+  var catalogo = null;
+  var carregando = null;
+  var LIMITE = 20;
+
+  function normalizar(s) {
+    return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  }
+
+  function carregar() {
+    if (catalogo) return Promise.resolve(catalogo);
+    if (carregando) return carregando;
+    status.textContent = 'Carregando a lista de jogos…';
+    carregando = fetch('catalogo/catalogo-lote.txt')
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.text(); })
+      .then(function (texto) {
+        catalogo = [];
+        texto.split('\n').forEach(function (linha) {
+          if (!linha || linha.charAt(0) === '#') return;
+          var partes = linha.split('\t');
+          if (partes.length < 2) return;
+          var nome = partes[1].trim();
+          var exes = (partes[2] || '').split(',').map(function (e) { return e.trim(); }).filter(Boolean);
+          if (nome) catalogo.push({ nome: nome, exes: exes, busca: normalizar(nome) });
+        });
+        return catalogo;
+      })
+      .catch(function () {
+        carregando = null;
+        status.textContent = 'Não consegui carregar a lista de jogos agora. Tente de novo em instantes.';
+        return null;
+      });
+    return carregando;
+  }
+
+  function mostrar(termo) {
+    var q = normalizar(termo);
+    lista.innerHTML = '';
+    vazio.hidden = true;
+    if (q.length < 2) {
+      status.textContent = 'A lista de jogos só baixa quando você começa a pesquisar, e a pesquisa fica no seu navegador.';
+      return;
+    }
+    carregar().then(function (jogos) {
+      if (!jogos) return;
+      if (normalizar(input.value) !== q) return;
+      var achados = jogos.filter(function (j) { return j.busca.indexOf(q) !== -1; });
+      achados.sort(function (a, b) {
+        var ai = a.busca.indexOf(q) === 0 ? 0 : 1;
+        var bi = b.busca.indexOf(q) === 0 ? 0 : 1;
+        return ai - bi || a.nome.localeCompare(b.nome);
+      });
+      if (!achados.length) {
+        status.textContent = 'Nenhum jogo encontrado para “' + termo.trim() + '”.';
+        vazio.innerHTML = '<strong>Jogo não encontrado na lista.</strong> Ele ainda pode aparecer em Desconhecidos no aplicativo, e você pode marcar manualmente se conhecer.';
+        vazio.hidden = false;
+        return;
+      }
+      status.textContent = achados.length === 1
+        ? '1 jogo encontrado.'
+        : achados.length.toLocaleString('pt-BR') + ' jogos encontrados' + (achados.length > LIMITE ? ', mostrando os primeiros ' + LIMITE + '.' : '.');
+      achados.slice(0, LIMITE).forEach(function (j) {
+        var li = document.createElement('li');
+        var nome = document.createElement('span');
+        nome.className = 'jogos-nome';
+        nome.textContent = j.nome;
+        var exe = document.createElement('span');
+        exe.className = 'jogos-exe';
+        exe.textContent = j.exes.length ? j.exes.join(' · ') : 'sem executável registrado';
+        li.appendChild(nome);
+        li.appendChild(exe);
+        lista.appendChild(li);
+      });
+    });
+  }
+
+  var timer = null;
+  input.addEventListener('focus', carregar);
+  input.addEventListener('input', function () {
+    clearTimeout(timer);
+    timer = setTimeout(function () { mostrar(input.value); }, 120);
+  });
+})();
+</script>
+
 </body>
 </html>

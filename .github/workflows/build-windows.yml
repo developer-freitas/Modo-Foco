@@ -1,0 +1,92 @@
+# Build do Modo Foco (Rust) no Windows, sem release.
+# Compila o executavel de TESTE e guarda como artefato para baixar e
+# testar. Nao cria release nem atualiza o site: publicar e o
+# release-rust.yml, com testes como porteiro, e so com comando do
+# dono (push na main dos caminhos de la).
+#
+# O artefato se diz "<versao do Cargo>.0-teste" (ex.: 2.1.0.0-teste),
+# nunca a versao da release: nao se confunde com o publicado e a
+# atualizacao nao oferece ele a si mesmo (a comparacao numerica ve
+# 2.1.0.0; o sufixo so distingue o artefato de teste na tela e nos
+# metadados do arquivo).
+name: Build Windows (Rust)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "rust/**"
+      - "modo_foco.ico.b64"
+      - ".github/workflows/build-windows.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: dtolnay/rust-toolchain@1.85.0
+        with:
+          toolchain: "1.85.0"
+      - name: Gerar e conferir icone a partir do arquivo do repositorio
+        shell: pwsh
+        working-directory: .
+        run: |
+          if (-not (Test-Path modo_foco.ico.b64)) { throw "modo_foco.ico.b64 faltando" }
+          $b64 = (Get-Content modo_foco.ico.b64 -Raw) -replace '\s', ''
+          New-Item -ItemType Directory -Force rust/crates/app/resources | Out-Null
+          [IO.File]::WriteAllBytes("rust/crates/app/resources/modo_foco.ico", [Convert]::FromBase64String($b64))
+          $ico = [IO.File]::ReadAllBytes("rust/crates/app/resources/modo_foco.ico")
+          if ($ico.Length -le 0 -or $ico[0] -ne 0 -or $ico[1] -ne 0 -or $ico[2] -ne 1 -or $ico[3] -ne 0) {
+            throw "icone gerado invalido (tamanho $($ico.Length))"
+          }
+          Write-Host "Icone conferido: $($ico.Length) bytes."
+      - name: Testes
+        run: cargo test --workspace
+      - name: Compilar release de teste
+        shell: pwsh
+        run: |
+          $texto = Get-Content Cargo.toml -Raw
+          if ($texto -notmatch 'version\s*=\s*"(\d+\.\d+\.\d+)"') {
+            throw "version nao encontrada em rust/Cargo.toml"
+          }
+          $env:MODO_FOCO_VERSAO = "$($Matches[1]).0-teste"
+          Write-Host "Versao do artefato de teste: $env:MODO_FOCO_VERSAO"
+          cargo build --release -p modo-foco-app
+          if ($LASTEXITCODE -ne 0) { throw "cargo build falhou" }
+      - name: Conferir VERSIONINFO e icone embutidos
+        shell: pwsh
+        run: |
+          $texto = Get-Content Cargo.toml -Raw
+          if ($texto -notmatch 'version\s*=\s*"(\d+\.\d+\.\d+)"') {
+            throw "version nao encontrada em rust/Cargo.toml"
+          }
+          $esperada = "$($Matches[1]).0-teste"
+          $exe = (Resolve-Path target/release/modo-foco-app.exe).Path
+          $info = (Get-Item $exe).VersionInfo
+          if ($info.FileVersion -ne $esperada -or $info.ProductVersion -ne $esperada) {
+            throw "VERSIONINFO errado: FileVersion=$($info.FileVersion) ProductVersion=$($info.ProductVersion), esperado $esperada (build.rs seguiu sem recurso?)"
+          }
+          if ($info.ProductName -ne "Modo Foco") {
+            throw "VERSIONINFO sem ProductName 'Modo Foco': '$($info.ProductName)'"
+          }
+          Add-Type -AssemblyName System.Drawing
+          $icone = [System.Drawing.Icon]::ExtractAssociatedIcon($exe)
+          if (-not $icone) { throw "executavel sem icone embutido" }
+          Write-Host "VERSIONINFO $esperada e icone embutido conferidos."
+      - name: Renomear para ModoFoco.exe
+        shell: pwsh
+        run: Copy-Item target/release/modo-foco-app.exe ModoFoco.exe
+      - name: Guardar executavel
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: ModoFoco-exe
+          path: rust/ModoFoco.exe
+          if-no-files-found: error

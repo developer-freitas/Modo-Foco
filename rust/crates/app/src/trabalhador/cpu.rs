@@ -2,6 +2,17 @@
 
 use super::*;
 
+/// Limitador ligado por padrão: sem a chave no config, ligado
+/// (igual à ponte). Decisão pura, sem foto de processos — o
+/// teste dela não pode depender de a máquina ser Windows ou
+/// Linux, porque a foto validada só é inválida fora do Windows.
+pub(crate) fn limitador_ligado(config: &serde_json::Value) -> bool {
+    config
+        .get("limitador_cpu_ligado")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true)
+}
+
 impl Trabalhador {
     /// Uso de CPU por pid em % da CPU inteira, igual à coluna CPU
     /// do Gerenciador de Tarefas: delta de segundos de CPU / tempo
@@ -103,10 +114,7 @@ impl Trabalhador {
         };
         let config = cfg.config.clone();
         let permitidos_base = cfg.permitidos.clone();
-        let limitador_ligado = config
-            .get("limitador_cpu_ligado")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true);
+        let limitador_ligado = limitador_ligado(&config);
         // Foto inválida não decide e não toca na medição:
         // cpu_anterior e válvula ficam como estavam, sem contar
         // 0% nem apagar a base do próximo delta.

@@ -1279,6 +1279,32 @@ impl PlanoAtivacao {
 /// verdade, com se tinha janela visível (para relançar ao desativar
 /// com janela só quem tinha janela; sem janela, só o processo).
 pub(crate) fn fechar_grupos(grupos: &[Grupo], processos: &[ProcessoCore]) -> Vec<Fechado> {
+    let foto: fn() -> Option<BTreeSet<u32>> = || {
+        modo_foco_win::listar_processos_validado()
+            .map(|lista| lista.into_iter().map(|p| p.pid).collect::<BTreeSet<u32>>())
+    };
+    fechar_grupos_com_foto(
+        grupos,
+        processos,
+        foto,
+        foto,
+        Duration::from_secs(3),
+        Duration::from_millis(500),
+    )
+}
+
+/// Núcleo de `fechar_grupos` com as fotos injetadas: a foto
+/// validada só é inválida fora do Windows, então teste que
+/// depende dela tem que dizer a foto que quer provar, em vez de
+/// presumir a máquina onde roda.
+fn fechar_grupos_com_foto(
+    grupos: &[Grupo],
+    processos: &[ProcessoCore],
+    foto_donos: impl FnOnce() -> Option<BTreeSet<u32>>,
+    foto_webviews: impl FnOnce() -> Option<BTreeSet<u32>>,
+    espera_donos: Duration,
+    espera_webviews: Duration,
+) -> Vec<Fechado> {
     let mut fechados: Vec<Fechado> = Vec::new();
     let (webviews, donos): (Vec<&Grupo>, Vec<&Grupo>) =
         grupos.iter().partition(|g| g.is_webview);
@@ -1296,13 +1322,12 @@ pub(crate) fn fechar_grupos(grupos: &[Grupo], processos: &[ProcessoCore]) -> Vec
         }
     }
     if !donos.is_empty() {
-        std::thread::sleep(Duration::from_secs(3));
+        std::thread::sleep(espera_donos);
     }
     // Foto inválida depois do fechamento educado: desconhecido,
     // não "fechou". Não encerra ninguém no escuro, não registra
     // fechado, não relança duplicado depois.
-    let foto = modo_foco_win::listar_processos_validado()
-        .map(|lista| lista.into_iter().map(|p| p.pid).collect::<BTreeSet<u32>>());
+    let foto = foto_donos();
     match &foto {
         None => {
             for grupo in &donos {
@@ -1373,12 +1398,11 @@ pub(crate) fn fechar_grupos(grupos: &[Grupo], processos: &[ProcessoCore]) -> Vec
         }
     }
     if !webviews_para_fechar.is_empty() {
-        std::thread::sleep(Duration::from_millis(500));
+        std::thread::sleep(espera_webviews);
         // Foto inválida aqui: só encerra órfã (identidade
         // conferida no handle); com dono, dono já confirmado
         // fechado na foto anterior ou a órfã não tem dono.
-        let vivos = modo_foco_win::listar_processos_validado()
-            .map(|lista| lista.into_iter().map(|p| p.pid).collect::<BTreeSet<u32>>());
+        let vivos = foto_webviews();
         for grupo in &webviews_para_fechar {
             for identidade in &grupo.identidades {
                 let vivo = match &vivos {
@@ -1488,8 +1512,9 @@ mod testes_confirmacao {
         assert!(!fechamento_confirmado(false, false));
         assert!(!fechamento_confirmado(true, true));
         assert!(fechamento_confirmado(true, false));
-        // No Linux a foto validada é inválida: dono vira não
-        // confirmado, nunca "fechou".
+        // Foto inválida injetada: dono vira não confirmado,
+        // nunca "fechou" — no Windows a foto real é válida,
+        // então presumir a máquina provava o contrário lá.
         let grupo = Grupo {
             name: "Discord".to_string(),
             lower: "discord.exe".to_string(),
@@ -1505,7 +1530,14 @@ mod testes_confirmacao {
             orphan: false,
             ..Default::default()
         };
-        let fechados = fechar_grupos(&[grupo, webview], &[]);
+        let fechados = fechar_grupos_com_foto(
+            &[grupo, webview],
+            &[],
+            || None,
+            || None,
+            Duration::ZERO,
+            Duration::ZERO,
+        );
         assert_eq!(fechados.len(), 1);
         assert!(!fechados[0].confirmado, "desconhecido, não fechado");
     }

@@ -791,13 +791,21 @@ mod testes_trabalhador {
         cfg.protegidos_sessao.insert("coisa.exe".to_string());
         assert!(super::vinculos_vigilancia::permitidos_vigilancia(&cfg).contains("coisa.exe"));
         assert!(!super::vinculos_vigilancia::fechar_manual_vigilancia(&cfg).contains("coisa.exe"));
-        // Sem a chave, limitador ligado (igual à ponte): ciclo não
-        // manda "inativo" e para na foto inválida do Linux.
-        let (tx, rx) = std::sync::mpsc::channel();
-        let mut trabalhador = Trabalhador::novo(tx);
-        trabalhador.cfg = Some(cfg);
-        trabalhador.ciclo_cpu();
-        assert!(rx.try_recv().is_err(), "não tratou como desligado");
+        // Sem a chave, limitador ligado (igual à ponte). Decisão
+        // pura: rodar o ciclo aqui dependeria da foto de
+        // processos da máquina — no Windows ela é válida e o
+        // ciclo manda o evento de limitados; fora dele, para na
+        // foto inválida. O padrão é o que se prova, nos dois.
+        assert!(
+            super::cpu::limitador_ligado(&cfg.config),
+            "sem a chave, não tratou como desligado"
+        );
+        assert!(super::cpu::limitador_ligado(
+            &serde_json::json!({"limitador_cpu_ligado": true})
+        ));
+        assert!(!super::cpu::limitador_ligado(
+            &serde_json::json!({"limitador_cpu_ligado": false})
+        ));
     }
 
 }

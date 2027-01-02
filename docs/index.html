@@ -2239,8 +2239,33 @@
       color: #8cc4ff;
     }
 
-    /* Diálogo modal simulado — bloqueia janela atrás */
+    /* Diálogo modal simulado — bloqueia janela atrás.
+       As variáveis da simulação moram em .mf-window, mas o diálogo é
+       montado no body, fora dela: sem redeclarar aqui, a borda e o fundo
+       da caixinha obrigatória caem inválidos e a caixa some. */
     .mf-modal-backdrop {
+      --mf-bg: #0d1117;
+      --mf-surface: #161b22;
+      --mf-surface-2: #20262c;
+      --mf-btn: #21262d;
+      --mf-btn-hover: #30363d;
+      --mf-btn-active: #3a4048;
+      --mf-border: #30363d;
+      --mf-border-strong: #505466;
+      --mf-text: #e6edf3;
+      --mf-text-2: #c9d1d9;
+      --mf-muted: #8b949e;
+      --mf-blue: #1f6feb;
+      --mf-blue-hover: #388bfd;
+      --mf-blue-active: #1a5cc8;
+      --mf-blue-light: #58a6ff;
+      --mf-red: #da3633;
+      --mf-red-hover: #f85149;
+      --mf-red-active: #b62324;
+      --mf-green: #3fb950;
+      --mf-amber: #d29922;
+      --mf-error: #ff9492;
+      --mf-select: #14365e;
       position: fixed;
       inset: 0;
       z-index: 900;
@@ -2367,6 +2392,23 @@
 
     .mf-modal-field-input {
       width: 100%;
+    }
+
+    /* Caixinha obrigatória do diálogo com o mesmo contorno claro das
+       outras caixinhas da simulação, para não ficar apagada no fundo. */
+    .mf-modal .mf-check-box {
+      border-color: #e6edf3;
+      background: #161b22;
+    }
+
+    .mf-modal .mf-check:hover .mf-check-box {
+      border-color: #ffffff;
+    }
+
+    .mf-modal .mf-check-input:checked + .mf-check-box {
+      background: var(--mf-blue);
+      border-color: var(--mf-blue);
+      color: #ffffff;
     }
 
     /* Protótipo: simulação no lugar da foto do topo, nas dimensões da foto (470px, proporção 754x966) */

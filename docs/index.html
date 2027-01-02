@@ -1932,6 +1932,49 @@
       color: #79c0ff;
     }
 
+    /* Selo com explicação do risco (aviso forte): mouse, foco e clique/toque */
+    .mf-badge-wrap {
+      position: relative;
+      display: inline-block;
+      vertical-align: middle;
+    }
+
+    button.mf-badge {
+      appearance: none;
+      font-family: inherit;
+      cursor: help;
+    }
+
+    .mf-badge-tip {
+      position: absolute;
+      left: 0;
+      top: calc(100% + 6px);
+      z-index: 40;
+      width: max-content;
+      max-width: 250px;
+      padding: 7px 9px;
+      border-radius: 6px;
+      border: 1px solid var(--mf-border-strong);
+      background: var(--mf-surface-2);
+      color: var(--mf-text);
+      font-size: 12px;
+      font-weight: 400;
+      line-height: 1.4;
+      white-space: normal;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transform: translateY(-2px);
+      transition: opacity 110ms ease, transform 110ms ease, visibility 110ms;
+    }
+
+    .mf-badge-wrap.is-open .mf-badge-tip {
+      opacity: 1;
+      visibility: visible;
+      transform: translateY(0);
+    }
+
     .mf-disc-children {
       margin: 2px 0 6px 18px;
     }
@@ -3021,7 +3064,7 @@
             webview: false,
             orfa: false,
             aviso_forte: true,
-            risco: 'pode interromper gravação ou transmissão aberta',
+            risco: 'transmissão/gravação: fechar no meio derruba a live ou perde a gravação',
             launcher: false,
             uso_cpu_exemplo: 0.4,
             filhos: []
@@ -3548,6 +3591,7 @@
           });
           return b;
         }
+        makeCheckbox.badgeSeq = 0;
         function makeCheckbox(text, checked, onChange, opts) {
           opts = opts || {};
           var wrap = el('label', 'mf-check' + (opts.travado ? ' is-travado' : '') + (opts.full ? ' mf-check-wrap' : ''));
@@ -3560,7 +3604,59 @@
           var box = el('span', 'mf-check-box');
           box.appendChild(svgCheck());
           var span = el('span', 'mf-check-text', text);
-          if (opts.badgeText) {
+          if (opts.badgeText && opts.badgeTitle) {
+            // Selo explicativo: botão próprio dentro da linha, sem marcar a
+            // caixinha. Abre no mouse, no foco do teclado e no clique/toque
+            // (clique fixa; clicar fora ou de novo fecha). Não re-renderiza,
+            // então a rolagem interna e a da página ficam onde estavam.
+            var badgeWrap = el('span', 'mf-badge-wrap');
+            var badgeBtn = el('button', 'mf-badge ' + (opts.badgeClass || 'mf-badge-risk'), opts.badgeText);
+            badgeBtn.type = 'button';
+            badgeBtn.setAttribute('aria-expanded', 'false');
+            badgeBtn.setAttribute('aria-label', opts.badgeText + ': ' + opts.badgeTitle);
+            var badgeTip = el('span', 'mf-badge-tip', opts.badgeTitle);
+            badgeTip.id = 'mf-badge-tip-' + (++makeCheckbox.badgeSeq);
+            badgeTip.setAttribute('role', 'tooltip');
+            badgeBtn.setAttribute('aria-describedby', badgeTip.id);
+            var estadoSelo = { mouse: false, foco: false, fixo: false };
+            function atualizarSelo() {
+              var aberto = estadoSelo.mouse || estadoSelo.foco || estadoSelo.fixo;
+              badgeWrap.classList.toggle('is-open', aberto);
+              badgeBtn.setAttribute('aria-expanded', aberto ? 'true' : 'false');
+            }
+            badgeWrap.addEventListener('mouseenter', function () { estadoSelo.mouse = true; atualizarSelo(); });
+            badgeWrap.addEventListener('mouseleave', function () { estadoSelo.mouse = false; atualizarSelo(); });
+            badgeBtn.addEventListener('focus', function () { estadoSelo.foco = true; atualizarSelo(); });
+            badgeBtn.addEventListener('blur', function () { estadoSelo.foco = false; atualizarSelo(); });
+            badgeBtn.addEventListener('mousedown', function (ev) { ev.preventDefault(); ev.stopPropagation(); });
+            badgeBtn.addEventListener('click', function (ev) {
+              ev.preventDefault();
+              ev.stopPropagation();
+              estadoSelo.fixo = !estadoSelo.fixo;
+              atualizarSelo();
+            });
+            badgeBtn.addEventListener('keydown', function (ev) {
+              if (ev.key === 'Escape' && estadoSelo.fixo) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                estadoSelo.fixo = false;
+                atualizarSelo();
+              }
+            });
+            document.addEventListener('pointerdown', function fecharFora(ev) {
+              if (!document.body.contains(badgeWrap)) {
+                document.removeEventListener('pointerdown', fecharFora, true);
+                return;
+              }
+              if (estadoSelo.fixo && !badgeWrap.contains(ev.target)) {
+                estadoSelo.fixo = false;
+                atualizarSelo();
+              }
+            }, true);
+            badgeWrap.appendChild(badgeBtn);
+            badgeWrap.appendChild(badgeTip);
+            span.appendChild(badgeWrap);
+          } else if (opts.badgeText) {
             span.appendChild(el('span', 'mf-badge ' + (opts.badgeClass || 'mf-badge-risk'), opts.badgeText));
           }
           wrap.appendChild(input);
@@ -4564,7 +4660,7 @@
                 }
               }
               render();
-            }, { travado: travado, full: true, badgeText: badgeText, badgeClass: 'mf-badge-risk' });
+            }, { travado: travado, full: true, badgeText: badgeText, badgeClass: 'mf-badge-risk', badgeTitle: (!ehDesconhecido && app.aviso_forte) ? app.risco : '' });
             row.appendChild(cbWrap);
             listBox.appendChild(row);
 

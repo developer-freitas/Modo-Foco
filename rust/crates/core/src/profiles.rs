@@ -44,7 +44,16 @@ pub fn linked_levels(data: &Value, focus_profile: &str) -> BTreeMap<String, Stri
     let selected = data.get("selected").and_then(|v| v.as_str()).unwrap_or("");
     let aplicar = |nome: &str, result: &mut BTreeMap<String, String>| {
         if let Some(apps) = data.pointer(&format!("/profiles/{}", nome.replace('~', "~0").replace('/', "~1"))).and_then(|v| v.as_object()) {
-            for (k, v) in apps { if let Some(s) = v.as_str() { result.insert(k.clone(), s.to_string()); } }
+            for (k, v) in apps {
+                // Nível que não existe e chave com caixa/espaço
+                // não reaplicam: valida na fronteira, igual à
+                // migração.
+                if nivel_valido(v) {
+                    if let Some(s) = v.as_str() {
+                        result.insert(k.trim().to_lowercase(), s.to_string());
+                    }
+                }
+            }
         }
     };
     aplicar(selected, &mut result);
@@ -65,5 +74,21 @@ mod tests {
     #[test] fn vinculados() {
         let d = json!({"profiles":{"A":{"chrome.exe":"Normal"},"B":{"chrome.exe":"Alta"}},"links":{"Estudo":["B"]},"selected":"A"});
         assert_eq!(linked_levels(&d, "Estudo")["chrome.exe"], "Alta");
+    }
+}
+
+#[cfg(test)]
+mod tests_auditoria {
+    use super::*;
+    #[test]
+    fn linked_levels_valida_nivel_e_caixa() {
+        let dados = json!({
+            "selected": "Padrao",
+            "profiles": {"Padrao": {"ACS.EXE": "Alta", "chrome.exe": "Turbo"}},
+            "links": {}
+        });
+        let niveis = linked_levels(&dados, "Jogo");
+        assert_eq!(niveis.get("acs.exe").map(|s| s.as_str()), Some("Alta"));
+        assert!(!niveis.contains_key("chrome.exe"), "nível que não existe fora");
     }
 }

@@ -106,39 +106,87 @@ fn desenhar_cabecalho(tela: &mut Tela, escala: f32, largura: i32, ponte: &Estado
     let _ = ponte;
     let x = px(escala, 14);
     let y = px(escala, 10);
-    let _w_titulo = tela.texto(Fonte::Display, "MODO FOCO", x, y, COR_AZUL_CLARO);
     let altura_titulo = tela.altura_linha(Fonte::Display);
-    // Slogan embaixo do titulo: ao lado, ele e a RAM se sobrepunham
-    // na largura padrao da janela.
-    tela.texto(
+    // RAM à direita, presa à metade da largura: em janela
+    // estreita/DPI alto ela recorta, nunca sobrepõe o título.
+    let texto_ram = match ram {
+        Some(ram) => format!(
+            "RAM {:.1} de {:.1} GB  |  disponível {:.1} GB  ({}%)",
+            ram.usado_gb, ram.total_gb, ram.livre_gb, ram.carga_percent
+        ),
+        None => "RAM: ...".to_string(),
+    };
+    let w_ram = tela
+        .medir(Fonte::OnzeNegrito, &texto_ram)
+        .cx
+        .min((largura / 2).max(0));
+    let r_ram = RECT {
+        left: largura - px(escala, 14) - w_ram,
+        top: y + px(escala, 4),
+        right: largura - px(escala, 14),
+        bottom: y + altura_titulo,
+    };
+    tela.texto_limitado(
+        Fonte::Display,
+        "MODO FOCO",
+        RECT {
+            left: x,
+            top: y,
+            right: (r_ram.left - px(escala, 8)).max(x),
+            bottom: y + altura_titulo,
+        },
+        COR_AZUL_CLARO,
+        false,
+    );
+    let altura_slogan = tela.altura_linha(Fonte::Dez);
+    tela.texto_limitado(
         Fonte::Dez,
         "O máximo possível. O mínimo necessário.",
-        x + px(escala, 2),
-        y + altura_titulo - px(escala, 4),
+        RECT {
+            left: x + px(escala, 2),
+            top: y + altura_titulo - px(escala, 4),
+            right: (largura - px(escala, 14)).max(x),
+            bottom: y + altura_titulo + altura_slogan,
+        },
         COR_TEXTO_APAGADO,
+        false,
     );
-    if let Some(ram) = ram {
-        let texto = format!(
-            "RAM {:.1} de {:.1} GB  |  livre {:.1} GB  ({}%)",
-            ram.usado_gb, ram.total_gb, ram.livre_gb, ram.carga_percent
+    // Alinhada à direita: mede e ancora o fim no retângulo.
+    let w_real = tela.medir(Fonte::OnzeNegrito, &texto_ram).cx;
+    if w_real <= w_ram {
+        tela.texto(
+            Fonte::OnzeNegrito,
+            &texto_ram,
+            r_ram.right - w_real,
+            r_ram.top + px(escala, 2),
+            COR_VERDE,
         );
-        let w = tela.medir(Fonte::OnzeNegrito, &texto).cx;
-        tela.texto(Fonte::OnzeNegrito, &texto, largura - px(escala, 14) - w, y + px(escala, 6), COR_VERDE);
     } else {
-        let w = tela.medir(Fonte::OnzeNegrito, "RAM: ...").cx;
-        tela.texto(Fonte::OnzeNegrito, "RAM: ...", largura - px(escala, 14) - w, y + px(escala, 6), COR_VERDE);
+        tela.texto_limitado(Fonte::OnzeNegrito, &texto_ram, r_ram, COR_VERDE, false);
     }
-    let _ = y;
 }
 
-/// Barra das sete abas; devolve os retângulos para o clique.
+/// Barra das abas; devolve os retângulos para o clique.
 fn desenhar_abas(tela: &mut Tela, escala: f32, largura: i32, ativa: usize, ui: &UiEstado) -> Vec<RECT> {
     let topo = px(escala, 68);
     let altura = px(escala, 34);
-    let mut x = px(escala, 10);
+    let inicio = px(escala, 10);
+    let naturais: Vec<i32> = ABAS
+        .iter()
+        .map(|nome| tela.medir(Fonte::NoveNegrito, nome).cx + px(escala, 8))
+        .collect();
+    // 9 abas em largura mínima/DPI alto: encolhem juntas e o
+    // rótulo recorta dentro da aba, sem vazar da janela.
+    let disponivel = (largura - inicio - px(escala, 10)).max(0);
+    let larguras = modo_foco_win::puro_ui::larguras_cabendo(
+        &naturais,
+        disponivel,
+        px(escala, 2),
+    );
+    let mut x = inicio;
     let mut rets = Vec::new();
     for (i, nome) in ABAS.iter().enumerate() {
-        let w = tela.medir(Fonte::NoveNegrito, nome).cx + px(escala, 12);
+        let w = larguras[i];
         let r = retangulo(x, topo, w, altura);
         desenhar_aba(
             tela,
@@ -152,10 +200,8 @@ fn desenhar_abas(tela: &mut Tela, escala: f32, largura: i32, ativa: usize, ui: &
         rets.push(r);
         x += w + px(escala, 2);
     }
-    // Linha fina embaixo das abas, até a largura toda.
     let y = topo + altura - 1;
     tela.linha(0, y, largura, y, COR_BORDA);
-    let _ = ui;
     rets
 }
 
@@ -184,6 +230,14 @@ fn desenhar_layout(tela: &mut Tela, escala: f32, layout: &Layout, estado: &Estad
         tela.recortar(viewport);
         for item in layout.itens.iter().filter(|i| i.regiao == indice) {
             let r = deslocar(item.ret, deslocar_por.0, deslocar_por.1);
+            // Fora do viewport nao desenha (lista grande rolada
+            // nao paga pintura do que ninguem ve).
+            if !modo_foco_win::puro_ui::retangulo_visivel(
+                (r.left, r.top, r.right, r.bottom),
+                (viewport.left, viewport.top, viewport.right, viewport.bottom),
+            ) {
+                continue;
+            }
             desenhar_item(tela, escala, item, r, estado);
         }
         // Caixas de texto nativas: borda ao redor (o controle cobre o miolo).
@@ -192,6 +246,12 @@ fn desenhar_layout(tela: &mut Tela, escala: f32, layout: &Layout, estado: &Estad
                 continue;
             }
             let r = deslocar(*ret, deslocar_por.0, deslocar_por.1);
+            if !modo_foco_win::puro_ui::retangulo_visivel(
+                (r.left, r.top, r.right, r.bottom),
+                (viewport.left, viewport.top, viewport.right, viewport.bottom),
+            ) {
+                continue;
+            }
             let em_foco = foco_em_campo_id(*id_campo);
             tela.arredondado(r, COR_SUPERFICIE, px(escala, RAIO));
             tela.contorno(r, if em_foco { COR_AZUL_CLARO } else { COR_BORDA }, px(escala, RAIO));
@@ -242,10 +302,19 @@ fn desenhar_item(tela: &mut Tela, escala: f32, item: &Item, r: RECT, estado: &Es
         }
         Especie::Caixa { texto, marcado, travado, so_caixa } => {
             // Linha da lista: fundo discreto quando o mouse passa por cima.
-            if estado.hover == Some(item.id.clone()) && !*travado {
+            if estado.hover == Some(item.id.clone()) {
                 tela.arredondado(r, COR_SUPERFICIE, px(escala, RAIO));
             }
             desenhar_caixa(tela, escala, r, texto, *marcado, *travado, *so_caixa, estado.de(&item.id, true));
+        }
+        Especie::PerfilLinha { texto, marcado } => {
+            // Selecionado fica azul, sem mensagem subindo.
+            if *marcado {
+                tela.arredondado(r, COR_SELECAO, px(escala, RAIO));
+            } else if estado.hover == Some(item.id.clone()) {
+                tela.arredondado(r, COR_SUPERFICIE, px(escala, RAIO));
+            }
+            desenhar_caixa(tela, escala, r, texto, *marcado, false, false, estado.de(&item.id, true));
         }
         Especie::Combo { texto, habilitado } => desenhar_combo(
             tela,
@@ -268,6 +337,30 @@ fn desenhar_item(tela: &mut Tela, escala: f32, item: &Item, r: RECT, estado: &Es
 /// Posiciona as caixas de texto nativas conforme o layout e a rolagem.
 impl Janela {
     pub(crate) fn aposentar_campos(&mut self) {
+        // Com cartão aberto, campo nativo some: ele é janela filha
+        // e ficaria por cima do cartão desenhado, roubando clique.
+        if self.cartao.is_some() {
+            let todos: Vec<CampoId> = self.edits.keys().copied().collect();
+            for id in todos {
+                if self.campos_posicionados.get(&id).map(|(_, m)| *m).unwrap_or(false) {
+                    self.campos_posicionados.insert(id, (RECT::default(), false));
+                    if let Some(hwnd) = self.edits.get(&id) {
+                        unsafe {
+                            let _ = SetWindowPos(
+                                *hwnd,
+                                None,
+                                0,
+                                0,
+                                0,
+                                0,
+                                SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW,
+                            );
+                        }
+                    }
+                }
+            }
+            return;
+        }
         let Some(layout) = &self.layout else {
             return;
         };
@@ -292,17 +385,27 @@ impl Janela {
             let mostrar = largura_ret(visivel) > 0 && altura_ret(visivel) > px(self.escala, 8);
             let alvo = if mostrar {
                 // Recuado dos cantos (a borda arredondada aparece
-                // inteira) e centrado na vertical da caixa.
+                // inteira), centrado na vertical da caixa e
+                // recortado à parte visível da região: campo rolado
+                // não vaza sobre o cabeçalho nem rouba o clique dele.
                 let recuo_y = ((altura_ret(r) - px(self.escala, 20)) / 2).max(2);
-                RECT {
-                    left: r.left + 3,
-                    top: r.top + recuo_y,
-                    right: r.right - 3,
-                    bottom: r.bottom - recuo_y,
+                let recortado = crate::exibicao::intersecao_retangulos(
+                    (r.left + 3, r.top + recuo_y, r.right - 3, r.bottom - recuo_y),
+                    (visivel.left, visivel.top, visivel.right, visivel.bottom),
+                );
+                match recortado {
+                    Some((left, top, right, bottom)) => RECT {
+                        left,
+                        top,
+                        right,
+                        bottom,
+                    },
+                    None => RECT::default(),
                 }
             } else {
                 RECT::default()
             };
+            let mostrar = mostrar && largura_ret(alvo) > 0 && altura_ret(alvo) > 0;
             // SetWindowPos despacha mensagens sincronas: so chamar
             // quando posicao/tamanho/visibilidade realmente mudam,
             // nunca a toa dentro da pintura.
@@ -318,11 +421,16 @@ impl Janela {
                         altura_ret(alvo),
                         SWP_NOZORDER | SWP_NOACTIVATE | if mostrar { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW },
                     );
-                    if mostrar {
-                        // Texto um tiquinho abaixo do topo, quase no
-                        // centro da caixa (EM_SETRECT).
-                        let r = RECT { left: 5, top: 0, right: (largura_ret(alvo) - 5).max(6), bottom: altura_ret(alvo) };
-                        SendMessageW(*hwnd, 0x00B3 /* EM_SETRECT */, None, Some(LPARAM(&r as *const RECT as isize)));
+                    if mostrar && !self.foco_em_campo_id(*id) {
+                        // Raiz do numero cortado (2026-12-30): a caixa
+                        // nasce 10x10 com o texto dentro e o Windows
+                        // guarda a rolagem horizontal dessa fase; ao
+                        // crescer para o tamanho real, o texto continua
+                        // rolado para fora. Reposicionou, volta o texto
+                        // para o comeco, sempre a vista, sem clique.
+                        // (EM_SETRECT aqui somava com a margem interna
+                        // e espremia a area do texto: saiu.)
+                        let _ = SendMessageW(*hwnd, EM_SETSEL as u32, Some(WPARAM(0)), Some(LPARAM(0)));
                     }
                 }
             }

@@ -12,17 +12,56 @@ use std::process::Command;
 fn main() {
     let raiz = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let ico = raiz.join("resources").join("modo_foco.ico");
-    if !ico.exists() {
-        if let Ok(texto) = std::fs::read_to_string(raiz.join("../../../modo_foco.ico.b64")) {
-            let limpo: String = texto.chars().filter(|c| !c.is_whitespace()).collect();
-            if let Ok(bytes) = base64_decodificar(&limpo) {
-                let _ = std::fs::create_dir_all(ico.parent().unwrap_or(&raiz));
-                let _ = std::fs::write(&ico, bytes);
+    let b64 = raiz.join("../../../modo_foco.ico.b64");
+    // O .b64 é a fonte do ícone: mudou ele, o build roda de novo
+    // e o .ico é regenerado (antes, .ico existente congelava o
+    // ícone velho para sempre).
+    println!("cargo:rerun-if-changed={}", b64.display());
+    if let Ok(texto) = std::fs::read_to_string(&b64) {
+        let limpo: String = texto.chars().filter(|c| !c.is_whitespace()).collect();
+        match base64_decodificar(&limpo) {
+            Ok(bytes) => {
+                let atual = std::fs::read(&ico).unwrap_or_default();
+                if atual != bytes {
+                    let _ = std::fs::create_dir_all(ico.parent().unwrap_or(&raiz));
+                    // Temporário + rename: queda no meio não deixa
+                    // .ico pela metade.
+                    let temporario = ico.with_extension("ico.tmp");
+                    if std::fs::write(&temporario, &bytes).is_ok()
+                        && std::fs::rename(&temporario, &ico).is_err()
+                    {
+                        let _ = std::fs::remove_file(&temporario);
+                    }
+                }
+            }
+            Err(_) => {
+                println!("cargo:warning=modo_foco.ico.b64 ilegivel; mantendo o icone atual");
             }
         }
     }
-    let rc = raiz.join("resources").join("modo_foco.rc");
-    println!("cargo:rerun-if-changed={}", rc.display());
+    let rc_base = raiz.join("resources").join("modo_foco.rc");
+    println!("cargo:rerun-if-changed={}", rc_base.display());
+    println!("cargo:rerun-if-env-changed=MODO_FOCO_VERSAO");
+    // VERSIONINFO gerado com a versão real desta compilação
+    // (MODO_FOCO_VERSAO do teste ou versão do pacote + .0).
+    let versao = std::env::var("MODO_FOCO_VERSAO").unwrap_or_else(|_| {
+        format!("{}.0", std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".into()))
+    });
+    let mut partes = [0u32; 4];
+    for (i, trecho) in versao.split('.').take(4).enumerate() {
+        partes[i] = trecho.parse().unwrap_or(0);
+    }
+    let rc = PathBuf::from(std::env::var("OUT_DIR").unwrap_or_default()).join("modo_foco_gen.rc");
+    let ico_rc = ico.display().to_string().replace('\\', "\\\\");
+    let conteudo = format!(
+        "1 ICON \"{ico_rc}\"\n1 VERSIONINFO\nFILEVERSION {a},{b},{c},{d}\nPRODUCTVERSION {a},{b},{c},{d}\nFILEOS 0x40004\nFILETYPE 0x1\n{{\n BLOCK \"StringFileInfo\"\n {{\n  BLOCK \"041604B0\"\n  {{\n   VALUE \"CompanyName\", \"Josué Gabriel Freitas da Silva\"\n   VALUE \"FileDescription\", \"Modo Foco\"\n   VALUE \"FileVersion\", \"{versao}\"\n   VALUE \"InternalName\", \"ModoFoco\"\n   VALUE \"OriginalFilename\", \"ModoFoco.exe\"\n   VALUE \"ProductName\", \"Modo Foco\"\n   VALUE \"ProductVersion\", \"{versao}\"\n  }}\n }}\n BLOCK \"VarFileInfo\"\n {{\n  VALUE \"Translation\", 0x0416, 1200\n }}\n}}\n",
+        a = partes[0], b = partes[1], c = partes[2], d = partes[3]
+    );
+    let _ = std::fs::create_dir_all(rc.parent().unwrap_or(&raiz));
+    if std::fs::write(&rc, conteudo).is_err() {
+        println!("cargo:warning=nao consegui gerar o recurso com VERSIONINFO; seguindo sem icone embutido");
+        return;
+    }
     println!("cargo:rerun-if-changed={}", ico.display());
     // O windres/rc.exe e achado pelo PATH: se o PATH mudar, tenta de novo.
     for var in ["PATH", "Path"] {
@@ -42,16 +81,32 @@ fn main() {
         } else {
             "x86_64-w64-mingw32-windres"
         };
-        (nome.to_string(), vec!["-i".to_string(), rc.display().to_string(), "-o".to_string(), alvo.display().to_string(), "-O".to_string(), "coff".to_string()])
+        (nome.to_string(), vec!["--codepage=65001".to_string(), "-i".to_string(), rc.display().to_string(), "-o".to_string(), alvo.display().to_string(), "-O".to_string(), "coff".to_string()])
     } else {
         match rc_exe() {
             Some(caminho) => (
                 caminho.display().to_string(),
-                vec!["/fo".to_string(), alvo.display().to_string(), rc.display().to_string()],
+                vec!["/c".to_string(), "65001".to_string(), "/fo".to_string(), alvo.display().to_string(), rc.display().to_string()],
             ),
             None => {
-                println!("cargo:warning=rc.exe do Windows SDK nao encontrado: icone nao embutido (o aplicativo carrega do arquivo)");
-                return;
+                // Fora do Windows (cargo-xwin): llvm-rc compila o
+                // mesmo .rc. Sem ele, avisa e segue sem icone.
+                match llvm_rc() {
+                    Some(caminho) => (
+                        caminho,
+                        vec![
+                            "/c".to_string(),
+                            "65001".to_string(),
+                            "/fo".to_string(),
+                            alvo.display().to_string(),
+                            rc.display().to_string(),
+                        ],
+                    ),
+                    None => {
+                        println!("cargo:warning=rc.exe/llvm-rc nao encontrado: icone nao embutido (o aplicativo carrega do arquivo)");
+                        return;
+                    }
+                }
             }
         }
     };
@@ -61,6 +116,28 @@ fn main() {
     } else {
         println!("cargo:warning=falhou ao compilar o recurso do icone ({programa}); seguindo sem icone embutido");
     }
+}
+
+/// llvm-rc no PATH ou junto do cargo (~/.cargo/bin), para o
+/// build cruzado com cargo-xwin embutir o icone igual ao Windows.
+fn llvm_rc() -> Option<String> {
+    let mut candidatos = vec![PathBuf::from("llvm-rc")];
+    if let Some(home) = std::env::var_os("HOME") {
+        candidatos.push(PathBuf::from(home).join(".cargo").join("bin").join("llvm-rc"));
+    }
+    if let Some(home) = std::env::var_os("USERPROFILE") {
+        candidatos.push(
+            PathBuf::from(home).join(".cargo").join("bin").join("llvm-rc.exe"),
+        );
+    }
+    candidatos.into_iter().find_map(|c| {
+        Command::new(&c)
+            .arg("--version")
+            .output()
+            .ok()
+            .filter(|o| o.status.success() || !o.stdout.is_empty() || !o.stderr.is_empty())
+            .map(|_| c.display().to_string())
+    })
 }
 
 /// rc.exe do Windows SDK mais novo (x64 ou arm64), pelo registro ou pelas

@@ -9,9 +9,16 @@ Regras que nao podem quebrar de novo:
   opcao, nunca para o zip quando ha executavel: baixar e abrir, sem
   extrair nada. O zip fica como opcao secundaria (data-zip na opcao,
   link discreto no site), so nas versoes que tem zip de verdade;
+- nota corrigida de versao que ja esta no historico substitui a
+  entrada antiga em NOTAS (reexecutar a esteira conserta o resumo);
+- a nota entra no JavaScript escapada como string JSON: barra
+  invertida, aspas e quebra de linha na nota nao quebram a pagina;
+- o atributo hidden do link do zip e idempotente: reexecutar nao
+  empilha "hidden hidden";
 - se seletor, botao, link do zip ou historico nao forem encontrados,
   o script falha alto em vez de publicar site errado calado.
 """
+import json
 import pathlib
 import re
 import sys
@@ -62,8 +69,12 @@ def _normalizar_opcoes(html):
     # (<a class="baixar" id="baixar" href=...>), entao a busca aceita
     # qualquer atributo antes/depois do id. Sem casamento, falha alto:
     # foi assim que o botao ficou preso numa versao antiga sem ninguem ver.
+    # Substituicao por funcao: barra invertida no texto novo nunca e
+    # interpretada como referencia de grupo do re.
+    url_principal = opcoes[0]["url"]
     html, n = re.subn(r'(<a\b[^>]*\bid="baixar"[^>]*\bhref=")[^"]+(")',
-                      r"\g<1>" + opcoes[0]["url"] + r"\g<2>", html, count=1)
+                      lambda m: m.group(1) + url_principal + m.group(2),
+                      html, count=1)
     if not n:
         raise SystemExit("botao de baixar nao encontrado")
     # Link secundario do zip acompanha a mesma versao do botao; sem
@@ -71,15 +82,25 @@ def _normalizar_opcoes(html):
     # para arquivo que nao existe.
     zip_url = opcoes[0].get("zip") or opcoes[0]["url"]
     html, n = re.subn(r'(<a\b[^>]*\bid="baixar-zip"[^>]*\bhref=")[^"]+(")',
-                      r"\g<1>" + zip_url + r"\g<2>", html, count=1)
+                      lambda m: m.group(1) + zip_url + m.group(2),
+                      html, count=1)
     if not n:
         raise SystemExit("link do zip nao encontrado")
-    if opcoes[0].get("zip"):
-        html = re.sub(r'(<a\b[^>]*\bid="baixar-zip"[^>]*?) hidden(>)',
-                      r"\1\2", html, count=1)
-    else:
-        html = re.sub(r'(<a\b[^>]*\bid="baixar-zip"[^>]*?)(>)',
-                      r"\1 hidden\2", html, count=1)
+    # hidden idempotente: tira todos os hidden que reexecucoes
+    # anteriores empilharam na tag e poe no maximo um, so quando a
+    # versao mais nova nao tem zip.
+    tem_zip = bool(opcoes[0].get("zip"))
+
+    def _arrumar_hidden(m):
+        tag = re.sub(r"\s+hidden(?=[\s>])", "", m.group(0))
+        if tem_zip:
+            return tag
+        return tag[:-1] + " hidden>"
+
+    html, n = re.subn(r'<a\b[^>]*\bid="baixar-zip"[^>]*>',
+                      _arrumar_hidden, html, count=1)
+    if not n:
+        raise SystemExit("link do zip nao encontrado")
     return html
 
 
@@ -90,13 +111,24 @@ def atualizar(html, tag, nota):
         opcao = (f'<option data-tag="{tag}" value="{base}.exe" '
                  f'data-zip="{base}.zip">{tag}</option>\n      ')
         html, n = re.subn(r'(<select id="versao"[^>]*>\s*)',
-                          r"\1" + opcao, html, count=1)
+                          lambda m: m.group(1) + opcao, html, count=1)
         if not n:
             raise SystemExit("seletor de versao nao encontrado")
-    if f'"{tag}":' not in html:
-        nota = nota.replace('"', "'").replace("\n", " ").strip()
+    # Nota escapada como string JSON (compativel com JavaScript):
+    # barra invertida, aspas, quebra de linha e controle nao quebram
+    # a pagina nem viram referencia de grupo na substituicao.
+    nota_limpa = " ".join(nota.split())
+    entrada = f"{json.dumps(tag)}: {json.dumps(nota_limpa, ensure_ascii=False)}"
+    padrao_existente = re.compile(
+        re.escape(json.dumps(tag)) + r':\s*"(?:\\.|[^"\\])*"')
+    if padrao_existente.search(html):
+        # Versao ja no historico com nota corrigida: substitui a
+        # entrada, nao mantem o resumo velho calado.
+        html = padrao_existente.sub(lambda m: entrada, html, count=1)
+    else:
         html, n = re.subn(r"(const NOTAS = \{)",
-                          r"\1" + f'"{tag}": "{nota}", ', html, count=1)
+                          lambda m: m.group(1) + entrada + ", ",
+                          html, count=1)
         if not n:
             raise SystemExit("historico NOTAS nao encontrado")
     # Mesmo se a versao ja estava na lista, normaliza ordem, rotulo

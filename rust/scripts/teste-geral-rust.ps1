@@ -1,8 +1,20 @@
 # Teste geral do Modo Foco Rust (v2), externo ao binario, um clique.
 # Sem gancho dentro do produto: dirige o executavel real pelo atalho
 # Ctrl+Alt+F e pela confirmacao, com processos descartaveis.
-# Guarda perfis/configuracoes, aplica combinacao de teste, roda os
-# itens, restaura tudo byte a byte e abre o log com o veredito.
+# Guarda TODOS os arquivos de dados atuais, aplica combinacao de
+# teste, roda os itens, restaura tudo byte a byte e abre o log com
+# o veredito.
+#
+# A lista de conhecidos NAO e copiada aqui: e gerada da fonte do
+# nucleo (rust/crates/core/src/data.rs: CLOSEABLE + AVISO_FORTE +
+# DEPENDENCIES, igual a aplicativos_conhecidos_perfil). Lista velha
+# copiada ja ficou 14 nomes atras do nucleo, e conhecido fora do
+# perfil de teste e aplicativo real que o foco fecharia. Se a fonte
+# nao for achada ou nao conferir, o teste aborta antes de mexer em
+# qualquer arquivo.
+#
+# Uso: .\teste-geral-rust.ps1 [-Executavel C:\caminho\ModoFoco.exe]
+# Sem -Executavel, procura o ModoFoco.exe ao lado deste script.
 param([string]$Executavel = "", [switch]$SemAbrirLog)
 $ErrorActionPreference = "Continue"
 $pastaScript = $PSScriptRoot
@@ -97,10 +109,8 @@ if ((Test-Path -LiteralPath $zipArtefato) -and
 }
 # Localiza o executavel Rust de teste.
 if (-not $Executavel) {
-  foreach ($candidato in @((Join-Path $pastaScript "ModoFoco.exe"),
-      "C:\Jogos\01_Projetos_de_Desenvolvimento\ModoFoco\TesteRust\ModoFoco.exe")) {
-    if (Test-Path -LiteralPath $candidato) { $Executavel = $candidato; break }
-  }
+  $candidato = Join-Path $pastaScript "ModoFoco.exe"
+  if (Test-Path -LiteralPath $candidato) { $Executavel = $candidato }
 }
 Log "Teste geral do Modo Foco Rust - inicio $(Get-Date -Format o)"
 Log "Executavel: $Executavel"
@@ -110,7 +120,13 @@ if (-not $Executavel -or -not (Test-Path -LiteralPath $Executavel)) {
   exit 1
 }
 $dados = Join-Path $env:APPDATA "ModoFoco"
-$arquivos = @("perfis.json","prioridades.json","configuracoes.json","estado.json","icone-oculto.log")
+# Todos os arquivos de dados atuais (ARQUIVOS_DADOS do nucleo, em
+# storage.rs, mais registro de diagnostico e sinal de janela):
+# backup e restauracao byte a byte cobrem a lista inteira, nao so
+# os cinco de antes.
+$arquivos = @("perfis.json","prioridades.json","configuracoes.json",
+  "estado.json","ultima-ativacao.json","catalogo-jogos.txt",
+  "icone-oculto.log","win32-diagnostico.log","mostrar-janela.txt")
 if (Test-Path -LiteralPath (Join-Path $dados "estado.json")) {
   Veredito "precondicao" $false "estado.json existe: foco parece ativo. Desative o foco e rode de novo; nada foi mexido."
   if (-not $SemAbrirLog) { Start-Process notepad.exe $log }
@@ -131,6 +147,72 @@ if (Get-Process -Name "spotify" -ErrorAction SilentlyContinue) {
   if (-not $SemAbrirLog) { Start-Process notepad.exe $log }
   exit 1
 }
+
+# Lista de conhecidos gerada da fonte do nucleo, antes de tocar em
+# qualquer arquivo. Divergencia ou fonte ausente = aborta limpo.
+function NomesDaConstante($texto, $nome, $soPrimeiroDaTupla) {
+  $inicio = $texto.IndexOf("pub const $nome")
+  if ($inicio -lt 0) { return $null }
+  $fim = $texto.IndexOf("];", $inicio)
+  if ($fim -lt 0) { return $null }
+  $trecho = $texto.Substring($inicio, $fim - $inicio)
+  $padrao = if ($soPrimeiroDaTupla) { '\(\s*"([^"]+\.exe)"\s*,' }
+            else { '"([^"]+\.exe)"' }
+  $nomes = @([regex]::Matches($trecho, $padrao) |
+    ForEach-Object { $_.Groups[1].Value.ToLowerInvariant() })
+  return $nomes
+}
+$fonteCore = $null
+foreach ($candidato in @(
+    (Join-Path $pastaScript "..\crates\core\src\data.rs"),
+    (Join-Path $pastaScript "crates\core\src\data.rs"),
+    (Join-Path $pastaScript "rust\crates\core\src\data.rs"))) {
+  if (Test-Path -LiteralPath $candidato) {
+    $fonteCore = (Resolve-Path -LiteralPath $candidato).Path; break
+  }
+}
+if (-not $fonteCore) {
+  Veredito "precondicao" $false "nao achei rust/crates/core/src/data.rs para gerar a lista de conhecidos; abortando sem mexer em nada. Rode o teste de dentro do repositorio."
+  if (-not $SemAbrirLog) { Start-Process notepad.exe $log }
+  exit 1
+}
+$textoCore = Get-Content -LiteralPath $fonteCore -Raw -Encoding UTF8
+$fechaveis = @(NomesDaConstante $textoCore "CLOSEABLE" $false)
+$avisoForte = @(NomesDaConstante $textoCore "AVISO_FORTE" $true)
+$dependencias = @(NomesDaConstante $textoCore "DEPENDENCIES" $false)
+$conhecidos = @($fechaveis + $avisoForte + $dependencias |
+  Sort-Object -Unique)
+if ($fechaveis.Count -lt 50 -or $avisoForte.Count -lt 1 -or
+    $conhecidos -notcontains "spotify.exe") {
+  Veredito "precondicao" $false "lista de conhecidos gerada nao confere (fechaveis $($fechaveis.Count), aviso forte $($avisoForte.Count), total $($conhecidos.Count)); abortando sem mexer em nada."
+  if (-not $SemAbrirLog) { Start-Process notepad.exe $log }
+  exit 1
+}
+Log "Conhecidos gerados de $fonteCore : $($fechaveis.Count) fechaveis + $($avisoForte.Count) aviso forte + $($dependencias.Count) dependencias = $($conhecidos.Count) nomes unicos."
+# Versao atual da fonte, para o assistente nao abrir no meio do teste.
+$versaoAssistente = "2.1.0.0"
+if ($textoCore -match 'None => "([\d.]+)"') { $versaoAssistente = $Matches[1] }
+Log "Versao da fonte para o assistente: $versaoAssistente"
+$permitidos = @($conhecidos | Where-Object { $_ -ne "spotify.exe" })
+# Trava: conhecido rodando fora dos permitidos fecharia de verdade.
+# O perfil de teste permite todo conhecido menos o spotify
+# descartavel (ja conferido acima), entao isto so dispara se a
+# lista gerada e os permitidos divergirem um dia.
+$rodandoFora = @(Get-Process -ErrorAction SilentlyContinue |
+  ForEach-Object { ($_.ProcessName + ".exe").ToLowerInvariant() } |
+  Sort-Object -Unique |
+  Where-Object { ($conhecidos -contains $_) -and ($permitidos -notcontains $_) })
+if ($rodandoFora.Count -gt 0) {
+  Veredito "precondicao" $false "conhecido rodando fora do perfil de teste fecharia de verdade: $($rodandoFora -join ', '). Abortando sem mexer em nada."
+  if (-not $SemAbrirLog) { Start-Process notepad.exe $log }
+  exit 1
+}
+$rodandoPermitidos = @(Get-Process -ErrorAction SilentlyContinue |
+  ForEach-Object { ($_.ProcessName + ".exe").ToLowerInvariant() } |
+  Sort-Object -Unique |
+  Where-Object { $permitidos -contains $_ })
+Log "Conhecidos reais rodando e permitidos no perfil de teste (nao fecham): $($rodandoPermitidos -join ', ')"
+
 $backup = @{}
 foreach ($nome in $arquivos) {
   $caminho = Join-Path $dados $nome
@@ -203,126 +285,9 @@ if ($temResiduo) {
   }
 }
 
-$conhecidos = @(
-  "adobe desktop service.exe",
-  "arduino ide.exe",
-  "bf4.exe",
-  "bf4x86.exe",
-  "bluestacks.exe",
-  "bluestacksservices.exe",
-  "brave.exe",
-  "browser_assistant.exe",
-  "ccxprocess.exe",
-  "chatgpt.exe",
-  "chime.exe",
-  "chrome.exe",
-  "ciscowebexstart.exe",
-  "claude.exe",
-  "code.exe",
-  "codeblocks.exe",
-  "codesys.exe",
-  "codesyscontrol.exe",
-  "codesyscontrolwin.exe",
-  "codex-computer-use-swift.exe",
-  "codex.exe",
-  "copilot.exe",
-  "coresync.exe",
-  "creative cloud.exe",
-  "cursor.exe",
-  "dialpad.exe",
-  "discord.exe",
-  "discordcanary.exe",
-  "discordptb.exe",
-  "docker desktop.exe",
-  "draw.io.exe",
-  "ea app.exe",
-  "eacefsubprocess.exe",
-  "eadesktop.exe",
-  "eclipse.exe",
-  "edge.exe",
-  "element.exe",
-  "epicgameslauncher.exe",
-  "epicwebhelper.exe",
-  "excel.exe",
-  "ferdium.exe",
-  "figma.exe",
-  "figma_agent.exe",
-  "firefox.exe",
-  "fl64.exe",
-  "franz.exe",
-  "gateway.exe",
-  "gatewaysystray.exe",
-  "genshinimpact.exe",
-  "gimp-3.0.exe",
-  "githubdesktop.exe",
-  "gotomeeting.exe",
-  "guilded.exe",
-  "hd-player.exe",
-  "idman.exe",
-  "jitsi meet.exe",
-  "kakaotalk.exe",
-  "keyshot.exe",
-  "leagueclient.exe",
-  "line.exe",
-  "mattermost.exe",
-  "messenger.exe",
-  "modbusdrv.exe",
-  "ms-teams.exe",
-  "msedge.exe",
-  "mumble.exe",
-  "muse.chromehost.exe",
-  "muse.exe",
-  "mvserver.exe",
-  "notion.exe",
-  "obs64.exe",
-  "obsidian.exe",
-  "olk.exe",
-  "onedrive.exe",
-  "opera.exe",
-  "opera_gx.exe",
-  "outlook.exe",
-  "pgadmin4.exe",
-  "photoshop.exe",
-  "pidgin.exe",
-  "postman agent.exe",
-  "postman.exe",
-  "powerpnt.exe",
-  "qbittorrent.exe",
-  "qq.exe",
-  "rambox.exe",
-  "ringcentral.exe",
-  "riotclientservices.exe",
-  "robloxplayerbeta.exe",
-  "rocketchat.exe",
-  "signal.exe",
-  "skype.exe",
-  "slack.exe",
-  "solid edge.exe",
-  "spotify.exe",
-  "steam.exe",
-  "steamwebhelper.exe",
-  "studio64.exe",
-  "teams.exe",
-  "teamspeak.exe",
-  "telegram.exe",
-  "trillian.exe",
-  "ts3client_win32.exe",
-  "ts3client_win64.exe",
-  "unity hub.exe",
-  "viber.exe",
-  "vlc.exe",
-  "webex.exe",
-  "webexhost.exe",
-  "wechat.exe",
-  "whatsapp.exe",
-  "whatsapp.root.exe",
-  "winword.exe",
-  "wire.exe",
-  "zoom.exe",
-  "zulip.exe"
-)
+# $conhecidos e $permitidos nasceram da fonte do nucleo, la em cima,
+# antes do backup. Nada de lista copiada aqui.
 $perfilTeste = "Teste geral Rust (temporario)"
-$permitidos = @($conhecidos | Where-Object { $_ -ne "spotify.exe" })
 
 $temp = Join-Path $env:TEMP ("modo-foco-teste-rust-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $temp | Out-Null
@@ -353,7 +318,7 @@ try {
     ativar_ao_abrir_jogo = $false
     perguntar_atualizacao_aberto = $false
     limitador_ram_mb = 0
-    assistente_versao_apresentada = "2.0.0.0"
+    assistente_versao_apresentada = $versaoAssistente
     nao_perguntar_atalho = $true
   }
   foreach ($chave in $ajustes.Keys) {

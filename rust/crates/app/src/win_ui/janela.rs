@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
-use windows::Win32::UI::HiDpi::{GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem, GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::WindowsAndMessaging::{SetForegroundWindow, SW_RESTORE, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW};
 
 /// Cartão dentro da janela: um de cada vez (assistente ou atalho).
@@ -33,6 +33,23 @@ pub(crate) struct UiEstado {
     pub vinculo_perfil: String,
     pub prioridade_marcados: BTreeMap<String, bool>,
     pub prioridade_niveis: BTreeMap<String, String>,
+    /// 0 padrão, 1 nome A-Z, 2 nome Z-A, 3 RAM maior, 4 RAM menor.
+    pub ordenacao_processos: u8,
+    /// Mesma ordenação, na lista da aba Prioridade.
+    pub ordenacao_prioridade: u8,
+    /// Escolhas da aba Conexões para criar ligação nova.
+    pub conexao_foco: String,
+    pub conexao_cpu: String,
+    pub conexao_configuracao: String,
+    pub conexao_prioridade: String,
+    /// Perfis marcados na aba Perfis: (tipo, nome). Seleção azul.
+    pub perfis_selecionados: BTreeSet<(String, String)>,
+    /// Pastas de perfis recolhidas na aba Perfis.
+    pub grupos_recolhidos: BTreeSet<String>,
+    /// Estado do botão Agrupado/Desagrupado (rótulo no passado).
+    pub agrupado: bool,
+    /// Detalhes abertos na aba Perfis: (tipo, nome).
+    pub detalhes_perfil: Option<(String, String)>,
     pub mouse: POINT,
 }
 
@@ -62,6 +79,8 @@ pub(crate) struct Janela {
     pub(crate) eventos_bandeja: Vec<Receiver<EventoBandeja>>,
     pub(crate) atualizacao_rx: Option<Receiver<Option<AtualizacaoDisponivel>>>,
     pub(crate) atualizacao_disponivel: Option<AtualizacaoDisponivel>,
+    /// Download da atualizacao fora da thread da janela.
+    pub(crate) atualizacao_download_rx: Option<Receiver<Result<(), String>>>,
     pub(crate) atualizacao_abertura: bool,
     pub(crate) ultima_conferencia: f64,
     pub(crate) foco_na_bandeja: bool,
@@ -79,6 +98,8 @@ pub(crate) struct Janela {
     /// Layout em andamento: notificacao sincrona de campo nao reentra.
     pub(crate) em_layout: bool,
     pub(crate) arrastando_rolagem: Option<(RegiaoId, i32, i32)>,
+    /// Resto da roda de alta resolução (frações de passo).
+    pub(crate) roda_resto: i32,
     pub(crate) ticks: u64,
     /// Guarda anti-reentrada: modal (MessageBox/dialogo) despacha
     /// WM_TIMER com o tick externo ainda na pilha; o aninhado retorna.
@@ -90,12 +111,16 @@ pub(crate) struct Janela {
     /// Ativando agora (fechamento educado em andamento): botão esperando.
     pub(crate) ativando: bool,
     /// Fechamento educado rodando fora da janela; conclusao no tick.
-    pub(crate) ativacao_rx: Option<Receiver<(crate::ponte::PlanoAtivacao, Vec<String>)>>,
+    pub(crate) ativacao_rx: Option<Receiver<(crate::ponte::PlanoAtivacao, Vec<crate::ponte::Fechado>)>>,
     /// Larguras das abas medidas (para o clique e o foco de teclado).
     pub(crate) abas_ret: Vec<RECT>,
     pub(crate) topo_pagina: i32,
     pub(crate) cartao_ret: Option<RECT>,
     pub(crate) cartao_botoes: Vec<(Id, RECT)>,
+    /// Aviso de bandeja ausente ja mostrado nesta abertura.
+    pub(crate) avisou_sem_bandeja: bool,
+    pub(crate) timer_ok: bool,
+    pub(crate) ram_assinatura: String,
 }
 
 static mut JANELA_PTR: *mut Janela = std::ptr::null_mut();
@@ -151,11 +176,28 @@ pub(crate) fn executar() -> Result<(), String> {
         RegisterClassW(&classe_janela);
     }
     let titulo = largo(&format!("Modo Foco v{VERSAO}"));
-    let escala_inicial = 1.0;
-    let (largura, altura) = (
-        px(escala_inicial, JANELA_LARGURA) + px(escala_inicial, 16),
-        px(escala_inicial, JANELA_ALTURA) + px(escala_inicial, 39),
-    );
+    // Nasce ja no tamanho certo da escala do monitor: criar em 100%
+    // e deixar o layout se virar numa janela menor que o desenho
+    // deixava tudo apertado ate a pessoa arrastar a borda
+    // (defeito visto em 2026-12-30).
+    let dpi_inicial = unsafe { GetDpiForSystem() }.max(96);
+    let escala_inicial = dpi_inicial as f32 / 96.0;
+    let mut ret_janela = RECT {
+        left: 0,
+        top: 0,
+        right: px(escala_inicial, JANELA_LARGURA),
+        bottom: px(escala_inicial, JANELA_ALTURA),
+    };
+    unsafe {
+        let _ = AdjustWindowRectExForDpi(
+            &mut ret_janela,
+            WS_OVERLAPPEDWINDOW,
+            false,
+            Default::default(),
+            dpi_inicial,
+        );
+    }
+    let (largura, altura) = (largura_ret(ret_janela), altura_ret(ret_janela));
     let hwnd = unsafe {
         CreateWindowExW(
             Default::default(),
@@ -171,7 +213,7 @@ pub(crate) fn executar() -> Result<(), String> {
             Some(instancia),
             None,
         )
-        .map_err(|_| "Não consegui abrir a janela do Modo Foco.".to_string())?
+        .map_err(|_| "Não consegui abrir a janela do Modo Foco. Nada foi fechado; abra de novo.".to_string())?
     };
     // Barra de título escura quando o Windows permite (Win10 1809+/Win11).
     unsafe {
@@ -193,10 +235,20 @@ pub(crate) fn executar() -> Result<(), String> {
             vinculo_perfil: String::new(),
             prioridade_marcados: BTreeMap::new(),
             prioridade_niveis: BTreeMap::new(),
+            ordenacao_processos: 0,
+            ordenacao_prioridade: 0,
+            conexao_foco: String::new(),
+            conexao_cpu: "Não ligar".to_string(),
+            conexao_configuracao: "Não ligar".to_string(),
+            conexao_prioridade: "Não ligar".to_string(),
+            perfis_selecionados: BTreeSet::new(),
+            grupos_recolhidos: BTreeSet::new(),
+            agrupado: false,
+            detalhes_perfil: None,
             mouse: POINT::default(),
         },
         tela: None,
-        escala: 1.0,
+        escala: escala_inicial,
         icone,
         layout: None,
         layout_sujo: true,
@@ -216,6 +268,7 @@ pub(crate) fn executar() -> Result<(), String> {
         eventos_bandeja: Vec::new(),
         atualizacao_rx: None,
         atualizacao_disponivel: None,
+        atualizacao_download_rx: None,
         atualizacao_abertura: false,
         ultima_conferencia: 0.0,
         foco_na_bandeja: foco_ativo,
@@ -229,6 +282,7 @@ pub(crate) fn executar() -> Result<(), String> {
         em_desenho: false,
         em_layout: false,
         arrastando_rolagem: None,
+        roda_resto: 0,
         ticks: 0,
         em_tick: false,
         campos_posicionados: HashMap::new(),
@@ -239,6 +293,9 @@ pub(crate) fn executar() -> Result<(), String> {
         topo_pagina: 0,
         cartao_ret: None,
         cartao_botoes: Vec::new(),
+        avisou_sem_bandeja: false,
+        timer_ok: false,
+        ram_assinatura: String::new(),
     };
     janela.vinculo_perfil_padrao();
     unsafe {
@@ -262,6 +319,10 @@ pub(crate) fn executar() -> Result<(), String> {
     janela.criar_campos();
     diagnostico("abertura", "campos criados");
     janela.atualizar_listas();
+    // Perfil de prioridade ja selecionado mostra suas marcacoes
+    // desde a abertura, sem precisar selecionar de novo o que ja
+    // esta selecionado (defeito visto em 2026-12-30).
+    janela.reiniciar_marcao_prioridade();
     diagnostico("abertura", "listas lidas");
     janela.atualizar_ram();
     janela.atualizar_cpu();
@@ -272,8 +333,11 @@ pub(crate) fn executar() -> Result<(), String> {
     diagnostico("abertura", "layout pronto");
     janela.conferir_atualizacao(true);
     diagnostico("abertura", "mostrando a janela");
+    janela.timer_ok = unsafe { SetTimer(Some(hwnd), TIMER_PRINCIPAL, 250, None) } != 0;
+    if !janela.timer_ok {
+        diagnostico("timer", "SetTimer falhou; tenta de novo ao despertar");
+    }
     unsafe {
-        let _ = SetTimer(Some(hwnd), TIMER_PRINCIPAL, 250, None);
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
     }
@@ -285,8 +349,17 @@ pub(crate) fn executar() -> Result<(), String> {
             let r = GetMessageW(&mut msg, None, 0, 0).0;
             if r == -1 {
                 // Erro: msg nao tem conteudo valido; nunca redespachar.
-                let erro = windows::core::Error::from_win32();
+                // Nao sai calado: com foco ativo, tenta restaurar
+                // tudo antes de fechar e avisa a pessoa.
+                let erro = windows::core::Error::from_thread();
                 diagnostico("GetMessageW erro", &format!("{} ({:?})", erro.code(), erro.message()));
+                if JANELA_PTR.is_null() == false {
+                    let j = &mut *JANELA_PTR;
+                    if j.ponte.foco_ativo {
+                        let _ = j.ponte.encerrar();
+                    }
+                }
+                avisar_erro("O Modo Foco fechou por um erro interno do Windows. Se o foco estava ativo, tentei voltar tudo antes de fechar. Abra de novo para conferir.");
                 break;
             }
             if r == 0 {
@@ -371,6 +444,11 @@ unsafe extern "system" fn procedimento(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
             j.mouse_soltou(x, y);
             return LRESULT(0);
         }
+        WM_RBUTTONDOWN => {
+            let (x, y) = (lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32);
+            j.mouse_direito(x, y);
+            return LRESULT(0);
+        }
         WM_MOUSEWHEEL => {
             // A roda chega em coordenadas da tela: converte para a janela.
             let delta = (wparam.0 >> 16) as i16 as i32;
@@ -385,7 +463,17 @@ unsafe extern "system" fn procedimento(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
             return LRESULT(0);
         }
         WM_KEYDOWN => {
-            j.tecla(wparam.0 as usize);
+            j.tecla(
+                wparam.0 as usize,
+                modo_foco_win::puro_ui::tecla_repetida(lparam.0),
+            );
+            return LRESULT(0);
+        }
+        WM_CAPTURECHANGED => {
+            // Captura perdida: pressionado/arrasto nao ficam presos.
+            j.ui.pressionado = None;
+            j.arrastando_rolagem = None;
+            j.despertar_visual();
             return LRESULT(0);
         }
         WM_COMMAND => {
@@ -408,8 +496,8 @@ unsafe extern "system" fn procedimento(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
             }
         }
         WM_SYSCOMMAND => {
-            if wparam.0 & 0xFFF0 == SC_MINIMIZE {
-                j.minimizar();
+            if wparam.0 & 0xFFF0 == SC_MINIMIZE && j.minimizar() {
+                return LRESULT(0);
             }
         }
         WM_CLOSE => {
@@ -424,7 +512,16 @@ unsafe extern "system" fn procedimento(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
             }
         }
         WM_COMBO_ESCOLHEU => {
-            j.combo_escolheu(lparam.0 as usize);
+            j.combo_escolheu(lparam.0 as isize);
+            return LRESULT(0);
+        }
+        // WM_GETOBJECT: objeto acessível próprio, com os
+        // controles desenhados como filhos (nome/papel/estado).
+        WM_GETOBJECT => {
+            if lparam.0 == -4 {
+                let foto = j.foto_acessivel();
+                return super::acessivel::responder_get_object(hwnd, wparam, foto);
+            }
             return LRESULT(0);
         }
         WM_TIMER => {
@@ -439,24 +536,39 @@ unsafe extern "system" fn procedimento(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
 }
 
 impl Janela {
-    /// Minimizar: fica na barra; vai para os ícones ocultos só se a
-    /// opção das Configurações estiver ligada (igual ao Python).
-    pub(crate) fn minimizar(&mut self) {
+    /// Minimizar: vai para os ícones ocultos só com a opção ligada
+    /// E bandeja viva; sem bandeja, minimizar normal com aviso
+    /// (esconder sem ícone não tem volta). `true` = tratou aqui.
+    pub(crate) fn minimizar(&mut self) -> bool {
         let (minimizar_ocultos, _) = self.ponte.comportamento_janela();
-        if minimizar_ocultos {
+        if modo_foco_win::puro_ui::pode_esconder_para_bandeja(
+            minimizar_ocultos,
+            self.bandeja.is_some(),
+        ) {
             unsafe {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
             }
+            true
+        } else {
+            if minimizar_ocultos && self.bandeja.is_none() {
+                self.avisar_sem_bandeja();
+            }
+            false
         }
     }
 
-    /// Pinta a janela agora (antes de um trabalho que trava a thread).
-    pub(crate) fn pintar_agora(&mut self) {
-        self.despertar();
-        unsafe {
-            let _ = windows::Win32::Graphics::Gdi::UpdateWindow(self.hwnd);
+    pub(crate) fn avisar_sem_bandeja(&mut self) {
+        if self.avisou_sem_bandeja {
+            return;
         }
+        self.avisou_sem_bandeja = true;
+        super::dialogos::mensagem(
+            self.hwnd,
+            "Ícones ocultos",
+            "Não consegui criar o ícone nos ícones ocultos, então a janela não vai se esconder: fechar fecha o Modo Foco e minimizar fica na barra de tarefas.",
+        );
     }
+
 
     pub(crate) fn mostrar(&mut self) {
         unsafe {
@@ -474,6 +586,13 @@ impl Janela {
     /// e pede redesenho. Dentro da pintura/layout, so pede redesenho;
     /// o layout pendente e feito no proximo despertar fora dela.
     pub(crate) fn despertar(&mut self) {
+        if !self.timer_ok {
+            self.timer_ok =
+                unsafe { SetTimer(Some(self.hwnd), TIMER_PRINCIPAL, 250, None) } != 0;
+        }
+        if self.edits.len() < 8 {
+            self.criar_campos();
+        }
         self.layout_sujo = true;
         if !self.em_desenho && !self.em_layout {
             self.relayout();
@@ -534,8 +653,12 @@ impl Janela {
         if !self.layout_sujo || self.em_layout || self.em_desenho {
             return;
         }
+        if self.tela.is_none() {
+            return;
+        }
         self.em_layout = true;
         let Some(tela) = &mut self.tela else {
+            self.em_layout = false;
             return;
         };
         let mut cliente = RECT::default();
@@ -577,18 +700,25 @@ impl Janela {
 
     fn mouse_moveu(&mut self, x: i32, y: i32) {
         self.ui.mouse = POINT { x, y };
-        if let Some((id_regiao, _inicio, offset_inicio)) = self.arrastando_rolagem {
-            // Arrastando o polegar da rolagem.
+        if let Some((id_regiao, inicio_y, offset_inicio)) = self.arrastando_rolagem {
+            // Arrastando o polegar: só o quanto o mouse andou desde
+            // o clique. A posição absoluta fazia a lista pular ao
+            // pegar o polegar fora do centro dele.
             if let Some(layout) = &self.layout {
                 if let Some(regiao) = layout.regioes.iter().find(|r| r.id == id_regiao) {
                     let alt = altura_ret(regiao.viewport);
-                    let faixa = (regiao.altura - alt).max(1);
+                    let faixa = (regiao.altura - alt).max(0);
                     let comprimento = ((alt as f64 * alt as f64 / regiao.altura as f64).round() as i32)
                         .max(px(self.escala, 32))
                         .min(alt);
-                    let base = (alt - comprimento).max(1);
-                    let deslocamento = y - self.topo_pagina - regiao.viewport.top - comprimento / 2;
-                    let novo = (offset_inicio + (deslocamento * faixa / base).max(0)).clamp(0, faixa);
+                    let trilho = (alt - comprimento).max(1);
+                    let novo = crate::exibicao::offset_arrastar_rolagem(
+                        offset_inicio,
+                        y - inicio_y,
+                        faixa,
+                        trilho,
+                        faixa,
+                    );
                     self.definir_offset(id_regiao, novo);
                 }
             }
@@ -603,21 +733,30 @@ impl Janela {
 
     fn mouse_pressionou(&mut self, x: i32, y: i32) {
         self.ui.mouse = POINT { x, y };
-        // Polegar da rolagem?
-        if let Some(id_regiao) = self.polegar_em(x, y) {
+        // Polegar da rolagem? (atrás do cartão, não)
+        if self.cartao.is_none() {
+            if let Some(id_regiao) = self.polegar_em(x, y) {
             if let Some(regiao) = self.layout.as_ref().and_then(|l| l.regioes.iter().find(|r| r.id == id_regiao)) {
                 self.arrastando_rolagem = Some((id_regiao, y, regiao.offset));
             }
-            unsafe {
-                SetCapture(self.hwnd);
+                unsafe {
+                    SetCapture(self.hwnd);
+                }
+                return;
             }
-            return;
         }
         if let Some((id, _)) = self.item_em(x, y) {
-            self.ui.pressionado = Some(id.clone());
-            self.ui.foco = Some(id);
+            if self.item_habilitado(&id) {
+                self.ui.pressionado = Some(id.clone());
+                self.focar(Some(id));
+                // Captura: soltar fora chega aqui e limpa o
+                // pressionado, em vez de ficar preso.
+                unsafe {
+                    SetCapture(self.hwnd);
+                }
+            }
             self.despertar();
-        } else {
+        } else if self.cartao.is_none() {
             self.ui.foco = None;
             self.despertar();
         }
@@ -631,19 +770,83 @@ impl Janela {
             return;
         }
         if let Some(pressionado) = self.ui.pressionado.take() {
-            if let Some((id, _)) = self.item_em(x, y) {
-                if id == pressionado {
-                    self.ativar(&id);
-                }
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+            let solto = self.item_em(x, y).map(|(id, _)| id);
+            if modo_foco_win::puro_ui::clique_completa(
+                Some(&pressionado),
+                solto.as_ref(),
+            ) {
+                self.ativar(&pressionado);
+                self.avisar_estado_item(&pressionado);
             }
             self.despertar();
         }
     }
 
-    /// Alvo sob o mouse: abas, cartão, itens da página (nessa ordem).
+    /// O item está habilitado? Botão/combo desabilitado não clica,
+    /// não recebe Tab e não aciona por teclado.
+    pub(crate) fn item_habilitado(&self, id: &Id) -> bool {
+        let Some(layout) = &self.layout else {
+            return true;
+        };
+        match layout.itens.iter().find(|i| i.id == *id).map(|i| &i.especie) {
+            Some(Especie::Botao { habilitado, .. }) => *habilitado,
+            Some(Especie::Combo { habilitado, .. }) => *habilitado,
+            _ => true,
+        }
+    }
+
+    /// Nome acessível do item focado (tipo + rótulo visível).
+    pub(crate) fn nome_acessivel(&self, id: &Id) -> String {
+        if let Id::Aba(i) = id {
+            return crate::exibicao::nome_acessivel_controle(
+                "aba",
+                ABAS.get(*i).copied().unwrap_or(""),
+                None,
+            );
+        }
+        let Some(layout) = &self.layout else {
+            return String::new();
+        };
+        match layout.itens.iter().find(|i| i.id == *id).map(|i| &i.especie) {
+            Some(Especie::Botao { texto, .. }) => {
+                crate::exibicao::nome_acessivel_controle("botao", texto, None)
+            }
+            Some(Especie::Combo { texto, .. }) => {
+                crate::exibicao::nome_acessivel_controle("combo", texto, None)
+            }
+            Some(Especie::Caixa { texto, marcado, .. }) => {
+                crate::exibicao::nome_acessivel_controle("caixinha", texto, Some(*marcado))
+            }
+            Some(Especie::PerfilLinha { texto, marcado }) => {
+                crate::exibicao::nome_acessivel_controle("caixinha", texto, Some(*marcado))
+            }
+            Some(Especie::Seta { titulo, .. }) => titulo.clone(),
+            Some(Especie::Link { texto }) => {
+                crate::exibicao::nome_acessivel_controle("link", texto, None)
+            }
+            Some(Especie::BotaoSpin { para_cima }) => {
+                if *para_cima {
+                    "Aumentar a espera".to_string()
+                } else {
+                    "Diminuir a espera".to_string()
+                }
+            }
+            _ => String::new(),
+        }
+    }
+
+    /// Alvo sob o mouse: cartão, abas, itens da página (nessa ordem).
+    /// Com cartão aberto, só os botões dele valem: o mouse atrás
+    /// do cartão não aciona aba nem página.
     pub(crate) fn item_em(&self, x: i32, y: i32) -> Option<(Id, RECT)> {
         if let Some((id, r)) = self.cartao_botoes.iter().find(|(_, r)| contem(*r, x, y)) {
             return Some((id.clone(), *r));
+        }
+        if !crate::exibicao::clique_permitido_com_cartao(self.cartao.is_some(), false) {
+            return None;
         }
         for (i, r) in self.abas_ret.iter().enumerate() {
             if contem(*r, x, y) {
@@ -716,7 +919,12 @@ impl Janela {
     }
 
     fn rolar(&mut self, delta: i32, x: i32, y: i32) {
-        let passos = delta / 120;
+        if self.cartao.is_some() {
+            return;
+        }
+        // Roda de alta resolução: frações de passo acumulam.
+        let (passos, resto) = crate::exibicao::acumular_roda(self.roda_resto, delta);
+        self.roda_resto = resto;
         if passos == 0 {
             return;
         }
@@ -749,10 +957,19 @@ impl Janela {
 
     // ---- teclado ----------------------------------------------------
 
-    pub(crate) fn tecla(&mut self, codigo: usize) {
-        // Popup de escolha aberto tem a vez (ele captura o teclado).
-        if self.ui.combo_aberto.is_some() {
+    pub(crate) fn tecla(&mut self, codigo: usize, repetida: bool) {
+        // Segurar Enter/Espaço/Esc não confirma/alterna repetido
+        // (nem atravessa diálogo recém-fechado para a janela).
+        if !modo_foco_win::puro_ui::acao_tecla_aceita(codigo, repetida) {
             return;
+        }
+        // Popup de escolha aberto tem a vez (ele captura o teclado).
+        // Estado velho sem popup de verdade não trava o teclado.
+        if self.ui.combo_aberto.is_some() {
+            if super::combo::aberto() {
+                return;
+            }
+            self.ui.combo_aberto = None;
         }
         if let Some(cartao) = &self.cartao {
             if codigo == VK_ESCAPE {
@@ -768,7 +985,9 @@ impl Janela {
                 let proximo = match codigo {
                     VK_TAB => Some((atual + 1) % ids.len()),
                     VK_RETURN | VK_SPACE => {
-                        self.ativar(&ids[atual].clone());
+                        let id = ids[atual].clone();
+                        self.ativar(&id);
+                        self.avisar_estado_item(&id);
                         None
                     }
                     _ => None,
@@ -784,10 +1003,14 @@ impl Janela {
             VK_TAB => self.mover_foco(),
             VK_RETURN | VK_SPACE => {
                 if let Some(id) = self.ui.foco.clone() {
+                    if !self.item_habilitado(&id) {
+                        return;
+                    }
                     if self.foco_em_campo() {
                         self.ao_sair_campo_da_foco();
                     }
                     self.ativar(&id);
+                    self.avisar_estado_item(&id);
                 }
             }
             VK_ESCAPE => {
@@ -862,7 +1085,16 @@ impl Janela {
     /// Põe o foco de teclado num item; se for caixa de texto, o foco
     /// vai para o controle nativo (com o texto selecionado).
     pub(crate) fn focar(&mut self, id: Option<Id>) {
+        let mudou = self.ui.foco != id;
         self.ui.foco = id.clone();
+        if mudou {
+            if let Some(id_foco) = &id {
+                if !self.nome_acessivel(id_foco).is_empty() {
+                    let filho = self.filho_acessivel_de(id_foco);
+                    super::acessivel::avisar_foco(self.hwnd, filho);
+                }
+            }
+        }
         unsafe {
             if let Some(campo) = id.as_ref().and_then(campo_da_id) {
                 if let Some(hwnd) = self.edits.get(&campo) {
@@ -883,7 +1115,14 @@ impl Janela {
             // Itens e caixas de texto na ordem de leitura (região, depois y).
             let mut posicoes: Vec<(usize, i32, Id)> = Vec::new();
             for item in &layout.itens {
-                if item.id != Id::Nenhum && focavel(&item.id) {
+                // Desabilitado não recebe Tab (antes recebia, sem
+                // anel de foco visível e acionando pelo Enter).
+                let habilitado = match &item.especie {
+                    Especie::Botao { habilitado, .. } => *habilitado,
+                    Especie::Combo { habilitado, .. } => *habilitado,
+                    _ => true,
+                };
+                if item.id != Id::Nenhum && focavel(&item.id) && habilitado {
                     posicoes.push((item.regiao, item.ret.top, item.id.clone()));
                 }
             }
@@ -900,32 +1139,83 @@ impl Janela {
         ordem
     }
 
-    /// Rola a página para o item com foco de teclado aparecer.
+    /// Rola até o item com foco de teclado aparecer inteiro:
+    /// primeiro dentro da região dele, depois a página até a
+    /// região. Antes, item fora da parte visível recebia Tab
+    /// invisível.
     fn trazer_foco_na_tela(&mut self) {
         let Some(id) = self.ui.foco.clone() else {
             return;
         };
-        let Some(layout) = &self.layout else {
-            return;
+        // Retângulo e região do item (ou do campo de texto).
+        let (ret, indice_regiao) = {
+            let Some(layout) = &self.layout else {
+                return;
+            };
+            if let Some(item) = layout.itens.iter().find(|i| i.id == id) {
+                (item.ret, item.regiao)
+            } else if let Some((_, ret, regiao)) = layout
+                .campos
+                .iter()
+                .find(|(campo, _, _)| campo.id() == id)
+            {
+                (*ret, *regiao)
+            } else {
+                return;
+            }
         };
-        let Some(item) = layout.itens.iter().find(|i| i.id == id) else {
-            return;
+        let (regiao_id, regiao_viewport, regiao_altura, regiao_offset, regiao_fixa) = {
+            let Some(layout) = &self.layout else {
+                return;
+            };
+            let Some(regiao) = layout.regioes.get(indice_regiao) else {
+                return;
+            };
+            (
+                regiao.id,
+                regiao.viewport,
+                regiao.altura,
+                regiao.offset,
+                regiao.fixa,
+            )
         };
-        let Some(regiao) = layout.regioes.get(item.regiao) else {
-            return;
-        };
-        if regiao.fixa || regiao.id == layout.regioes[0].id {
+        let altura_visivel = altura_ret(regiao_viewport);
+        let maximo = (regiao_altura - altura_visivel).max(0);
+        let novo = crate::exibicao::offset_para_mostrar(
+            regiao_offset,
+            ret.top,
+            ret.bottom,
+            altura_visivel,
+            maximo,
+        );
+        if novo != regiao_offset {
+            self.definir_offset(regiao_id, novo);
+        }
+        if indice_regiao == 0 || regiao_fixa {
             return;
         }
-        // Região interna: rola a página até o viewport da caixa.
-        let pagina = &layout.regioes[0];
-        let topo_tela = regiao.viewport.top - pagina.offset;
-        let base_tela = regiao.viewport.bottom - pagina.offset;
-        let alt = altura_ret(pagina.viewport);
-        if topo_tela < 0 {
-            self.definir_offset(pagina.id, regiao.viewport.top);
-        } else if base_tela > alt {
-            self.definir_offset(pagina.id, regiao.viewport.bottom - alt);
+        // Região interna: rola a página até o viewport dela.
+        let (pagina_id, pagina_altura, pagina_offset, pagina_visivel) = {
+            let Some(layout) = &self.layout else {
+                return;
+            };
+            let pagina = &layout.regioes[0];
+            (
+                pagina.id,
+                pagina.altura,
+                pagina.offset,
+                altura_ret(pagina.viewport),
+            )
+        };
+        let novo = crate::exibicao::offset_para_mostrar(
+            pagina_offset,
+            regiao_viewport.top,
+            regiao_viewport.bottom,
+            pagina_visivel,
+            (pagina_altura - pagina_visivel).max(0),
+        );
+        if novo != pagina_offset {
+            self.definir_offset(pagina_id, novo);
         }
     }
 
@@ -944,6 +1234,8 @@ pub(crate) fn focavel(id: &Id) -> bool {
 pub(crate) fn campo_da_id(id: &Id) -> Option<CampoId> {
     Some(match id {
         Id::VinculoNome => CampoId::VinculoNome,
+        Id::PesquisaProcessos => CampoId::PesquisaProcessos,
+        Id::PesquisaPrioridade => CampoId::PesquisaPrioridade,
         Id::CpuPersonalizado => CampoId::CpuPersonalizado,
         Id::CpuEspera => CampoId::CpuEspera,
         Id::ValvulaLimite => CampoId::ValvulaLimite,
@@ -974,13 +1266,12 @@ fn ret_polegar(regiao: &Regiao, viewport: RECT, escala: f32) -> Option<RECT> {
 
 /// Foto vazia para antes da primeira leitura dos processos.
 static FOTO_VAZIA: crate::ponte::FotoLista = crate::ponte::FotoLista {
-    processos: Vec::new(),
-    meu_pid: 0,
-    pai_pid: 0,
     linhas: Vec::new(),
+    linhas_prioridade: Vec::new(),
     oculto_mb: 0.0,
     total_mb: 0.0,
     livre_mb: 0.0,
+    desempenho: String::new(),
 };
 
 pub(crate) const VK_SHIFT: usize = 0x10;
@@ -993,3 +1284,131 @@ impl Janela {
 }
 
 // Desenho, campos e tick estão em desenhar.rs/acoes.rs; aqui só a casca.
+
+impl Janela {
+    /// Foto acessível: abas + controles focáveis da página (campo
+    /// nativo fica de fora, ele já é acessível sozinho) + botões
+    /// do cartão. Ordem estável: o child-id do NotifyWinEvent é
+    /// o mesmo índice nesta foto.
+    pub(crate) fn foto_acessivel(&self) -> super::acessivel::FotoAcessivel {
+        use super::acessivel::*;
+        let mut origem = POINT::default();
+        unsafe {
+            let _ = windows::Win32::Graphics::Gdi::ClientToScreen(self.hwnd, &mut origem);
+        }
+        let na_tela = |r: RECT| deslocar(r, origem.x, origem.y);
+        let mut filhos: Vec<FilhoAcessivel> = Vec::new();
+        for (i, nome) in ABAS.iter().enumerate() {
+            let ret = self.abas_ret.get(i).copied().unwrap_or_default();
+            filhos.push(FilhoAcessivel {
+                nome: crate::exibicao::nome_acessivel_controle("aba", nome, None),
+                papel: PAPEL_ABA,
+                estado: ESTADO_FOCAVEL
+                    | if i == self.aba { ESTADO_SELECIONADO } else { 0 },
+                ret: na_tela(ret),
+                focado: self.ui.foco == Some(Id::Aba(i)),
+            });
+        }
+        if let Some(layout) = &self.layout {
+            for id in self.ordem_foco() {
+                if matches!(id, Id::Aba(_)) || campo_da_id(&id).is_some() {
+                    continue;
+                }
+                let Some(item) = layout.itens.iter().find(|i| i.id == id) else {
+                    continue;
+                };
+                let Some(regiao) = layout.regioes.get(item.regiao) else {
+                    continue;
+                };
+                let viewport = self.viewport_tela(regiao);
+                let ret = deslocar(
+                    item.ret,
+                    viewport.left,
+                    viewport.top - regiao.offset,
+                );
+                let (papel, estado) = match &item.especie {
+                    Especie::Botao { habilitado, .. } => (
+                        PAPEL_BOTAO,
+                        ESTADO_FOCAVEL
+                            | if *habilitado { 0 } else { ESTADO_DESABILITADO },
+                    ),
+                    Especie::Caixa { marcado, .. } | Especie::PerfilLinha { marcado, .. } => (
+                        PAPEL_CAIXINHA,
+                        ESTADO_FOCAVEL | if *marcado { ESTADO_MARCADO } else { 0 },
+                    ),
+                    Especie::Combo { habilitado, .. } => (
+                        PAPEL_COMBO,
+                        ESTADO_FOCAVEL
+                            | if *habilitado { 0 } else { ESTADO_DESABILITADO },
+                    ),
+                    Especie::Seta { aberta, .. } => (
+                        PAPEL_BOTAO,
+                        ESTADO_FOCAVEL
+                            | if *aberta {
+                                ESTADO_EXPANDIDO
+                            } else {
+                                ESTADO_RECOLHIDO
+                            },
+                    ),
+                    Especie::Link { .. } => (PAPEL_LINK, ESTADO_FOCAVEL),
+                    Especie::Ligacao { marcado, .. } => (
+                        PAPEL_CAIXINHA,
+                        ESTADO_FOCAVEL | if *marcado { ESTADO_MARCADO } else { 0 },
+                    ),
+                    _ => (PAPEL_BOTAO, ESTADO_FOCAVEL),
+                };
+                filhos.push(FilhoAcessivel {
+                    nome: self.nome_acessivel(&id),
+                    papel,
+                    estado,
+                    ret: na_tela(ret),
+                    focado: self.ui.foco.as_ref() == Some(&id),
+                });
+            }
+        }
+        for (id, ret) in &self.cartao_botoes {
+            filhos.push(FilhoAcessivel {
+                nome: self.nome_acessivel(id),
+                papel: PAPEL_BOTAO,
+                estado: ESTADO_FOCAVEL,
+                ret: na_tela(*ret),
+                focado: self.ui.foco.as_ref() == Some(id),
+            });
+        }
+        super::acessivel::FotoAcessivel {
+            nome: format!("Modo Foco v{VERSAO}"),
+            filhos,
+        }
+    }
+
+    /// Child-id (1-based) do item na foto acessível; 0 = janela.
+    pub(crate) fn filho_acessivel_de(&self, id: &Id) -> i32 {
+        if let Id::Aba(i) = id {
+            return *i as i32 + 1;
+        }
+        let mut posicao = ABAS.len() as i32;
+        for outro in self.ordem_foco() {
+            if matches!(outro, Id::Aba(_)) || campo_da_id(&outro).is_some() {
+                continue;
+            }
+            posicao += 1;
+            if outro == *id {
+                return posicao;
+            }
+        }
+        for (outro, _) in &self.cartao_botoes {
+            posicao += 1;
+            if outro == id {
+                return posicao;
+            }
+        }
+        0
+    }
+
+    pub(crate) fn avisar_estado_item(&self, id: &Id) {
+        let filho = self.filho_acessivel_de(id);
+        if filho > 0 {
+            super::acessivel::avisar_estado(self.hwnd, filho);
+        }
+    }
+}

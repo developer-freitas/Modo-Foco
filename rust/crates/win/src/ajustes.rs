@@ -4,7 +4,7 @@
 //! `prioridade_disco_atual`/`definir_prioridade_disco`, `set_priority`,
 //! `taskbar_quiet` e `power_scheme`/`set_power_scheme` do Python.
 
-use crate::{PrioridadeProcesso, ValoresBarraTarefas};
+use crate::{LeituraBarraTarefas, PrioridadeProcesso, ValoresBarraTarefas};
 
 /// Mascara de afinidade atual do processo (bit por processador logico),
 /// ou `None` se nao der para ler.
@@ -34,6 +34,26 @@ pub fn definir_afinidade(pid: u32, mascara: usize) -> bool {
     }
 }
 
+/// `definir_afinidade` só se o pid ainda for o processo
+/// esperado, conferindo no mesmo handle.
+pub fn definir_afinidade_identidade(
+    pid: u32,
+    mascara: usize,
+    lower: &str,
+    caminho: &str,
+    criado_em: Option<u64>,
+) -> bool {
+    #[cfg(windows)]
+    {
+        imp::definir_afinidade_identidade(pid, mascara, lower, caminho, criado_em)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (pid, mascara, lower, caminho, criado_em);
+        false
+    }
+}
+
 /// Prioridade de disco atual (0 muito baixa, 1 baixa, 2 normal), lida
 /// pela classe 33 do `NtQueryInformationProcess`. `None` se nao der para
 /// ler; guarde o valor antes de baixar para restaurar depois.
@@ -50,8 +70,9 @@ pub fn prioridade_disco_atual(pid: u32) -> Option<i32> {
 }
 
 /// Define a prioridade de disco (classe 33 do `NtSetInformationProcess`;
-/// baixa = [`crate::PRIORIDADE_DISCO_BAIXA`]). Valor fora de 0..=2 e
-/// recusado sem chamar o Windows.
+/// baixa = [`crate::PRIORIDADE_DISCO_BAIXA`]). Aceita 0..=4 para
+/// restaurar o original lido (alta 3 / critica 4 inclusive); fora
+/// disso e recusado sem chamar o Windows.
 pub fn definir_prioridade_disco(pid: u32, valor: i32) -> bool {
     #[cfg(windows)]
     {
@@ -60,6 +81,26 @@ pub fn definir_prioridade_disco(pid: u32, valor: i32) -> bool {
     #[cfg(not(windows))]
     {
         let _ = (pid, valor);
+        false
+    }
+}
+
+/// `definir_prioridade_disco` só se o pid ainda for o processo
+/// esperado, conferindo no mesmo handle.
+pub fn definir_prioridade_disco_identidade(
+    pid: u32,
+    valor: i32,
+    lower: &str,
+    caminho: &str,
+    criado_em: Option<u64>,
+) -> bool {
+    #[cfg(windows)]
+    {
+        imp::definir_prioridade_disco_identidade(pid, valor, lower, caminho, criado_em)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (pid, valor, lower, caminho, criado_em);
         false
     }
 }
@@ -92,11 +133,44 @@ pub fn definir_prioridade_processo(pid: u32, prioridade: PrioridadeProcesso) -> 
     }
 }
 
+/// `definir_prioridade_processo` só se o pid ainda for o
+/// processo esperado, conferindo no mesmo handle.
+pub fn definir_prioridade_processo_identidade(
+    pid: u32,
+    prioridade: PrioridadeProcesso,
+    lower: &str,
+    caminho: &str,
+    criado_em: Option<u64>,
+) -> bool {
+    #[cfg(windows)]
+    {
+        imp::definir_prioridade_processo_identidade(pid, prioridade, lower, caminho, criado_em)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (pid, prioridade, lower, caminho, criado_em);
+        false
+    }
+}
+
 /// Barra de tarefas quieta: desliga a caixa de pesquisa e os Widgets
 /// (eles chamam o Edge de volta durante o foco) e devolve os valores
 /// antigos para [`restaurar_barra_tarefas`]. `None` se o registro nao
 /// puder ser aberto/escrito; nesse caso nada foi guardado e quem chama
 /// nao deve tentar restaurar.
+/// Le os valores atuais sem mexer: `None` se a chave nao abre;
+/// por valor, ausente e ilegive sao estados diferentes.
+pub fn ler_barra_tarefas() -> Option<LeituraBarraTarefas> {
+    #[cfg(windows)]
+    {
+        imp::ler_barra_tarefas()
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 pub fn barra_tarefas_quieta() -> Option<ValoresBarraTarefas> {
     #[cfg(windows)]
     {
@@ -111,6 +185,10 @@ pub fn barra_tarefas_quieta() -> Option<ValoresBarraTarefas> {
 /// Devolve pesquisa e Widgets exatamente como estavam: valor guardado
 /// volta ao registro e valor que nao existia e apagado de novo.
 /// `false` se o registro nao puder ser aberto/escrito.
+///
+/// `None` aqui e ambiguo (ausente ou ilegive na leitura antiga):
+/// por seguranca, so apaga se o valor atual for exatamente o 0 que
+/// a barra quieta escreveu; valor ilegive ou diferente nao se toca.
 pub fn restaurar_barra_tarefas(valores: &ValoresBarraTarefas) -> bool {
     #[cfg(windows)]
     {
@@ -119,6 +197,22 @@ pub fn restaurar_barra_tarefas(valores: &ValoresBarraTarefas) -> bool {
     #[cfg(not(windows))]
     {
         let _ = valores;
+        false
+    }
+}
+
+/// Restaura a partir da leitura com estado ([`ler_barra_tarefas`]):
+/// ausente apaga o que a barra quieta escreveu, valor volta, e
+/// ilegive nao se toca (nem apaga, nem sobrescreve). E o caminho
+/// que carrega o estado da leitura ate a restauracao.
+pub fn restaurar_barra_tarefas_estado(leitura: &LeituraBarraTarefas) -> bool {
+    #[cfg(windows)]
+    {
+        imp::restaurar_barra_tarefas_estado(leitura)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = leitura;
         false
     }
 }
@@ -163,8 +257,9 @@ mod imp {
         HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_DWORD, REG_VALUE_TYPE,
     };
     use windows::Win32::System::Threading::{
-        GetPriorityClass, GetProcessAffinityMask, SetPriorityClass, SetProcessAffinityMask,
-        PROCESS_CREATION_FLAGS, PROCESS_SET_INFORMATION,
+        GetActiveProcessorCount, GetPriorityClass, GetProcessAffinityMask, SetPriorityClass,
+        SetProcessAffinityMask, ALL_PROCESSOR_GROUPS, PROCESS_CREATION_FLAGS,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         SendMessageTimeoutW, HWND_BROADCAST, SMTO_NORMAL, WM_SETTINGCHANGE,
@@ -176,9 +271,21 @@ mod imp {
         CLASSE_PRIORIDADE_DISCO,
     };
     use crate::puro::{guid_de_texto, guid_para_texto};
-    use crate::{PrioridadeProcesso, ValoresBarraTarefas};
+    use crate::{EstadoValorBarra, LeituraBarraTarefas, PrioridadeProcesso, ValoresBarraTarefas};
+
+    /// Acima de 64 processadores logicos a mascara de um `usize`
+    /// so enxerga um grupo: ler/aplicar prenderia o processo no
+    /// grupo errado. Sem afinidade nessa maquina, sem fingir.
+    fn mascara_suportada() -> bool {
+        // SAFETY: sem ponteiros; ALL_PROCESSOR_GROUPS soma os grupos.
+        let logicos = unsafe { GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) };
+        crate::puro::mascara_afinidade_suportada(logicos)
+    }
 
     pub(super) fn afinidade_atual(pid: u32) -> Option<usize> {
+        if !mascara_suportada() {
+            return None;
+        }
         let handle = abrir_processo_query(pid)?;
         let mut processo: usize = 0;
         let mut sistema: usize = 0;
@@ -193,16 +300,55 @@ mod imp {
     }
 
     pub(super) fn definir_afinidade(pid: u32, mascara: usize) -> bool {
-        if mascara == 0 {
+        definir_afinidade_inner(pid, mascara, None)
+    }
+
+    pub(super) fn definir_afinidade_identidade(
+        pid: u32,
+        mascara: usize,
+        lower: &str,
+        caminho: &str,
+        criado_em: Option<u64>,
+    ) -> bool {
+        definir_afinidade_inner(pid, mascara, Some((lower, caminho, criado_em)))
+    }
+
+    fn definir_afinidade_inner(
+        pid: u32,
+        mascara: usize,
+        identidade: Option<(&str, &str, Option<u64>)>,
+    ) -> bool {
+        if mascara == 0 || !mascara_suportada() {
             return false;
         }
-        let Some(handle) = abrir_processo(pid, PROCESS_SET_INFORMATION) else {
+        let Some(handle) = abrir_processo(
+            pid,
+            PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION,
+        ) else {
             return false;
         };
+        if let Some((lower, caminho, criado_em)) = identidade {
+            if !crate::processos::imp::conferir_no_handle(
+                handle.get(),
+                lower,
+                caminho,
+                criado_em,
+            ) {
+                return false;
+            }
+        }
+        // Mascara com processador fora da mascara do sistema:
+        // recusar em vez de deixar o Windows prender torto.
+        let (mut atual, mut sistema) = (0usize, 0usize);
+        // SAFETY: mascaras vivas; handle de consulta do processo.
+        if unsafe { GetProcessAffinityMask(handle.get(), &mut atual, &mut sistema) }.is_err()
+            || sistema == 0
+            || mascara & !sistema != 0
+        {
+            return false;
+        }
         // SAFETY: o handle foi aberto com PROCESS_SET_INFORMATION para
-        // esta chamada e a mascara nao e zero; processador fora da
-        // mascara do sistema vira erro do Windows, nao comportamento
-        // indefinido.
+        // esta chamada e a mascara nao e zero nem sai do sistema.
         unsafe { SetProcessAffinityMask(handle.get(), mascara) }.is_ok()
     }
 
@@ -214,12 +360,43 @@ mod imp {
     }
 
     pub(super) fn definir_prioridade_disco(pid: u32, valor: i32) -> bool {
-        if !(0..=2).contains(&valor) {
+        definir_prioridade_disco_inner(pid, valor, None)
+    }
+
+    pub(super) fn definir_prioridade_disco_identidade(
+        pid: u32,
+        valor: i32,
+        lower: &str,
+        caminho: &str,
+        criado_em: Option<u64>,
+    ) -> bool {
+        definir_prioridade_disco_inner(pid, valor, Some((lower, caminho, criado_em)))
+    }
+
+    fn definir_prioridade_disco_inner(
+        pid: u32,
+        valor: i32,
+        identidade: Option<(&str, &str, Option<u64>)>,
+    ) -> bool {
+        if !crate::puro_ui::prioridade_disco_valida(valor) {
             return false;
         }
-        let Some(handle) = abrir_processo(pid, PROCESS_SET_INFORMATION) else {
+        let Some(handle) = abrir_processo(
+            pid,
+            PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION,
+        ) else {
             return false;
         };
+        if let Some((lower, caminho, criado_em)) = identidade {
+            if !crate::processos::imp::conferir_no_handle(
+                handle.get(),
+                lower,
+                caminho,
+                criado_em,
+            ) {
+                return false;
+            }
+        }
         nt_definir(
             handle.get(),
             CLASSE_PRIORIDADE_DISCO,
@@ -239,9 +416,44 @@ mod imp {
         pid: u32,
         prioridade: PrioridadeProcesso,
     ) -> bool {
-        let Some(handle) = abrir_processo(pid, PROCESS_SET_INFORMATION) else {
+        definir_prioridade_processo_inner(pid, prioridade, None)
+    }
+
+    pub(super) fn definir_prioridade_processo_identidade(
+        pid: u32,
+        prioridade: PrioridadeProcesso,
+        lower: &str,
+        caminho: &str,
+        criado_em: Option<u64>,
+    ) -> bool {
+        definir_prioridade_processo_inner(
+            pid,
+            prioridade,
+            Some((lower, caminho, criado_em)),
+        )
+    }
+
+    fn definir_prioridade_processo_inner(
+        pid: u32,
+        prioridade: PrioridadeProcesso,
+        identidade: Option<(&str, &str, Option<u64>)>,
+    ) -> bool {
+        let Some(handle) = abrir_processo(
+            pid,
+            PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION,
+        ) else {
             return false;
         };
+        if let Some((lower, caminho, criado_em)) = identidade {
+            if !crate::processos::imp::conferir_no_handle(
+                handle.get(),
+                lower,
+                caminho,
+                criado_em,
+            ) {
+                return false;
+            }
+        }
         // SAFETY: o handle foi aberto com PROCESS_SET_INFORMATION para
         // esta chamada; o valor e uma classe de prioridade documentada.
         unsafe {
@@ -287,7 +499,7 @@ mod imp {
         }
     }
 
-    fn ler_dword(chave: HKEY, nome: &str) -> Option<u32> {
+    fn ler_estado_dword(chave: HKEY, nome: &str) -> EstadoValorBarra {
         let nome_largo = texto_largo(nome);
         let mut tipo = REG_VALUE_TYPE::default();
         let mut dado = [0u8; 4];
@@ -304,11 +516,27 @@ mod imp {
                 Some(&mut tamanho),
             )
         };
-        if resultado.is_err() || tipo != REG_DWORD || tamanho != 4 {
-            None
+        if resultado.is_err() {
+            // ERROR_FILE_NOT_FOUND (2) = valor ausente; qualquer
+            // outro erro e ilegive, nao ausente.
+            if resultado.0 == 2 {
+                EstadoValorBarra::Ausente
+            } else {
+                EstadoValorBarra::Ilegivel
+            }
+        } else if tipo != REG_DWORD || tamanho != 4 {
+            EstadoValorBarra::Ilegivel
         } else {
-            Some(u32::from_le_bytes(dado))
+            EstadoValorBarra::Valor(u32::from_le_bytes(dado))
         }
+    }
+
+    pub(super) fn ler_barra_tarefas() -> Option<LeituraBarraTarefas> {
+        let chave = abrir_chave_barra()?;
+        Some(LeituraBarraTarefas {
+            pesquisa: ler_estado_dword(chave.0, VALOR_PESQUISA),
+            widgets: ler_estado_dword(chave.0, VALOR_WIDGETS),
+        })
     }
 
     fn escrever_dword(chave: HKEY, nome: &str, valor: u32) -> bool {
@@ -357,39 +585,78 @@ mod imp {
 
     pub(super) fn barra_tarefas_quieta() -> Option<ValoresBarraTarefas> {
         let chave = abrir_chave_barra()?;
-        let valores = ValoresBarraTarefas {
-            pesquisa: ler_dword(chave.0, VALOR_PESQUISA),
-            widgets: ler_dword(chave.0, VALOR_WIDGETS),
+        let leitura = LeituraBarraTarefas {
+            pesquisa: ler_estado_dword(chave.0, VALOR_PESQUISA),
+            widgets: ler_estado_dword(chave.0, VALOR_WIDGETS),
         };
-        let pesquisa_ok = escrever_dword(chave.0, VALOR_PESQUISA, 0);
-        let widgets_ok = escrever_dword(chave.0, VALOR_WIDGETS, 0);
+        // Valor ilegive nao se sobrescreve: sem original legivel
+        // nao ha restauracao honesta depois. Ausente e valor
+        // legivel escrevem 0; o retorno guarda o valor (None =
+        // ausente ou ilegive, e a restauracao antiga so apaga o
+        // 0 que daqui saiu, nunca o ilegive).
+        let escrever = |estado: EstadoValorBarra, nome: &str| match estado {
+            EstadoValorBarra::Ilegivel => false,
+            _ => escrever_dword(chave.0, nome, 0),
+        };
+        let pesquisa_ok = escrever(leitura.pesquisa, VALOR_PESQUISA);
+        let widgets_ok = escrever(leitura.widgets, VALOR_WIDGETS);
         if !pesquisa_ok && !widgets_ok {
             return None;
         }
         avisar_barra();
-        Some(valores)
+        Some(ValoresBarraTarefas {
+            pesquisa: match leitura.pesquisa {
+                EstadoValorBarra::Valor(v) => Some(v),
+                _ => None,
+            },
+            widgets: match leitura.widgets {
+                EstadoValorBarra::Valor(v) => Some(v),
+                _ => None,
+            },
+        })
+    }
+
+    fn restaurar_um(chave: HKEY, nome: &str, estado: EstadoValorBarra) -> bool {
+        match estado {
+            EstadoValorBarra::Valor(valor) => escrever_dword(chave, nome, valor),
+            // Nao existia antes: apagar devolve o estado original.
+            // Se ja nao existe, esta como devia.
+            EstadoValorBarra::Ausente => {
+                apagar_valor(chave, nome)
+                    || matches!(ler_estado_dword(chave, nome), EstadoValorBarra::Ausente)
+            }
+            // Ilegive nao se toca: nem apaga, nem sobrescreve.
+            EstadoValorBarra::Ilegivel => true,
+        }
+    }
+
+    pub(super) fn restaurar_barra_tarefas_estado(leitura: &LeituraBarraTarefas) -> bool {
+        let Some(chave) = abrir_chave_barra() else {
+            return false;
+        };
+        let pesquisa_ok = restaurar_um(chave.0, VALOR_PESQUISA, leitura.pesquisa);
+        let widgets_ok = restaurar_um(chave.0, VALOR_WIDGETS, leitura.widgets);
+        avisar_barra();
+        pesquisa_ok && widgets_ok
     }
 
     pub(super) fn restaurar_barra_tarefas(valores: &ValoresBarraTarefas) -> bool {
         let Some(chave) = abrir_chave_barra() else {
             return false;
         };
-        let pesquisa_ok = match valores.pesquisa {
-            Some(valor) => escrever_dword(chave.0, VALOR_PESQUISA, valor),
-            // Nao existia antes: apagar devolve o estado original. Se ja
-            // nao existe, o erro e aceitavel.
-            None => {
-                apagar_valor(chave.0, VALOR_PESQUISA)
-                    || ler_dword(chave.0, VALOR_PESQUISA).is_none()
-            }
+        // API antiga: None mistura ausente com ilegive. So apaga
+        // se o atual for o 0 da barra quieta; ilegive ou outro
+        // valor fica intocado (antes o ilegive era apagado aqui).
+        let um = |valor: Option<u32>, nome: &str| match valor {
+            Some(v) => escrever_dword(chave.0, nome, v),
+            None => match ler_estado_dword(chave.0, nome) {
+                EstadoValorBarra::Valor(0) => apagar_valor(chave.0, nome),
+                EstadoValorBarra::Ausente => true,
+                _ => true,
+            },
         };
-        let widgets_ok = match valores.widgets {
-            Some(valor) => escrever_dword(chave.0, VALOR_WIDGETS, valor),
-            None => {
-                apagar_valor(chave.0, VALOR_WIDGETS)
-                    || ler_dword(chave.0, VALOR_WIDGETS).is_none()
-            }
-        };
+        let pesquisa_ok = um(valores.pesquisa, VALOR_PESQUISA);
+        let widgets_ok = um(valores.widgets, VALOR_WIDGETS);
         avisar_barra();
         pesquisa_ok && widgets_ok
     }

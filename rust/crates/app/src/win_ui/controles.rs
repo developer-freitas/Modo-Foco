@@ -23,12 +23,29 @@ pub(crate) const COMBO_SETA: i32 = 24;
 pub(crate) const CAMPO_ALTURA: i32 = 30;
 pub(crate) const RAIO: i32 = 6;
 
-/// Largura mínima de um botão: texto medido + respiro dos dois lados.
-pub(crate) fn largura_botao(tela: &mut Tela, escala: f32, texto: &str, grande: bool) -> i32 {
-    let fonte = if grande { Fonte::OnzeNegrito } else { Fonte::Dez };
-    let m = tela.medir(fonte, texto);
+/// Fonte real com que cada estilo de botão desenha: medir com
+/// outra fonte fazia o rótulo estourar o botão.
+pub(crate) fn fonte_botao(estilo: EstiloBotao) -> Fonte {
+    match estilo {
+        EstiloBotao::Primario | EstiloBotao::Perigo | EstiloBotao::Grande(_) => {
+            Fonte::OnzeNegrito
+        }
+        EstiloBotao::Secundario => Fonte::Dez,
+    }
+}
+
+/// Largura mínima de um botão: texto medido na fonte do estilo +
+/// respiro dos dois lados.
+pub(crate) fn largura_botao_estilo(
+    tela: &mut Tela,
+    escala: f32,
+    texto: &str,
+    estilo: EstiloBotao,
+) -> i32 {
+    let m = tela.medir(fonte_botao(estilo), texto);
     m.cx + px(escala, BOTAO_PAD_X) * 2
 }
+
 
 pub(crate) fn largura_combo(tela: &mut Tela, escala: f32, texto: &str, largura_minima: i32) -> i32 {
     let m = tela.medir(Fonte::Dez, texto);
@@ -72,6 +89,7 @@ pub(crate) fn fonte_de(estilo: EstiloTexto) -> Fonte {
 }
 
 /// Desenha texto de uma linha alinhado dentro do retângulo (0 esq, 1 centro).
+/// Preso ao retângulo: longo demais recorta com reticências.
 pub(crate) fn texto_alinhado(
     tela: &mut Tela,
     fonte: Fonte,
@@ -82,19 +100,18 @@ pub(crate) fn texto_alinhado(
     sublinhado: bool,
 ) {
     let m = tela.medir(fonte, texto);
-    let y = r.top + (altura_ret(r) - m.cy) / 2;
-    let x = if centro {
-        r.left + (largura_ret(r) - m.cx) / 2
-    } else {
-        r.left
-    };
-    tela.texto(fonte, texto, x, y, cor);
+    tela.texto_limitado(fonte, texto, r, cor, centro);
     if sublinhado {
-        let y_linha = y + m.cy - 1;
-        for i in 0..m.cx {
-            let _ = i;
+        let largura = m.cx.min(largura_ret(r)).max(0);
+        let x = if centro {
+            r.left + (largura_ret(r) - largura) / 2
+        } else {
+            r.left
+        };
+        let y = r.top + (altura_ret(r) + m.cy) / 2 - 1;
+        if largura > 1 {
+            tela.linha(x, y, x + largura - 1, y, cor);
         }
-        tela.linha(x, y_linha, x + m.cx - 1, y_linha, cor);
     }
 }
 
@@ -109,10 +126,11 @@ pub(crate) fn desenhar_botao(
     estado: EstadoVisual,
 ) {
     let raio = px(escala, RAIO);
-    let (fundo, fundo_hover, fundo_pressionado, texto_cor, fonte) = match estilo {
-        EstiloBotao::Primario => (COR_AZUL, COR_AZUL_HOVER, COR_AZUL_PRESSIONADO, COR_BRANCO, Fonte::OnzeNegrito),
-        EstiloBotao::Secundario => (COR_BOTAO, COR_BOTAO_HOVER, COR_BOTAO_PRESSIONADO, COR_TEXTO, Fonte::Dez),
-        EstiloBotao::Perigo => (COR_VERMELHO, COR_VERMELHO_HOVER, COR_VERMELHO_PRESSIONADO, COR_BRANCO, Fonte::OnzeNegrito),
+    let fonte = fonte_botao(estilo);
+    let (fundo, fundo_hover, fundo_pressionado, texto_cor) = match estilo {
+        EstiloBotao::Primario => (COR_AZUL, COR_AZUL_HOVER, COR_AZUL_PRESSIONADO, COR_BRANCO),
+        EstiloBotao::Secundario => (COR_BOTAO, COR_BOTAO_HOVER, COR_BOTAO_PRESSIONADO, COR_TEXTO),
+        EstiloBotao::Perigo => (COR_VERMELHO, COR_VERMELHO_HOVER, COR_VERMELHO_PRESSIONADO, COR_BRANCO),
         EstiloBotao::Grande(_) => (
             if matches!(estilo, EstiloBotao::Grande(Grande::Desativar)) {
                 COR_VERMELHO
@@ -130,7 +148,6 @@ pub(crate) fn desenhar_botao(
                 COR_AZUL_PRESSIONADO
             },
             COR_BRANCO,
-            Fonte::OnzeNegrito,
         ),
     };
     let cor_fundo = if !estado.habilitado {
@@ -171,7 +188,11 @@ pub(crate) fn desenhar_caixa(
         right: r.left + lado,
         bottom: r.top + (altura_ret(r).min(lado + px(escala, 4)) - lado) / 2 + lado,
     };
-    let habilitado = estado.habilitado && !travado;
+    // "Travado" (ajudante de aplicativo marcado) não é desabilitado:
+    // a caixinha continua clicável para marcar, então desenha igual
+    // às outras. O motivo vai escrito no rótulo da linha.
+    let _ = travado;
+    let habilitado = estado.habilitado;
     let (fundo, borda) = if marcado {
         (COR_AZUL, COR_AZUL)
     } else if habilitado {
@@ -194,10 +215,10 @@ pub(crate) fn desenhar_caixa(
     }
     if !so_caixa && !texto.is_empty() {
         let x = caixa.right + px(escala, 8);
-        let cor = if !estado.habilitado || travado {
-            COR_TEXTO_APAGADO
-        } else {
+        let cor = if estado.habilitado {
             COR_TEXTO
+        } else {
+            COR_TEXTO_APAGADO
         };
         let r_rotulo = RECT {
             left: x,
@@ -269,6 +290,7 @@ pub(crate) fn desenhar_combo(
     tela.contorno(r, borda, raio);
     let cor = if estado.habilitado { COR_TEXTO } else { COR_TEXTO_APAGADO };
     let r_texto = RECT {
+        left: r.left + px(escala, 8),
         right: r.right - px(escala, COMBO_SETA + 4),
         ..r
     };
@@ -357,7 +379,39 @@ pub(crate) fn desenhar_cabecalho_seta(
         };
         tela.foco_teclado(alvo, px(escala, RAIO));
     }
-    let _ = sem_titulo;
+    // Setinha sem título desenhado guarda o nome dela no título:
+    // mouse por cima (ou foco) mostra esse nome como dica.
+    if sem_titulo && !titulo.is_empty() && (estado.hover || estado.foco) {
+        desenhar_dica(tela, escala, r.left + lado + px(escala, 8), cy, titulo);
+    }
+}
+
+/// Dica (tooltip) desenhada ao lado do controle, centrada na
+/// altura dele: fundo de superfície, borda e texto curto.
+pub(crate) fn desenhar_dica(tela: &mut Tela, escala: f32, x: i32, cy: i32, texto: &str) {
+    let m = tela.medir(Fonte::Dez, texto);
+    let altura = m.cy + px(escala, 8);
+    let largura_caixa = (m.cx + px(escala, 16)).min(tela.largura.max(1));
+    let esquerda = x.min((tela.largura - largura_caixa).max(0)).max(0);
+    let caixa = RECT {
+        left: esquerda,
+        top: (cy - altura / 2).max(0),
+        right: esquerda + largura_caixa,
+        bottom: (cy - altura / 2).max(0) + altura,
+    };
+    tela.arredondado(caixa, COR_SUPERFICIE_2, px(escala, RAIO));
+    tela.contorno(caixa, COR_BORDA_FORTE, px(escala, RAIO));
+    tela.texto_limitado(
+        Fonte::Dez,
+        texto,
+        RECT {
+            left: caixa.left + px(escala, 8),
+            right: caixa.right - px(escala, 4),
+            ..caixa
+        },
+        COR_TEXTO,
+        false,
+    );
 }
 
 /// Botão de setinha do spin (mais/menos): pequeno, neutro.
@@ -383,6 +437,16 @@ pub(crate) fn desenhar_spin(tela: &mut Tela, escala: f32, r: RECT, para_cima: bo
     if estado.foco {
         tela.foco_teclado(r, raio);
     }
+    // Setinha do spin nomeada: dica no mouse por cima/foco.
+    if estado.hover || estado.foco {
+        desenhar_dica(
+            tela,
+            escala,
+            r.right + px(escala, 6),
+            r.top + altura_ret(r) / 2,
+            if para_cima { "Aumentar a espera" } else { "Diminuir a espera" },
+        );
+    }
     let _ = raio;
 }
 
@@ -391,12 +455,22 @@ pub(crate) fn desenhar_link(tela: &mut Tela, escala: f32, r: RECT, texto: &str, 
     let _ = escala;
     let cor = if estado.hover { COR_AZUL } else { COR_AZUL_CLARO };
     let m = tela.medir(Fonte::Dez, texto);
-    let y = r.top + (altura_ret(r) - m.cy) / 2;
-    let x = r.left;
-    tela.texto(Fonte::Dez, texto, x, y, cor);
-    tela.linha(x, y + m.cy - 1, x + m.cx - 1, y + m.cy - 1, cor);
+    let largura = m.cx.min(largura_ret(r)).max(0);
+    tela.texto_limitado(Fonte::Dez, texto, r, cor, false);
+    let y = r.top + (altura_ret(r) + m.cy) / 2 - 1;
+    if largura > 1 {
+        tela.linha(r.left, y, r.left + largura - 1, y, cor);
+    }
     if estado.foco {
-        tela.foco_teclado(RECT { left: x, right: x + m.cx, top: y, bottom: y + m.cy }, px(escala, 4));
+        tela.foco_teclado(
+            RECT {
+                left: r.left,
+                right: r.left + largura,
+                top: r.top,
+                bottom: r.bottom,
+            },
+            px(escala, 4),
+        );
     }
 }
 

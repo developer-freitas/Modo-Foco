@@ -25,22 +25,49 @@ pub(crate) fn hora_local(epoch: f64) -> String {
     )
 }
 
+/// Viés total em minutos (UTC = local + viés): Bias mais o
+/// viés do estado atual — horário de verão (2) soma
+/// DaylightBias, padrão (1) soma StandardBias. Só Bias ignorava
+/// o horário de verão e a hora do registro saía errada.
+pub(crate) fn vies_total_minutos(
+    bias: i32,
+    standard_bias: i32,
+    daylight_bias: i32,
+    estado: u32,
+) -> i64 {
+    let extra = match estado {
+        2 => daylight_bias,
+        1 => standard_bias,
+        _ => 0,
+    };
+    bias as i64 + extra as i64
+}
+
 #[cfg(windows)]
 pub(crate) fn deslocamento_local_segundos() -> i64 {
     use windows::Win32::System::Time::{
         GetDynamicTimeZoneInformation, GetTimeZoneInformation, DYNAMIC_TIME_ZONE_INFORMATION,
         TIME_ZONE_INFORMATION,
     };
-    // SAFETY: estruturas locais zeradas; o Windows preenche e devolve o
-    // viés em minutos (UTC = local + viés). Sem ponteiro externo.
+    // SAFETY: estruturas locais zeradas; o Windows preenche e
+    // devolve o estado (1 padrão, 2 horário de verão) e os
+    // vieses em minutos. Sem ponteiro externo.
     unsafe {
         let mut dinamica = DYNAMIC_TIME_ZONE_INFORMATION::default();
-        if GetDynamicTimeZoneInformation(&mut dinamica) != u32::MAX {
-            return -(dinamica.Bias as i64) * 60;
+        let estado = GetDynamicTimeZoneInformation(&mut dinamica);
+        if estado != u32::MAX {
+            return -vies_total_minutos(
+                dinamica.Bias,
+                dinamica.StandardBias,
+                dinamica.DaylightBias,
+                estado,
+            ) * 60;
         }
         let mut info = TIME_ZONE_INFORMATION::default();
-        if GetTimeZoneInformation(&mut info) != u32::MAX {
-            return -(info.Bias as i64) * 60;
+        let estado = GetTimeZoneInformation(&mut info);
+        if estado != u32::MAX {
+            return -vies_total_minutos(info.Bias, info.StandardBias, info.DaylightBias, estado)
+                * 60;
         }
     }
     0
@@ -98,11 +125,30 @@ pub(crate) fn gravar_json(caminho: &Path, valor: &Value) -> bool {
     let Ok(texto) = serde_json::to_string_pretty(valor) else {
         return false;
     };
-    let temporario = caminho.with_extension("json.tmp");
-    if std::fs::write(&temporario, texto).is_err() {
-        return false;
+    // Temporario unico por processo e por gravacao: duas
+    // gravacoes seguidas nao disputam o mesmo arquivo.
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static CONTADOR: AtomicU64 = AtomicU64::new(0);
+    let numero = CONTADOR.fetch_add(1, Ordering::Relaxed);
+    let temporario = caminho.with_extension(format!(
+        "json.tmp-{}-{numero}", std::process::id()));
+    {
+        use std::io::Write;
+        let Ok(mut arquivo) = std::fs::File::create(&temporario) else {
+            return false;
+        };
+        if arquivo.write_all(texto.as_bytes()).is_err()
+            || arquivo.sync_all().is_err()
+        {
+            let _ = std::fs::remove_file(&temporario);
+            return false;
+        }
     }
-    std::fs::rename(&temporario, caminho).is_ok()
+    let ok = std::fs::rename(&temporario, caminho).is_ok();
+    if !ok {
+        let _ = std::fs::remove_file(&temporario);
+    }
+    ok
 }
 
 /// Converte o processo da crate win para o tipo do núcleo.
@@ -114,27 +160,128 @@ pub(crate) fn processo_core(p: &modo_foco_win::Processo) -> ProcessoCore {
         lower: p.nome_minusculo(),
         path: p.caminho.clone(),
         session: p.sessao,
+        // Preenchida na foto com a sessão do próprio Modo Foco.
+        sessao_do_usuario: None,
         is_system: p.sistema,
+        servico: p.servico,
+        criado_em: p.criado_em,
         command_line: p.linha_comando.clone(),
         memory: (p.memoria_mb.max(0.0) * 1024.0 * 1024.0) as u64,
     }
 }
 
-/// Foto atual dos processos no formato do núcleo + janelas visíveis.
-pub(crate) fn foto_processos() -> (Vec<ProcessoCore>, HashSet<u32>, u32, u32) {
-    let brutos = modo_foco_win::listar_processos();
+/// Identidade de quem abriu o Modo Foco, capturada uma vez na
+/// primeira foto em que o pai aparece e nunca trocada depois:
+/// pid do pai reusado por estranho não ganha a proteção de
+/// "quem abriu" no fechamento nem no limitador.
+static PAI_CAPTURADO: std::sync::Mutex<
+    Option<modo_foco_core::types::IdentidadeProcesso>,
+> = std::sync::Mutex::new(None);
+
+/// Decide a captura a partir de uma foto (puro, para teste):
+/// já capturado fica; candidato que nasceu antes do Modo Foco
+/// (pai de verdade) captura; candidato nascido depois é pid
+/// reusado — captura uma identidade que nunca casa, para o
+/// estranho não herdar proteção pelo pid solto. Pai ausente da
+/// foto não captura nada ainda (pode aparecer na próxima, e aí
+/// a mesma conferência decide).
+pub(crate) fn capturar_pai(
+    capturado: &mut Option<modo_foco_core::types::IdentidadeProcesso>,
+    processos: &[ProcessoCore],
+    meu_pid: u32,
+    pai_pid: u32,
+) -> Option<modo_foco_core::types::IdentidadeProcesso> {
+    if capturado.is_none() && pai_pid != 0 && pai_pid != meu_pid {
+        let eu = processos.iter().find(|p| p.pid == meu_pid);
+        let candidato = processos.iter().find(|p| p.pid == pai_pid);
+        if let (Some(eu), Some(candidato)) = (eu, candidato) {
+            if ProcessoCore::pai_valido(candidato, eu)
+                && !candidato.path.trim().is_empty()
+                && !candidato.lower.is_empty()
+            {
+                *capturado = Some(candidato.identidade());
+            } else if matches!(
+                (candidato.criado_em, eu.criado_em),
+                (Some(pai_criado), Some(eu_criado))
+                    if pai_criado > 0 && eu_criado > 0 && pai_criado > eu_criado
+            ) {
+                // Provadamente nasceu depois do Modo Foco: pid
+                // reusado. Sentinela que nunca casa, para o
+                // estranho não herdar proteção pelo pid solto.
+                *capturado = Some(modo_foco_core::types::IdentidadeProcesso {
+                    pid: pai_pid,
+                    lower: "\u{0}nao-e-quem-abriu".to_string(),
+                    path: "\u{0}".to_string(),
+                    criado_em: Some(1),
+                });
+            }
+            // Criação/caminho ilegível: não captura ainda e o
+            // pid sozinho protege nesta foto; próxima foto tenta
+            // de novo. Capturar sentinela aqui desprotegeria o
+            // pai de verdade por falha de leitura.
+        }
+    }
+    capturado.clone()
+}
+
+/// Identidade do pai para esta foto, capturando na primeira
+/// oportunidade (ver [`capturar_pai`]).
+pub(crate) fn identidade_pai(
+    processos: &[ProcessoCore],
+    meu_pid: u32,
+    pai_pid: u32,
+) -> Option<modo_foco_core::types::IdentidadeProcesso> {
+    let mut capturado = PAI_CAPTURADO.lock().unwrap_or_else(|e| e.into_inner());
+    capturar_pai(&mut capturado, processos, meu_pid, pai_pid)
+}
+
+/// Foto atual dos processos no formato do núcleo + janelas
+/// visíveis + identidade capturada de quem abriu o Modo Foco.
+pub(crate) fn foto_processos(
+) -> (
+    Vec<ProcessoCore>,
+    HashSet<u32>,
+    u32,
+    u32,
+    Option<modo_foco_core::types::IdentidadeProcesso>,
+) {
+    foto_processos_valida()
+        .unwrap_or_else(|| (Vec::new(), HashSet::new(), std::process::id(), 0, None))
+}
+
+/// Foto conferida para decidir: `None` quando a leitura falhou ou
+/// a foto não contém o próprio Modo Foco / repete pid. Foto
+/// inválida não decide nada (não fecha, não limita, não restaura
+/// por cima de processo reusado); quem chama mantém o estado e
+/// tenta no próximo ciclo.
+pub(crate) fn foto_processos_valida() -> Option<(
+    Vec<ProcessoCore>,
+    HashSet<u32>,
+    u32,
+    u32,
+    Option<modo_foco_core::types::IdentidadeProcesso>,
+)> {
+    let brutos = modo_foco_win::listar_processos_validado()?;
     let meu_pid = std::process::id();
     let pai_pid = brutos
         .iter()
         .find(|p| p.pid == meu_pid)
         .map(|p| p.ppid)
         .unwrap_or(0);
-    let processos: Vec<ProcessoCore> = brutos.iter().map(processo_core).collect();
+    let sessao_usuario = brutos.iter().find(|p| p.pid == meu_pid).and_then(|p| p.sessao);
+    let mut processos: Vec<ProcessoCore> = brutos.iter().map(processo_core).collect();
+    for processo in &mut processos {
+        processo.sessao_do_usuario = sessao_usuario;
+    }
     let janelas: HashSet<u32> = modo_foco_win::janelas_visiveis()
         .into_iter()
         .map(|j| j.pid)
         .collect();
-    (processos, janelas, meu_pid, pai_pid)
+    if !modo_foco_core::identidade::foto_valida(&processos, meu_pid) {
+        return None;
+    }
+    let pai_identidade = identidade_pai(&processos, meu_pid, pai_pid);
+    Some((processos, janelas, meu_pid, pai_pid, pai_identidade))
 }
 
 /// Jogo conhecido rodando (para a oferta separada, sem duplicar a de
@@ -163,18 +310,23 @@ pub(crate) fn niveis_da_sessao(
 ) -> BTreeMap<String, String> {
     match prioridade_sessao {
         Some(None) => BTreeMap::new(),
-        Some(Some(nome)) => dados
-            .get("profiles")
-            .and_then(|p| p.get(nome))
-            .and_then(|v| v.as_object())
-            .map(|o| {
-                o.iter()
-                    .filter_map(|(exe, nivel)| {
-                        nivel.as_str().map(|n| (exe.clone(), n.to_string()))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default(),
+        Some(Some(nome)) => {
+            // Prioridade multipla coerente: todas as ligadas ao
+            // perfil valem juntas (como a tela lista); a escolhida
+            // na oferta entra por cima em caso de conflito, sem
+            // apagar as outras em silencio.
+            let mut niveis = linked_levels(dados, perfil_em_uso);
+            if let Some(obj) = dados.get("profiles").and_then(|p| p.get(nome))
+                .and_then(|v| v.as_object())
+            {
+                for (exe, nivel) in obj {
+                    if let Some(n) = nivel.as_str() {
+                        niveis.insert(exe.clone(), n.to_string());
+                    }
+                }
+            }
+            niveis
+        }
         None => linked_levels(dados, perfil_em_uso),
     }
 }
@@ -207,8 +359,98 @@ pub(crate) fn mascara_fundo(nucleos_fundo: i64, fisicos: u32, logicos: u32) -> u
 
 
 
-/// Nome de arquivo sugerido ao exportar um perfil separado.
-#[allow(dead_code)]
-pub fn nome_arquivo_exportacao(tipo: &str, nome: &str) -> String {
-    nome_arquivo_perfil(tipo, nome)
+
+/// Desempenho do próprio Modo Foco, medido de verdade: memória
+/// privada (coluna Memória do Gerenciador de Tarefas) e CPU em %
+/// da CPU inteira (coluna CPU), desde a última foto. Etapa 20:
+/// antes a CPU era "% de um núcleo" e pulava 40/30/20 parecendo
+/// peso, quando era cerca de 2-3% da CPU inteira.
+pub(crate) fn desempenho_proprio() -> String {
+    use std::sync::Mutex;
+    static ANTERIOR: Mutex<Option<(f64, f64)>> = Mutex::new(None);
+    let meu_pid = std::process::id();
+    let memoria_mb = modo_foco_win::memoria_processo_mb(meu_pid);
+    let cpu_seg = modo_foco_win::cpu_segundos_processo(meu_pid).unwrap_or(0.0);
+    let agora = agora_epoch();
+    let mut cpu_percent = 0.0;
+    if let Ok(mut guarda) = ANTERIOR.lock() {
+        if let Some((cpu_antes, quando)) = *guarda {
+            let dt = agora - quando;
+            if dt > 0.2 {
+                let logicos = modo_foco_win::nucleos_logicos().unwrap_or(1);
+                cpu_percent = modo_foco_core::limiter::cpu_percent_total(
+                    cpu_seg - cpu_antes,
+                    dt,
+                    logicos,
+                );
+            }
+        }
+        *guarda = Some((cpu_seg, agora));
+    }
+    format!(
+        "Modo Foco agora: {} MB de memória, {}% de CPU",
+        format!("{memoria_mb:.1}").replace('.', ","),
+        format!("{cpu_percent:.1}").replace('.', ",")
+    )
+}
+
+#[cfg(test)]
+mod testes_dados {
+    use super::*;
+
+    #[test]
+    fn vies_local_soma_horario_de_verao() {
+        // Bias 180 (UTC-3), horário de verão -60: total 120.
+        assert_eq!(vies_total_minutos(180, 0, -60, 2), 120);
+        assert_eq!(vies_total_minutos(180, 0, -60, 1), 180);
+        assert_eq!(vies_total_minutos(180, 0, -60, 0), 180);
+        assert_eq!(vies_total_minutos(-60, 0, -60, 2), -120);
+    }
+
+    #[test]
+    fn pai_capturado_uma_vez_e_reusado_nao_protege() {
+        let eu = ProcessoCore::de_usuario(50, 7, "modofoco.exe");
+        let pai = ProcessoCore::de_usuario(7, 0, "steam.exe");
+        let mut capturado = None;
+        let id = capturar_pai(&mut capturado, &[eu.clone(), pai.clone()], 50, 7).unwrap();
+        assert_eq!(id.lower, "steam.exe");
+        // Pai morreu e o pid foi reusado: captura não troca.
+        let mut estranho = pai.clone();
+        estranho.criado_em = Some(9_999_999);
+        let id2 = capturar_pai(&mut capturado, &[eu.clone(), estranho.clone()], 50, 7).unwrap();
+        assert_eq!(id2, id);
+        assert!(!id2.mesma(&estranho.identidade()));
+        // Primeira foto já com pid reusado (nascido depois do
+        // Modo Foco): sentinela que nunca casa com o estranho.
+        let mut capturado = None;
+        let mut reusado = pai.clone();
+        reusado.criado_em = Some(eu.criado_em.unwrap() + 1000);
+        let id3 = capturar_pai(&mut capturado, &[eu.clone(), reusado.clone()], 50, 7).unwrap();
+        assert!(!id3.mesma(&reusado.identidade()));
+        // Pai ausente: nada capturado ainda.
+        let mut capturado = None;
+        assert!(capturar_pai(&mut capturado, &[eu.clone()], 50, 7).is_none());
+        assert!(capturado.is_none());
+        // Pai presente mas criação ilegível: não captura (o pid
+        // protege nesta foto), em vez de desproteger o pai real.
+        let mut pai_ilegivel = pai.clone();
+        pai_ilegivel.criado_em = None;
+        let mut capturado = None;
+        assert!(capturar_pai(&mut capturado, &[eu, pai_ilegivel], 50, 7).is_none());
+        assert!(capturado.is_none());
+    }
+
+    #[test]
+    fn gravar_json_grava_inteiro_e_sem_temporario() {
+        let base = std::env::temp_dir().join(format!(
+            "modo-foco-dados-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let caminho = base.join("configuracoes.json");
+        assert!(gravar_json(&caminho, &json!({"a": 1})));
+        assert_eq!(ler_json_objeto(&caminho).unwrap()["a"], json!(1));
+        let restantes: Vec<_> = std::fs::read_dir(&base).unwrap().collect();
+        assert_eq!(restantes.len(), 1, "temporário não fica para trás");
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

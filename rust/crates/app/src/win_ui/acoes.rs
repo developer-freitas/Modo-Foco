@@ -3,19 +3,20 @@
 //! mesa, cópias antigas, ofertas de vínculo, listas e registro. Nenhuma
 //! regra aqui: tudo chama a ponte, com as mesmas confirmações do Python.
 
-use super::dialogos::{abrir, aviso, confirmar_destrutivo, AcaoBotao, BotaoDlg, Linha, Spec};
-use super::dialogos::{dialogo_abrir_arquivo, dialogo_pasta, dialogo_salvar_arquivo, mensagem, mensagem_erro, pedir_nome, perguntar_sim_nao};
+use super::dialogos::{abrir, aviso, confirmar_ativacao, confirmar_botoes, confirmar_destrutivo, AcaoBotao, BotaoDlg, Linha, Spec};
+use super::dialogos::{dialogo_abrir_arquivo, dialogo_salvar_arquivo, mensagem, mensagem_erro, pedir_nome, pedir_nome_valor};
 use super::*;
-use modo_foco_core::data::{CLOSEABLE, PROTECTED};
-use modo_foco_core::export_import::nome_arquivo_perfil;
 
 impl Janela {
     pub(crate) fn ativar(&mut self, id: &Id) {
+        // Botão/combo desabilitado não aciona por nenhum caminho
+        // (mouse, Enter, Espaço): a ação confere o habilitado.
+        if !self.item_habilitado(id) {
+            return;
+        }
         match id {
             Id::Aba(i) => {
-                self.aba = *i;
-                self.ui.combo_aberto = None;
-                super::combo::fechar();
+                self.trocar_aba(*i);
             }
             Id::Explicacao(chave) => {
                 if !self.ui.explicacoes_abertas.remove(chave) {
@@ -28,12 +29,276 @@ impl Janela {
                 }
             }
             Id::FocoCaixa(lower) => {
-                let travado = self.foto.as_ref().and_then(|f| f.linhas.iter().find(|l| l.lower == *lower)).map(|l| l.travado).unwrap_or(false);
-                if !travado {
-                    let marcado = self.ponte.marcados.contains(lower);
-                    self.ponte.alternar_marcacao(lower, !marcado);
-                    self.atualizar_listas();
+                let linha_foto = self.foto.as_ref().and_then(|f| f.linhas.iter().find(|l| l.lower == *lower));
+                let travado = linha_foto.map(|l| l.travado).unwrap_or(false);
+                // Ajudante de aplicativo marcado ("travado") continua
+                // clicável: o clique marca ele também. Ignorar o clique
+                // prendia a caixinha desmarcada e opaca, sem volta.
+                let marcado = linha_foto.map(|l| l.marcado).unwrap_or_else(|| self.ponte.marcados.contains(lower));
+                self.ponte.alternar_marcacao(lower, travado || !marcado);
+                // Desconhecido marcado durante o foco: caixinha
+                // obrigatória agora; sem ela, não fecha.
+                if !self.ponte.fechar_manual_pendentes.is_empty() {
+                    let confirmacao = crate::ponte::ConfirmacaoAtivacao {
+                        desconhecidos: self
+                            .ponte
+                            .fechar_manual_pendentes
+                            .iter()
+                            .cloned()
+                            .collect(),
+                        ..Default::default()
+                    };
+                    if confirmar_ativacao(self.hwnd, &confirmacao) {
+                        self.ponte.confirmar_fechar_manual_pendentes();
+                    } else {
+                        self.ponte.cancelar_fechar_manual_pendentes();
+                    }
                 }
+                self.atualizar_listas();
+            }
+            Id::LimparPesquisa => {
+                self.definir_texto_campo(CampoId::PesquisaProcessos, "");
+            }
+            Id::OrdenarProcessos => {
+                // Menu suspenso estilo Explorador de Arquivos.
+                let opcoes = vec![
+                    "Padrão".to_string(),
+                    "Nome (A-Z)".to_string(),
+                    "Nome (Z-A)".to_string(),
+                    "RAM (maior primeiro)".to_string(),
+                    "RAM (menor primeiro)".to_string(),
+                ];
+                self.abrir_combo(Id::OrdenarProcessos, opcoes, |j, escolhido| {
+                    j.ui.ordenacao_processos = match escolhido.as_str() {
+                        "Nome (A-Z)" => 1,
+                        "Nome (Z-A)" => 2,
+                        "RAM (maior primeiro)" => 3,
+                        "RAM (menor primeiro)" => 4,
+                        _ => 0,
+                    };
+                });
+                return;
+            }
+            Id::LimparPesquisaPrioridade => {
+                self.definir_texto_campo(CampoId::PesquisaPrioridade, "");
+            }
+            Id::OrdenarPrioridade => {
+                let opcoes = vec![
+                    "Padrão".to_string(),
+                    "Nome (A-Z)".to_string(),
+                    "Nome (Z-A)".to_string(),
+                    "RAM (maior primeiro)".to_string(),
+                    "RAM (menor primeiro)".to_string(),
+                ];
+                self.abrir_combo(Id::OrdenarPrioridade, opcoes, |j, escolhido| {
+                    j.ui.ordenacao_prioridade = match escolhido.as_str() {
+                        "Nome (A-Z)" => 1,
+                        "Nome (Z-A)" => 2,
+                        "RAM (maior primeiro)" => 3,
+                        "RAM (menor primeiro)" => 4,
+                        _ => 0,
+                    };
+                });
+                return;
+            }
+            Id::ConexaoFoco => {
+                let opcoes = self.ponte.nomes_perfis();
+                self.abrir_combo(Id::ConexaoFoco, opcoes, |j, escolhido| {
+                    j.ui.conexao_foco = escolhido;
+                });
+                return;
+            }
+            Id::ConexaoCpu => {
+                let mut opcoes = vec!["Não ligar".to_string()];
+                opcoes.extend(self.ponte.nomes_ajustes("cpu"));
+                self.abrir_combo(Id::ConexaoCpu, opcoes, |j, escolhido| {
+                    j.ui.conexao_cpu = escolhido;
+                });
+                return;
+            }
+            Id::ConexaoConfiguracao => {
+                let mut opcoes = vec!["Não ligar".to_string()];
+                opcoes.extend(self.ponte.nomes_ajustes("configuracao"));
+                self.abrir_combo(Id::ConexaoConfiguracao, opcoes, |j, escolhido| {
+                    j.ui.conexao_configuracao = escolhido;
+                });
+                return;
+            }
+            Id::ConexaoPrioridade => {
+                let mut opcoes = vec!["Não ligar".to_string()];
+                opcoes.extend(self.ponte.nomes_prioridade());
+                self.abrir_combo(Id::ConexaoPrioridade, opcoes, |j, escolhido| {
+                    j.ui.conexao_prioridade = escolhido;
+                });
+                return;
+            }
+            Id::CriarConexao => {
+                let foco = if self.ponte.nomes_perfis().iter().any(|n| *n == self.ui.conexao_foco) {
+                    self.ui.conexao_foco.clone()
+                } else {
+                    self.ponte.perfil_atual.clone()
+                };
+                // Sobrescrever ligação existente só confirmando.
+                let mut conflitos: Vec<String> = Vec::new();
+                if self.ui.conexao_cpu != "Não ligar" {
+                    if let Some(atual) = self.ponte.ligado_ao_foco("cpu", &foco) {
+                        if atual != self.ui.conexao_cpu {
+                            conflitos.push(format!("a ligação de CPU \"{atual}\" sai e entra \"{}\"", self.ui.conexao_cpu));
+                        }
+                    }
+                }
+                if self.ui.conexao_configuracao != "Não ligar" {
+                    if let Some(atual) = self.ponte.ligado_ao_foco("configuracao", &foco) {
+                        if atual != self.ui.conexao_configuracao {
+                            conflitos.push(format!("a ligação de configuração \"{atual}\" sai e entra \"{}\"", self.ui.conexao_configuracao));
+                        }
+                    }
+                }
+                if !conflitos.is_empty()
+                    && !confirmar_botoes(
+                        self.hwnd,
+                        "Trocar ligação",
+                        &format!(
+                            "No perfil \"{foco}\", {}. Trocar a ligação?",
+                            conflitos.join("; ")
+                        ),
+                        "Trocar ligação",
+                        "Cancelar",
+                    )
+                {
+                    self.despertar();
+                    return;
+                }
+                let mut ligou = false;
+                let mut erro: Option<String> = None;
+                if self.ui.conexao_cpu != "Não ligar" {
+                    let nome = self.ui.conexao_cpu.clone();
+                    match self.ponte.ligar_ao_foco("cpu", &foco, Some(&nome)) {
+                        Ok(()) => ligou = true,
+                        Err(e) => erro = Some(e),
+                    }
+                }
+                if erro.is_none() && self.ui.conexao_configuracao != "Não ligar" {
+                    let nome = self.ui.conexao_configuracao.clone();
+                    match self.ponte.ligar_ao_foco("configuracao", &foco, Some(&nome)) {
+                        Ok(()) => ligou = true,
+                        Err(e) => erro = Some(e),
+                    }
+                }
+                if erro.is_none() && self.ui.conexao_prioridade != "Não ligar" {
+                    let nome = self.ui.conexao_prioridade.clone();
+                    match self.ponte.ligar_prioridade_ao_foco(&foco, &nome, true) {
+                        Ok(()) => ligou = true,
+                        Err(e) => erro = Some(e),
+                    }
+                }
+                if let Some(erro) = erro {
+                    mensagem(self.hwnd, "Criar ligação", &erro);
+                    self.despertar();
+                    return;
+                }
+                if ligou {
+                    self.ponte.registrar(&format!(
+                        "Ligação criada para o perfil \"{foco}\"."
+                    ));
+                } else {
+                    mensagem(self.hwnd, "Criar ligação", "Escolha pelo menos um perfil para ligar. \"Não ligar\" não cria ligação.");
+                    self.despertar();
+                    return;
+                }
+            }
+            Id::DesfazerConexao(tipo, foco, alvo) => {
+                let (tipo, foco, alvo) = (tipo.clone(), foco.clone(), alvo.clone());
+                let resultado = if tipo == "prioridade" {
+                    self.ponte.ligar_prioridade_ao_foco(&foco, &alvo, false)
+                } else {
+                    self.ponte.ligar_ao_foco(&tipo, &foco, None)
+                };
+                if let Err(erro) = resultado {
+                    mensagem(self.hwnd, "Desfazer ligação", &erro);
+                    self.despertar();
+                    return;
+                }
+                let rotulo_tipo = match tipo.as_str() {
+                    "cpu" => "perfil de CPU",
+                    "configuracao" => "perfil de configuração",
+                    _ => "perfil de prioridade",
+                };
+                self.ponte.registrar(&format!(
+                    "Ligação desfeita: {rotulo_tipo} \"{alvo}\" saiu do perfil \"{foco}\"."
+                ));
+            }
+            Id::RegistroAtivacaoConfig => {
+                self.mostrar_configuracoes_ativacao();
+                return;
+            }
+            Id::PerfilLinha(tipo, nome) => {
+                let (tipo, nome) = (tipo.clone(), nome.clone());
+                self.alternar_selecao_perfil(&tipo, &nome);
+            }
+            Id::GrupoSeta(pasta) => {
+                if !self.ui.grupos_recolhidos.remove(pasta) {
+                    self.ui.grupos_recolhidos.insert(pasta.clone());
+                }
+            }
+            Id::GrupoCabecalho(pasta) => {
+                // Marcar o nome do grupo seleciona o grupo inteiro.
+                let membros = self
+                    .ponte
+                    .grupos_perfis()
+                    .into_iter()
+                    .find(|(p, _)| p == pasta)
+                    .map(|(_, m)| m)
+                    .unwrap_or_default();
+                let todos = !membros.is_empty()
+                    && membros.iter().all(|m| {
+                        self.ui
+                            .perfis_selecionados
+                            .contains(&("foco".to_string(), m.clone()))
+                    });
+                for membro in membros {
+                    let chave = ("foco".to_string(), membro);
+                    if todos {
+                        self.ui.perfis_selecionados.remove(&chave);
+                    } else {
+                        self.ui.perfis_selecionados.insert(chave);
+                    }
+                }
+            }
+            Id::ExportarSelecionados => {
+                self.exportar_selecionados();
+                return;
+            }
+            Id::BackupPerfis => {
+                self.backup_perfis();
+                return;
+            }
+            Id::ImportarPerfis => {
+                self.importar_perfis();
+                return;
+            }
+            Id::AgruparDesagrupar => {
+                self.agrupar_desagrupar();
+                return;
+            }
+            Id::NovoPerfilCpu => {
+                self.novo_perfil_ajustes("cpu");
+                return;
+            }
+            Id::NovoPerfilConfiguracao => {
+                self.novo_perfil_ajustes("configuracao");
+                return;
+            }
+            Id::DetalhesVoltar => {
+                self.ui.detalhes_perfil = None;
+            }
+            Id::DetalheCpuLigada => {
+                self.escolher_ligado("cpu");
+                return;
+            }
+            Id::DetalheConfigLigada => {
+                self.escolher_ligado("configuracao");
+                return;
             }
             Id::PerfilFoco => {
                 let nomes = self.ponte.nomes_perfis();
@@ -51,46 +316,42 @@ impl Janela {
                 return;
             }
             Id::SalvarPerfil => {
+                // Redundante declarado: marcação já salva sozinha
+                // na hora; o botão saiu da tela.
                 self.ponte.salvar_perfil_atual();
             }
             Id::NovoPerfil => {
-                if let Some(nome) = pedir_nome(self.hwnd, "Novo perfil", "Nome do perfil:", false) {
+                if let Some(nome) = pedir_nome(self.hwnd, "Novo perfil", "Nome do perfil:", true) {
                     if let Err(erro) = self.ponte.novo_perfil(&nome) {
-                        mensagem(self.hwnd, "Modo Foco", &erro);
+                        mensagem(self.hwnd, "Novo perfil", &erro);
                     }
                     self.ui.vinculo_perfil = self.ponte.perfil_atual.clone();
                     self.atualizar_listas();
                 }
                 self.despertar();
                 return;
+            }
+            Id::DuplicarPerfil => {
+                self.ponte.duplicar_perfil_atual();
+                self.ui.vinculo_perfil = self.ponte.perfil_atual.clone();
+                self.atualizar_listas();
             }
             Id::ExcluirPerfil => {
                 if self.ponte.nomes_perfis().len() <= 1 {
-                    mensagem(self.hwnd, "Modo Foco", "Esse e o unico perfil. Crie outro antes de excluir.");
-                } else if perguntar_sim_nao(
+                    mensagem(self.hwnd, "Excluir perfil", "É o único perfil. Crie outro perfil antes de excluir este.");
+                } else if confirmar_destrutivo(
                     self.hwnd,
-                    "Modo Foco",
-                    &format!("Excluir o perfil '{}' de vez?", nome_exibicao(&self.ponte.perfil_atual, NOME_PERFIL_LIMITE_MENSAGEM)),
+                    "Excluir perfil",
+                    &format!("Excluir \"{}\"? Não volta.", nome_exibicao(&self.ponte.perfil_atual, NOME_PERFIL_LIMITE_MENSAGEM)),
+                    "Excluir perfil",
                 ) {
                     if let Err(erro) = self.ponte.excluir_perfil_atual() {
-                        mensagem(self.hwnd, "Modo Foco", &erro);
+                        mensagem(self.hwnd, "Excluir perfil", &erro);
                     }
                     self.ui.vinculo_perfil = self.ponte.perfil_atual.clone();
                     self.atualizar_listas();
                 }
                 self.despertar();
-                return;
-            }
-            Id::ExportarFoco => {
-                self.exportar_perfis("foco");
-                return;
-            }
-            Id::ExportarPrioridade => {
-                self.exportar_perfis("prioridade");
-                return;
-            }
-            Id::ImportarFoco | Id::ImportarPrioridade => {
-                self.importar_perfis();
                 return;
             }
             Id::SugestaoVinculo(nome) => {
@@ -99,20 +360,40 @@ impl Janela {
                 self.despertar();
             }
             Id::Vincular => {
-                let nome = nome_vinculo_digitado(&super::campo::ler_texto(self.edits[&CampoId::VinculoNome]));
-                let nomes = self.ponte.nomes_perfis();
-                let mapa = mapa_exibicao(&nomes, 24);
-                let perfil = mapa.get(&self.ui.vinculo_perfil.clone()).cloned();
-                if nome.len() <= 4 || perfil.is_none() {
-                    mensagem(self.hwnd, "Modo Foco", "Escreva o nome do aplicativo (ex.: bf4.exe) e escolha o perfil para vincular.");
-                } else if let Err(erro) = self.ponte.vincular(&nome, &perfil.unwrap_or_default()) {
-                    mensagem(self.hwnd, "Modo Foco", &erro);
+                // Nome completo do perfil (sem truncar): perfil com
+                // nome longo vincula igual.
+                let texto = super::campo::ler_texto(self.edits[&CampoId::VinculoNome]);
+                let perfil = if self.ponte.nomes_perfis().iter().any(|n| *n == self.ui.vinculo_perfil) {
+                    self.ui.vinculo_perfil.clone()
+                } else {
+                    self.ponte.perfil_atual.clone()
+                };
+                if texto.trim().is_empty() {
+                    mensagem(self.hwnd, "Vincular aplicativo", "Escreva o nome do aplicativo (ex.: bf4.exe) e escolha o perfil.");
+                } else {
+                    match self.ponte.vincular(&texto, &perfil, false) {
+                        Ok(_) => {}
+                        Err(erro) if erro.contains("já está vinculado") => {
+                            if confirmar_botoes(
+                                self.hwnd,
+                                "Trocar vínculo",
+                                &format!("{erro} Trocar para \"{perfil}\"?"),
+                                "Trocar vínculo",
+                                "Cancelar",
+                            ) {
+                                if let Err(erro) = self.ponte.vincular(&texto, &perfil, true) {
+                                    mensagem(self.hwnd, "Trocar vínculo", &erro);
+                                }
+                            }
+                        }
+                        Err(erro) => mensagem(self.hwnd, "Vincular aplicativo", &erro),
+                    }
                 }
             }
             Id::RemoverVinculo => {
                 let nome = nome_vinculo_digitado(&super::campo::ler_texto(self.edits[&CampoId::VinculoNome]));
                 if !self.ponte.vinculos.contains_key(&nome) {
-                    mensagem(self.hwnd, "Modo Foco", "Escreva o nome de um aplicativo vinculado para remover o vínculo dele.");
+                    mensagem(self.hwnd, "Remover vínculo deste aplicativo", "Escreva o nome de um aplicativo vinculado para remover o vínculo dele.");
                 } else {
                     self.ponte.remover_vinculo(&nome);
                 }
@@ -145,31 +426,14 @@ impl Janela {
                 return;
             }
             Id::SalvarPrioridade => {
-                let marcados: BTreeMap<String, String> = self
-                    .ui
-                    .prioridade_marcados
-                    .iter()
-                    .filter(|(_, m)| **m)
-                    .filter_map(|(l, _)| self.ui.prioridade_niveis.get(l).map(|n| (l.clone(), n.clone())))
-                    .collect();
-                let visiveis: BTreeSet<String> = self.prioridade.iter().map(|l| l.lower.clone()).collect();
-                self.ponte.salvar_prioridade(&marcados, &visiveis);
-                mensagem(
-                    self.hwnd,
-                    "Modo Foco",
-                    &format!(
-                        "Perfil de Prioridade salvo com {} aplicativo(s).\nEle e reaplicado sozinho a cada 30 segundos \
-                         somente durante o foco. Sem foco, nada e reaplicado.\nPara mudar, ajuste as marcacoes e salve de novo.",
-                        marcados.len()
-                    ),
-                );
-                self.despertar();
-                return;
+                // Redundante declarado: marcação/nível já salvam
+                // sozinhos na hora; o botão saiu da tela.
+                self.salvar_prioridade_automatico();
             }
             Id::NovaPrioridade => {
                 if let Some(nome) = pedir_nome(self.hwnd, "Novo perfil de prioridade", "Nome do perfil:", true) {
                     if let Err(erro) = self.ponte.novo_perfil_prioridade(&nome) {
-                        mensagem(self.hwnd, "Modo Foco", &erro);
+                        mensagem(self.hwnd, "Novo perfil de prioridade", &erro);
                     }
                     self.reiniciar_marcao_prioridade();
                 }
@@ -178,14 +442,15 @@ impl Janela {
             }
             Id::ExcluirPrioridade => {
                 if self.ponte.nomes_prioridade().len() <= 1 {
-                    mensagem(self.hwnd, "Modo Foco", "Precisa sobrar pelo menos um perfil.");
-                } else if perguntar_sim_nao(
+                    mensagem(self.hwnd, "Excluir perfil", "É o único perfil de prioridade. Crie outro antes de excluir este.");
+                } else if confirmar_destrutivo(
                     self.hwnd,
                     "Excluir perfil",
-                    &format!("Excluir '{}'?", nome_exibicao(&self.ponte.prioridade_selecionada(), NOME_PERFIL_LIMITE_MENSAGEM)),
+                    &format!("Excluir \"{}\"? Não volta.", nome_exibicao(&self.ponte.prioridade_selecionada(), NOME_PERFIL_LIMITE_MENSAGEM)),
+                    "Excluir perfil",
                 ) {
                     if let Err(erro) = self.ponte.excluir_prioridade_selecionada() {
-                        mensagem(self.hwnd, "Modo Foco", &erro);
+                        mensagem(self.hwnd, "Excluir perfil", &erro);
                     }
                     self.reiniciar_marcao_prioridade();
                 }
@@ -201,10 +466,10 @@ impl Janela {
                     .filter_map(|(l, _)| self.ui.prioridade_niveis.get(l).map(|n| (l.clone(), n.clone())))
                     .collect();
                 if escolhidos.is_empty() {
-                    mensagem(self.hwnd, "Modo Foco", "Marque pelo menos um aplicativo.");
+                    mensagem(self.hwnd, "Aplicar agora aos marcados", "Selecione pelo menos um aplicativo.");
                 } else {
                     if escolhidos.values().any(|n| n == "Tempo real")
-                        && !perguntar_sim_nao(self.hwnd, "Modo Foco", "Tempo real pode travar o PC inteiro. Aplicar mesmo assim?")
+                        && !confirmar_botoes(self.hwnd, "Aplicar agora aos marcados", "Tempo real pode travar o PC inteiro. Aplicar mesmo assim?", "Aplicar mesmo assim", "Cancelar")
                     {
                         self.despertar();
                         return;
@@ -212,12 +477,19 @@ impl Janela {
                     let (aplicados, recusados) = self.ponte.aplicar_prioridade_agora(&escolhidos);
                     mensagem(
                         self.hwnd,
-                        "Modo Foco",
-                        &format!("Prioridade aplicada em {aplicados} parte(s) de aplicativo(s).{}", if recusados > 0 {
-                            format!("\n{recusados} recusado(s) pelo Windows.")
-                        } else {
-                            String::new()
-                        }),
+                        "Aplicar agora aos marcados",
+                        &format!(
+                            "Prioridade aplicada em {}.{}",
+                            crate::ponte::plural(aplicados, "parte", "partes"),
+                            if recusados > 0 {
+                                format!(
+                                    "\n{} pelo Windows.",
+                                    crate::ponte::plural(recusados, "parte recusada", "partes recusadas")
+                                )
+                            } else {
+                                String::new()
+                            }
+                        ),
                     );
                 }
                 self.despertar();
@@ -226,12 +498,16 @@ impl Janela {
             Id::PrioCaixa(lower) => {
                 let atual = self.ui.prioridade_marcados.get(lower).copied().unwrap_or(false);
                 self.ui.prioridade_marcados.insert(lower.clone(), !atual);
+                self.salvar_prioridade_automatico();
             }
             Id::PrioNivel(lower) => {
                 let lower = lower.clone();
                 let niveis: Vec<String> = PRIORITY_LEVELS.iter().map(|(n, _)| n.to_string()).collect();
                 self.abrir_combo(Id::PrioNivel(lower.clone()), niveis, move |j, escolhido| {
-                    j.ui.prioridade_niveis.insert(lower, escolhido);
+                    j.ui.prioridade_niveis.insert(lower.clone(), escolhido);
+                    // Nível escolhido marca e salva na hora.
+                    j.ui.prioridade_marcados.insert(lower, true);
+                    j.salvar_prioridade_automatico();
                 });
                 return;
             }
@@ -279,7 +555,7 @@ impl Janela {
                 let ligada = self.ponte.valvula_ligada();
                 self.ponte.definir_valvula(!ligada, self.ponte.valvula_limite_cpu());
             }
-            Id::CfgReabrir => self.alternar_config_bool("reabrir_fechadas", true),
+            Id::CfgReabrir => self.alternar_config_bool("reabrir_fechadas", false),
             Id::CfgFecharVinculado => self.alternar_config_bool("restaurar_ao_fechar_jogo", false),
             Id::CfgAtualizacaoAberto => self.alternar_config_bool("perguntar_atualizacao_aberto", true),
             Id::CfgJogoAbrir => self.alternar_config_bool("ativar_ao_abrir_jogo", false),
@@ -377,6 +653,17 @@ impl Janela {
     /// Marcações da lista de prioridade voltam ao perfil selecionado
     /// (como `_prio_profile_selected` do Python).
     pub(crate) fn reiniciar_marcao_prioridade(&mut self) {
+        // Lista liberada (aba Prioridade fechada, etapa 19): só
+        // limpa o estado derivado; ao voltar, a lista reconstruída
+        // repõe marcação e nível do perfil salvo (salvar é
+        // automático, nada se perde).
+        if self.prioridade.is_empty() {
+            self.ui.prioridade_marcados.clear();
+            self.ui.prioridade_niveis.clear();
+            self.assinatura_prioridade.clear();
+            self.assinatura_prioridade.shrink_to_fit();
+            return;
+        }
         let niveis = self.ponte.niveis_prioridade();
         self.ui.prioridade_marcados.clear();
         self.ui.prioridade_niveis.clear();
@@ -393,7 +680,6 @@ impl Janela {
             return;
         };
         let selecionado = self.indice_combo(&id, &opcoes).unwrap_or(0);
-        self.ui.combo_aberto = Some(id.clone());
         APLICAR_COMBO.with(|a| *a.borrow_mut() = Some(Box::new(ao_escolher)));
         let mut origem = POINT { x: rect.left, y: rect.top };
         unsafe {
@@ -407,7 +693,15 @@ impl Janela {
         };
         let escala = self.escala;
         let fonte = self.tela.as_ref().map(|t| t.fontes.pegar(Fonte::Dez)).unwrap_or_default();
-        super::combo::abrir(self.hwnd, super::combo::AlvoCombo::Item(id), opcoes, selecionado, rect_tela, escala, fonte);
+        super::combo::abrir(self.hwnd, super::combo::AlvoCombo::Item(id.clone()), opcoes, selecionado, rect_tela, escala, fonte);
+        // Depois de abrir: fechar um popup anterior avisa o dono
+        // na hora e limparia este estado se fosse antes.
+        self.ui.combo_aberto = if super::combo::aberto() {
+            Some(id)
+        } else {
+            APLICAR_COMBO.with(|a| *a.borrow_mut() = None);
+            None
+        };
     }
 
     /// Retângulo de um item na tela (coordenadas da janela).
@@ -431,9 +725,16 @@ impl Janela {
         opcoes.iter().position(|o| *o == texto)
     }
 
-    /// O popup devolveu a escolha: aplica no item ou no combo do diálogo.
-    pub(crate) fn combo_escolheu(&mut self, _indice: usize) {
+    /// O popup devolveu a escolha (índice >= 0) ou fechou sem
+    /// escolher (-1: Esc/clique fora, só limpa o estado).
+    pub(crate) fn combo_escolheu(&mut self, indice: isize) {
         self.ui.combo_aberto = None;
+        if indice < 0 {
+            APLICAR_COMBO.with(|a| *a.borrow_mut() = None);
+            let _ = super::combo::ultima_escolha();
+            self.despertar();
+            return;
+        }
         let aplicar = APLICAR_COMBO.with(|a| a.borrow_mut().take());
         let Some(aplicar) = aplicar else {
             return;
@@ -448,43 +749,55 @@ impl Janela {
 
     // ---- ativar / desativar o foco ---------------------------------
 
+    /// Salvar automático da Prioridade: grava marcações/níveis
+    /// no perfil selecionado, mesmo nome, a cada modificação.
+    pub(crate) fn salvar_prioridade_automatico(&mut self) {
+        let marcados: BTreeMap<String, String> = self
+            .ui
+            .prioridade_marcados
+            .iter()
+            .filter(|(_, m)| **m)
+            .filter_map(|(l, _)| self.ui.prioridade_niveis.get(l).map(|n| (l.clone(), n.clone())))
+            .collect();
+        let visiveis: BTreeSet<String> =
+            self.prioridade.iter().map(|l| l.lower.clone()).collect();
+        self.ponte.salvar_prioridade(&marcados, &visiveis);
+    }
+
     /// Botão, bandeja e Ctrl+Alt+F: confirma o que vai fechar e ativa.
     pub(crate) fn alternar_foco(&mut self) {
+        // Trava de reentrada de todos os caminhos: botão, bandeja,
+        // Ctrl+Alt+F e oferta passam por aqui.
+        if self.ativando || self.ponte.transicao_foco {
+            return;
+        }
         if self.ponte.foco_ativo {
-            self.ponte.desativar_foco();
+            match self.ponte.desativar_foco() {
+                Ok(()) => self.mostrar_pendentes_valvula(),
+                Err(erro) => mensagem(self.hwnd, "Desativar foco", &erro),
+            }
             self.sincronizar_bandeira();
-            self.mostrar_pendentes_valvula();
             self.layout_sujo = true;
             self.despertar();
             return;
         }
         match self.ponte.o_que_vai_fechar_grupos() {
             Ok(grupos) => {
+                // Conjunto confirmado exato: só estes executáveis
+                // fecham; quem abrir durante o diálogo fica.
+                let confirmados: BTreeSet<String> =
+                    grupos.iter().map(|item| item.lower.clone()).collect();
                 if !grupos.is_empty() {
-                    let mut nomes = String::new();
-                    for (nome, _, _) in grupos.iter().take(25) {
-                        nomes.push_str(&format!("- {nome}\n"));
-                    }
-                    if grupos.len() > 25 {
-                        nomes.push_str(&format!("... e mais {}\n", grupos.len() - 25));
-                    }
-                    let mut aviso = String::new();
-                    for (nome, com_dono, orfa) in &grupos {
-                        if *com_dono {
-                            aviso.push_str(&format!("\nAviso: {nome} fecha junto com o aplicativo principal, nunca sozinho com ele aberto."));
-                        } else if *orfa {
-                            aviso.push_str(&format!("\nAviso: {nome} está sem aplicativo principal aberto e fecha sozinho."));
-                        }
-                    }
-                    let texto = format!("Fechar estes aplicativos?\n\n{nomes}{aviso}\n\nQuem tiver trabalho não salvo vai pedir para salvar antes.");
-                    if !perguntar_sim_nao(self.hwnd, "Ativar foco", &texto) {
+                    // Uma confirmação só, com as seções que houver:
+                    // aviso forte e desconhecido marcado, cada um
+                    // com a sua caixinha obrigatória.
+                    let confirmacao = crate::ponte::ConfirmacaoAtivacao::montar(&grupos);
+                    if !confirmar_ativacao(self.hwnd, &confirmacao) {
                         self.despertar();
                         return;
                     }
                 }
-                // Fechamento educado fora da thread da janela, igual ao
-                // worker do Python: a janela continua viva e pintando.
-                match self.ponte.preparar_ativacao() {
+                match self.ponte.preparar_ativacao(&confirmados) {
                     Ok(plano) => {
                         self.ativando = true;
                         let (tx, rx) = std::sync::mpsc::channel();
@@ -494,10 +807,10 @@ impl Janela {
                             let _ = tx.send((plano, fechados));
                         });
                     }
-                    Err(erro) => mensagem(self.hwnd, "Modo Foco", &erro),
+                    Err(erro) => mensagem(self.hwnd, "Ativar foco", &erro),
                 }
             }
-            Err(erro) => mensagem(self.hwnd, "Modo Foco", &erro),
+            Err(erro) => mensagem(self.hwnd, "Ativar foco", &erro),
         }
         self.layout_sujo = true;
         self.despertar();
@@ -515,26 +828,53 @@ impl Janela {
     /// Fechar no X: vai para os ícones ocultos (padrão) ou sai de verdade.
     pub(crate) fn fechar(&mut self) {
         let (_, fechar_ocultos) = self.ponte.comportamento_janela();
-        if fechar_ocultos {
+        if modo_foco_win::puro_ui::pode_esconder_para_bandeja(
+            fechar_ocultos,
+            self.bandeja.is_some(),
+        ) {
             unsafe {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
             }
         } else {
+            // Sem bandeja viva, esconder nao tem volta: avisa e
+            // fecha de verdade.
+            if fechar_ocultos && self.bandeja.is_none() {
+                self.avisar_sem_bandeja();
+            }
             self.sair_de_verdade();
         }
     }
 
     pub(crate) fn sair_de_verdade(&mut self) {
-        if self.ponte.foco_ativo && !perguntar_sim_nao(self.hwnd, "Modo Foco", "O foco está ativo. Desativar o foco, restaurando tudo, e sair?") {
+        if self.ativando || self.ponte.transicao_foco {
+            mensagem(self.hwnd, "Sair do Modo Foco", "Estou ativando ou desativando o foco. Espere terminar para sair; nada foi fechado.");
+            self.despertar();
             return;
         }
-        if self.ponte.foco_ativo {
-            self.ponte.desativar_foco();
+        if self.ponte.foco_ativo
+            && !confirmar_botoes(
+                self.hwnd,
+                "Sair do Modo Foco",
+                "O foco está ativo. Desativar o foco, voltar tudo e sair?",
+                "Desativar e sair",
+                "Cancelar",
+            )
+        {
+            return;
         }
-        self.ponte.encerrar();
-        self.sair = true;
-        unsafe {
-            let _ = DestroyWindow(self.hwnd);
+        // Restaurar síncrono e conferido antes de destruir a janela.
+        match self.ponte.encerrar() {
+            Ok(()) => {
+                self.sair = true;
+                unsafe {
+                    let _ = DestroyWindow(self.hwnd);
+                }
+            }
+            Err(erro) => {
+                mensagem(self.hwnd, "Sair do Modo Foco", &erro);
+                self.sincronizar_bandeira();
+                self.despertar();
+            }
         }
     }
 
@@ -609,7 +949,7 @@ impl Janela {
             match resposta {
                 "sim" => {
                     if !self.ponte.criar_atalho() {
-                        mensagem(self.hwnd, "Modo Foco", "Não consegui criar o atalho agora.");
+                        mensagem(self.hwnd, "Criar atalho", "Não consegui criar o atalho na Área de Trabalho. Nada mudou; tente de novo.");
                     }
                 }
                 "nunca" => self.ponte.definir_nao_perguntar_atalho(),
@@ -645,8 +985,8 @@ impl Janela {
             if manual {
                 mensagem(
                     self.hwnd,
-                    "Modo Foco",
-                    "O foco está ativo, então não vou mexer nisso agora. Desative o foco e tente de novo; seus perfis já estão no lugar novo.",
+                    "Cópias antigas",
+                    "O foco está ativo. Desative o foco e tente de novo; nada foi mexido.",
                 );
             }
             self.despertar();
@@ -657,8 +997,8 @@ impl Janela {
             if manual {
                 mensagem(
                     self.hwnd,
-                    "Modo Foco",
-                    "Nenhuma cópia antiga na pasta do aplicativo. A pasta já está limpa e seus perfis moram na pasta de dados do usuário do Windows.",
+                    "Cópias antigas",
+                    "Não há cópias antigas para mandar para a Lixeira.",
                 );
             }
             self.copias_respondidas = true;
@@ -671,18 +1011,17 @@ impl Janela {
         let resultado = abrir(
             self.hwnd,
             Spec {
-                titulo: "Modo Foco".to_string(),
+                titulo: "Cópias antigas".to_string(),
                 linhas: vec![
-                    Linha::Titulo("Seus perfis mudaram de casa".to_string()),
+                    Linha::Titulo("Mandar cópias antigas para a Lixeira?".to_string()),
                     Linha::Paragrafo(format!(
-                        "Perfis e configurações agora moram na pasta de dados do usuário do Windows. Atualizar o Modo Foco \
-                         não apaga mais perfil nenhum.\n\nNa pasta do aplicativo ficaram cópias antigas que não são mais usadas: \
-                         {amigaveis}. Quer excluir essas cópias para deixar a pasta limpa? Elas vão para a Lixeira, dá para recuperar."
+                        "Cópias antigas que não são mais usadas: {amigaveis}. \
+                         Mandar para a Lixeira? Dá para recuperar de lá."
                     )),
-                    Linha::Nota("Se manter, não pergunto de novo. Dá para limpar depois em Configurações.".to_string()),
+                    Linha::Nota("Se manter, não pergunto de novo. Dá para mandar depois em Configurações.".to_string()),
                 ],
                 botoes: vec![
-                    BotaoDlg::novo("Excluir cópias antigas", EstiloBotao::Primario),
+                    BotaoDlg::novo("Mandar para a Lixeira", EstiloBotao::Primario),
                     BotaoDlg::novo("Manter por enquanto", EstiloBotao::Secundario),
                 ],
                 padrao: 0,
@@ -692,17 +1031,18 @@ impl Janela {
                 sincronizar_oferta: false,
                 ligadas: Vec::new(),
                 exigir_marcado: false,
+                caixas_obrigatorias: Vec::new(),
                 acoes: Vec::new(),
             },
         );
         if resultado.map(|r| r.botao == 0).unwrap_or(false) {
             if !self.ponte.excluir_copias_antigas() {
-                aviso(self.hwnd, "Modo Foco", "Não consegui mandar as cópias antigas para a Lixeira.");
+                aviso(self.hwnd, "Cópias antigas", "Não consegui mandar as cópias antigas para a Lixeira. Nada foi apagado; tente de novo.");
             } else {
                 mensagem(
                     self.hwnd,
-                    "Modo Foco",
-                    "Pronto: as cópias antigas foram para a Lixeira e a pasta do aplicativo ficou limpa.\n\nSeus perfis continuam como estavam, no lugar novo. Se mudar de ideia, dá para recuperar da Lixeira.",
+                    "Cópias antigas",
+                    "Cópias antigas na Lixeira. Se mudar de ideia, dá para recuperar de lá.",
                 );
             }
         } else {
@@ -713,31 +1053,48 @@ impl Janela {
 
     // ---- limpar e desinstalar ----------------------------------------
 
+    fn texto_plano(plano: &[std::path::PathBuf]) -> String {
+        let mut linhas: Vec<String> = plano
+            .iter()
+            .take(25)
+            .map(|p| format!("- {}", p.display()))
+            .collect();
+        if plano.len() > 25 {
+            linhas.push(format!("... e mais {} ({} no total)", plano.len() - 25, plano.len()));
+        }
+        if linhas.is_empty() {
+            "Nenhum arquivo para mandar para a Lixeira.".to_string()
+        } else {
+            linhas.join("\n")
+        }
+    }
+
     fn limpar_dados(&mut self) {
-        if self.ponte.foco_ativo {
-            mensagem(self.hwnd, "Modo Foco", "O foco está ativo, então não vou limpar nada agora. Desative o foco e tente de novo.");
+        if self.ponte.foco_ativo || self.ativando || self.ponte.transicao_foco {
+            mensagem(self.hwnd, "Limpar perfis e configurações", "O foco está ativo ou mudando. Desative o foco e tente de novo; nada foi apagado.");
             self.despertar();
             return;
         }
+        // Lista confirmada é a lista executada.
+        let plano = self.ponte.plano_limpar();
         if !confirmar_destrutivo(
             self.hwnd,
             "Limpar perfis e configurações",
-            "Isto apaga só os perfis e as configurações, mandando para a Lixeira, e deixa o Modo Foco como novo, igual à \
-             primeira abertura.\n\nO aplicativo continua instalado: peças, atalhos e executável ficam no lugar. Para tirar o \
-             Modo Foco de vez, cancele e use Desinstalar o Modo Foco.",
-            "Limpar",
+            &format!(
+                "Mandar para a Lixeira e limpar? Estes arquivos saem:\n\n{}\n\nO Modo Foco continua instalado e abre como novo. Dá para recuperar da Lixeira.",
+                Self::texto_plano(&plano)),
+            "Mandar para a Lixeira e limpar",
         ) {
             self.despertar();
             return;
         }
-        match self.ponte.limpar_dados() {
-            Err(erro) => aviso(self.hwnd, "Modo Foco", &erro),
+        match self.ponte.limpar_dados(&plano) {
+            Err(erro) => aviso(self.hwnd, "Limpar perfis e configurações", &erro),
             Ok(()) => {
                 mensagem(
                     self.hwnd,
-                    "Modo Foco",
-                    "Pronto, perfis e configurações foram para a Lixeira e o aplicativo continua instalado. Vou fechar agora; \
-                     abrir de novo é como a primeira vez.",
+                    "Limpar perfis e configurações",
+                    "Perfis e configurações na Lixeira. Vou fechar; ao abrir, o Modo Foco abre como novo.",
                 );
                 self.sair = true;
                 unsafe {
@@ -749,30 +1106,30 @@ impl Janela {
     }
 
     fn desinstalar(&mut self) {
-        if self.ponte.foco_ativo {
-            mensagem(self.hwnd, "Modo Foco", "O foco está ativo, então não vou desinstalar nada agora. Desate o foco e tente de novo.");
+        if self.ponte.foco_ativo || self.ativando || self.ponte.transicao_foco {
+            mensagem(self.hwnd, "Desinstalar o Modo Foco", "O foco está ativo ou mudando. Desative o foco e tente de novo; nada foi apagado.");
             self.despertar();
             return;
         }
+        let plano = self.ponte.plano_desinstalar();
         if !confirmar_destrutivo(
             self.hwnd,
             "Desinstalar o Modo Foco",
-            "Isto desinstala o Modo Foco de verdade: remove as peças internas, os atalhos, os perfis e as configurações. \
-             Tudo vai para a Lixeira, dá para recuperar.\n\nO executável visível sai junto depois que o aplicativo fechar. \
-             Se quiser só começar do zero sem desinstalar, cancele e use Limpar perfis e configurações.",
-            "Desinstalar",
+            &format!(
+                "Mandar para a Lixeira e desinstalar? Estes arquivos e atalhos saem:\n\n{}\n\nO Modo Foco fecha e sai junto. Dá para recuperar da Lixeira. Para só começar do zero, cancele e use Limpar perfis e configurações.",
+                Self::texto_plano(&plano)),
+            "Mandar para a Lixeira e desinstalar",
         ) {
             self.despertar();
             return;
         }
-        match self.ponte.desinstalar() {
-            Err(erro) => aviso(self.hwnd, "Modo Foco", &erro),
+        match self.ponte.desinstalar(&plano) {
+            Err(erro) => aviso(self.hwnd, "Desinstalar o Modo Foco", &erro),
             Ok(()) => {
                 mensagem(
                     self.hwnd,
-                    "Modo Foco",
-                    "Pronto. Vou fechar o Modo Foco e as peças internas e o executável vão para a Lixeira logo em seguida. \
-                     Perfis e configurações já foram para lá e dá para recuperar se mudar de ideia.",
+                    "Desinstalar o Modo Foco",
+                    "Vou fechar o Modo Foco; ele, os perfis e os atalhos vão para a Lixeira e dá para recuperar de lá.",
                 );
                 self.sair = true;
                 unsafe {
@@ -785,182 +1142,425 @@ impl Janela {
 
     // ---- exportar e importar ------------------------------------------
 
-    fn exportar_perfis(&mut self, tipo_inicial: &str) {
-        let perfis_foco = self.ponte.nomes_perfis();
-        let perfis_prio = self.ponte.nomes_prioridade();
-        let foco_atual = self.ponte.perfil_atual.clone();
-        let prio_atual = self.ponte.prioridade_selecionada();
-        let mut linhas = Vec::new();
-        let mut ordem: Vec<(String, String)> = Vec::new();
-        linhas.push(Linha::Nota("Perfis de foco".to_string()));
-        for nome in &perfis_foco {
-            let marcado = tipo_inicial == "foco" && *nome == foco_atual;
-            linhas.push(Linha::Caixa {
-                texto: format!("{} — perfil de foco", nome_exibicao(nome, 44)),
-                marcado,
-            });
-            ordem.push(("foco".to_string(), nome.clone()));
-        }
-        linhas.push(Linha::Nota("Perfis de prioridade".to_string()));
-        for nome in &perfis_prio {
-            let marcado = tipo_inicial == "prioridade" && *nome == prio_atual;
-            linhas.push(Linha::Caixa {
-                texto: format!("{} — perfil de prioridade", nome_exibicao(nome, 44)),
-                marcado,
-            });
-            ordem.push(("prioridade".to_string(), nome.clone()));
-        }
-        linhas.push(Linha::Caixa {
-            texto: "Juntar os perfis marcados num arquivo só".to_string(),
-            marcado: true,
-        });
-        linhas.push(Linha::Nota(
-            "Marcado: um arquivo com todos, para mandar tudo junto para um amigo. Desmarcado: um arquivo para cada perfil, \
-             para mandar separado."
-                .to_string(),
-        ));
-        let n_perfis = ordem.len();
-        let resultado = abrir(
-            self.hwnd,
-            Spec {
-                titulo: "Exportar perfis".to_string(),
-                linhas,
-                botoes: vec![
-                    BotaoDlg::novo("Marcar todos", EstiloBotao::Secundario),
-                    BotaoDlg::novo("Desmarcar todos", EstiloBotao::Secundario),
-                    BotaoDlg::novo("Cancelar", EstiloBotao::Secundario),
-                    BotaoDlg::novo("Exportar", EstiloBotao::Primario),
-                ],
-                padrao: 3,
-                cancelar: Some(2),
-                largura: 540,
-                titulo_vermelho: false,
-                sincronizar_oferta: false,
-                ligadas: Vec::new(),
-                exigir_marcado: true,
-                acoes: vec![AcaoBotao::MarcarTodos, AcaoBotao::DesmarcarTodos, AcaoBotao::Fechar, AcaoBotao::Fechar],
-            },
-        );
-        let Some(resultado) = resultado else {
-            self.despertar();
-            return;
-        };
-        if resultado.botao != 3 {
-            self.despertar();
-            return;
-        }
-        let marcados: Vec<(String, String)> = ordem
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| resultado.caixas.get(*i).copied().unwrap_or(false))
-            .map(|(_, (t, n))| (t.clone(), n.clone()))
-            .collect();
-        let juntar = resultado.caixas.get(n_perfis).copied().unwrap_or(true);
-        if marcados.is_empty() {
-            mensagem(self.hwnd, "Modo Foco", "Marque pelo menos um perfil para exportar.");
-            self.despertar();
-            return;
-        }
-        let quantidade = marcados.len();
-        let rotulo_quantidade = if quantidade == 1 { "1 perfil".to_string() } else { format!("{quantidade} perfis") };
-        if juntar {
-            let Some(caminho) = dialogo_salvar_arquivo(self.hwnd, "Exportar perfis juntos", "modo-foco-perfis.json") else {
-                self.despertar();
-                return;
-            };
-            let pasta = caminho.parent().map(|p| p.to_path_buf()).unwrap_or_default();
-            match self.ponte.exportar(&marcados, true, &pasta, false) {
-                Ok(_) => mensagem(
-                    self.hwnd,
-                    "Modo Foco",
-                    &format!("{rotulo_quantidade} exportado(s) num arquivo só.\nÉ só mandar o arquivo para quem quiser usar."),
-                ),
-                Err(erro) => mensagem_erro(self.hwnd, "Modo Foco", &erro),
-            }
+
+    /// Marcar/desmarcar na aba Perfis. Perfil de foco ligado a CPU ou
+    /// configuração marca o ligado junto (e desmarcar solta junto).
+    fn alternar_selecao_perfil(&mut self, tipo: &str, nome: &str) {
+        let chave = (tipo.to_string(), nome.to_string());
+        let marcar = !self.ui.perfis_selecionados.contains(&chave);
+        if marcar {
+            self.ui.perfis_selecionados.insert(chave);
         } else {
-            let Some(pasta) = dialogo_pasta(self.hwnd, "Escolher a pasta dos arquivos de perfil") else {
-                self.despertar();
-                return;
-            };
-            let existentes: Vec<String> = std::fs::read_dir(&pasta)
-                .map(|itens| itens.filter_map(|i| i.ok()).map(|i| i.file_name().to_string_lossy().to_string()).collect())
-                .unwrap_or_default();
-            let mut conflitos: Vec<String> = Vec::new();
-            for (tipo, nome) in &marcados {
-                let arquivo = nome_arquivo_perfil(tipo, nome);
-                if existentes.iter().any(|e| e.eq_ignore_ascii_case(&arquivo)) {
-                    conflitos.push(arquivo);
-                }
-            }
-            let mut substituir = false;
-            if !conflitos.is_empty() {
-                let lista: Vec<String> = conflitos.iter().take(5).map(|c| format!("- {c}")).collect();
-                let extra = if conflitos.len() > 5 { format!("\n... e mais {}", conflitos.len() - 5) } else { String::new() };
-                let escolha = abrir(
-                    self.hwnd,
-                    Spec {
-                        titulo: "Arquivo com esse nome já existe".to_string(),
-                        linhas: vec![
-                            Linha::Lista(lista),
-                            Linha::Paragrafo(format!(
-                                "Na pasta escolhida já existe arquivo com o mesmo nome.{extra}\nSubstituir troca o arquivo \
-                                 antigo pelo novo. Guardar os dois salva o novo com nome ajustado, sem apagar nada."
-                            )),
-                        ],
-                        botoes: vec![
-                            BotaoDlg::novo("Substituir arquivos", EstiloBotao::Primario),
-                            BotaoDlg::novo("Guardar os dois", EstiloBotao::Secundario),
-                            BotaoDlg::novo("Cancelar", EstiloBotao::Secundario),
-                        ],
-                        padrao: 0,
-                        cancelar: Some(2),
-                        largura: 440,
-                        titulo_vermelho: false,
-                        sincronizar_oferta: false,
-                        ligadas: Vec::new(),
-                        exigir_marcado: false,
-                        acoes: vec![AcaoBotao::Fechar; 3],
-                    },
-                );
-                match escolha.map(|r| r.botao) {
-                    Some(0) => substituir = true,
-                    Some(1) => {}
-                    _ => {
-                        self.despertar();
-                        return;
+            self.ui.perfis_selecionados.remove(&chave);
+        }
+        if tipo == "foco" {
+            for t in ["cpu", "configuracao"] {
+                if let Some(ligado) = self.ponte.ligado_ao_foco(t, nome) {
+                    let chave = (t.to_string(), ligado);
+                    if marcar {
+                        self.ui.perfis_selecionados.insert(chave);
+                    } else {
+                        self.ui.perfis_selecionados.remove(&chave);
                     }
                 }
             }
-            match self.ponte.exportar(&marcados, false, &pasta, substituir) {
-                Ok(criados) => {
-                    let ajustados: Vec<String> = criados
-                        .iter()
-                        .filter_map(|c| c.file_name().map(|f| f.to_string_lossy().to_string()))
-                        .filter(|n| !marcados.iter().any(|(t, nm)| nome_arquivo_perfil(t, nm) == *n))
-                        .collect();
-                    let aviso = if ajustados.is_empty() {
-                        String::new()
-                    } else {
-                        format!("\nAlguns nomes foram ajustados para não sobrescrever arquivo existente: {}.", ajustados[..ajustados.len().min(5)].join(", "))
-                    };
-                    mensagem(
-                        self.hwnd,
-                        "Modo Foco",
-                        &format!(
-                            "{rotulo_quantidade} exportado(s), um arquivo para cada perfil, na pasta escolhida.{aviso}\nÉ só mandar \
-                             cada arquivo para quem quiser usar."
-                        ),
-                    );
+        }
+    }
+
+    fn rotulo_tipo_perfil(tipo: &str) -> &'static str {
+        match tipo {
+            "foco" => "perfil de foco",
+            "cpu" => "perfil de CPU",
+            "configuracao" => "perfil de configuração",
+            _ => "perfil de prioridade",
+        }
+    }
+
+    /// Botão direito num perfil (ou numa pasta): menu no lugar do clique.
+    pub(crate) fn mouse_direito(&mut self, x: i32, y: i32) {
+        let Some((id, _)) = self.item_em(x, y) else {
+            return;
+        };
+        match id {
+            Id::PerfilLinha(tipo, nome) => {
+                let marcado = self
+                    .ui
+                    .perfis_selecionados
+                    .contains(&(tipo.clone(), nome.clone()));
+                let opcoes = vec![
+                    if marcado { "Tirar da seleção".to_string() } else { "Selecionar para exportar/agrupar".to_string() },
+                    "Detalhes".to_string(),
+                    "Duplicar".to_string(),
+                    "Renomear".to_string(),
+                    "Exportar este perfil".to_string(),
+                    "Excluir perfil".to_string(),
+                ];
+                self.abrir_menu_ponto(x, y, opcoes, move |j, escolhido| {
+                    j.acao_menu_perfil(&tipo, &nome, &escolhido);
+                });
+            }
+            Id::GrupoCabecalho(pasta) => {
+                let opcoes = vec![
+                    "Selecionar pasta inteira".to_string(),
+                    "Tirar pasta da seleção".to_string(),
+                    "Renomear pasta".to_string(),
+                    "Desagrupar pasta (os perfis ficam)".to_string(),
+                ];
+                self.abrir_menu_ponto(x, y, opcoes, move |j, escolhido| {
+                    let membros = j
+                        .ponte
+                        .grupos_perfis()
+                        .into_iter()
+                        .find(|(p, _)| *p == pasta)
+                        .map(|(_, m)| m)
+                        .unwrap_or_default();
+                    match escolhido.as_str() {
+                        "Selecionar pasta inteira" => {
+                            for m in membros {
+                                j.ui.perfis_selecionados.insert(("foco".to_string(), m));
+                            }
+                        }
+                        "Tirar pasta da seleção" => {
+                            for m in membros {
+                                j.ui.perfis_selecionados.remove(&("foco".to_string(), m));
+                            }
+                        }
+                        "Renomear pasta" => {
+                            if let Some(novo) = pedir_nome_valor(
+                                j.hwnd,
+                                "Renomear pasta",
+                                "Nome da pasta:",
+                                &pasta,
+                                "Renomear",
+                                true,
+                            ) {
+                                if let Err(erro) = j.ponte.renomear_grupo(&pasta, &novo) {
+                                    mensagem(j.hwnd, "Renomear pasta", &erro);
+                                }
+                            }
+                        }
+                        "Desagrupar pasta (os perfis ficam)" => {
+                            j.ponte.desagrupar_perfis(&membros);
+                            j.ui.agrupado = false;
+                        }
+                        _ => {}
+                    }
+                    j.despertar();
+                });
+            }
+            _ => {}
+        }
+    }
+
+    fn acao_menu_perfil(&mut self, tipo: &str, nome: &str, escolhido: &str) {
+        match escolhido {
+            "Selecionar para exportar/agrupar" | "Tirar da seleção" => self.alternar_selecao_perfil(tipo, nome),
+            "Detalhes" => {
+                self.ui.detalhes_perfil = Some((tipo.to_string(), nome.to_string()));
+            }
+            "Duplicar" => match self.ponte.duplicar_perfil(tipo, nome) {
+                Ok(novo) => mensagem(
+                    self.hwnd,
+                    "Duplicar perfil",
+                    &format!("Perfil duplicado como \"{novo}\"."),
+                ),
+                Err(erro) => mensagem(self.hwnd, "Duplicar perfil", &erro),
+            },
+            "Renomear" => {
+                if let Some(novo) = pedir_nome_valor(
+                    self.hwnd,
+                    "Renomear perfil",
+                    "Nome do perfil:",
+                    nome,
+                    "Renomear",
+                    true,
+                ) {
+                    match self.ponte.renomear_perfil(tipo, nome, &novo) {
+                        Ok(()) => {
+                            // Seleção e detalhes acompanham o nome novo.
+                            if self
+                                .ui
+                                .perfis_selecionados
+                                .remove(&(tipo.to_string(), nome.to_string()))
+                            {
+                                self.ui
+                                    .perfis_selecionados
+                                    .insert((tipo.to_string(), novo.trim().to_string()));
+                            }
+                            if self.ui.detalhes_perfil
+                                == Some((tipo.to_string(), nome.to_string()))
+                            {
+                                self.ui.detalhes_perfil =
+                                    Some((tipo.to_string(), novo.trim().to_string()));
+                            }
+                            self.ui.vinculo_perfil = self.ponte.perfil_atual.clone();
+                            self.atualizar_listas();
+                        }
+                        Err(erro) => mensagem(self.hwnd, "Renomear perfil", &erro),
+                    }
                 }
-                Err(erro) => mensagem_erro(self.hwnd, "Modo Foco", &erro),
+            }
+            "Excluir perfil" => {
+                if confirmar_destrutivo(
+                    self.hwnd,
+                    "Excluir perfil",
+                    &format!("Excluir o {} \"{nome}\"? Não volta. As ligações dele saem junto.", Self::rotulo_tipo_perfil(tipo)),
+                    "Excluir perfil",
+                ) {
+                    let resultado = match tipo {
+                        "foco" => self.ponte.excluir_perfil(nome),
+                        "prioridade" => self.ponte.excluir_prioridade(nome),
+                        "cpu" | "configuracao" => self.ponte.excluir_ajustes(tipo, nome),
+                        _ => Err("Não reconheci esse tipo de perfil. Nada foi excluído.".into()),
+                    };
+                    match resultado {
+                        Ok(()) => {
+                            self.ui.perfis_selecionados
+                                .remove(&(tipo.to_string(), nome.to_string()));
+                            if self.ui.detalhes_perfil
+                                == Some((tipo.to_string(), nome.to_string()))
+                            {
+                                self.ui.detalhes_perfil = None;
+                            }
+                            self.ui.vinculo_perfil = self.ponte.perfil_atual.clone();
+                            self.reiniciar_marcao_prioridade();
+                            self.atualizar_listas();
+                        }
+                        Err(erro) => mensagem(self.hwnd, "Excluir perfil", &erro),
+                    }
+                }
+            }
+            "Exportar este perfil" => {
+                self.exportar_marcados(
+                    &[(tipo.to_string(), nome.to_string())],
+                    "modo-foco-perfis.json",
+                    false,
+                );
+                return;
+            }
+            _ => {}
+        }
+        self.despertar();
+    }
+
+    /// Menu suspenso no ponto do clique (botão direito).
+    fn abrir_menu_ponto(
+        &mut self,
+        x: i32,
+        y: i32,
+        opcoes: Vec<String>,
+        ao_escolher: impl FnOnce(&mut Janela, String) + 'static,
+    ) {
+        APLICAR_COMBO.with(|a| *a.borrow_mut() = Some(Box::new(ao_escolher)));
+        let mut origem = POINT { x, y };
+        unsafe {
+            let _ = windows::Win32::Graphics::Gdi::ClientToScreen(self.hwnd, &mut origem);
+        }
+        let rect_tela = RECT {
+            left: origem.x,
+            top: origem.y,
+            right: origem.x + 1,
+            bottom: origem.y + 1,
+        };
+        let escala = self.escala;
+        let fonte = self
+            .tela
+            .as_ref()
+            .map(|t| t.fontes.pegar(Fonte::Dez))
+            .unwrap_or_default();
+        super::combo::abrir(
+            self.hwnd,
+            super::combo::AlvoCombo::Item(Id::Nenhum),
+            opcoes,
+            0,
+            rect_tela,
+            escala,
+            fonte,
+        );
+        self.ui.combo_aberto = if super::combo::aberto() {
+            Some(Id::Nenhum)
+        } else {
+            APLICAR_COMBO.with(|a| *a.borrow_mut() = None);
+            None
+        };
+    }
+
+    fn exportar_selecionados(&mut self) {
+        let marcados: Vec<(String, String)> =
+            self.ui.perfis_selecionados.iter().cloned().collect();
+        if marcados.is_empty() {
+            mensagem(
+                self.hwnd,
+                "Exportar perfis",
+                "Selecione pelo menos um perfil para exportar.",
+            );
+            self.despertar();
+            return;
+        }
+        self.exportar_marcados(&marcados, "modo-foco-perfis.json", false);
+    }
+
+    fn backup_perfis(&mut self) {
+        // Backup de tudo: perfis + geral (configurações,
+        // vínculos, seleções, catálogo e última ativação).
+        let marcados: Vec<(String, String)> = self
+            .ponte
+            .exportacoes_backup()
+            .into_iter()
+            .map(|(tipo, nome, _)| (tipo, nome))
+            .collect();
+        self.exportar_marcados(&marcados, "modo-foco-backup-perfis.json", true);
+    }
+
+    /// Exporta os marcados num arquivo único, no caminho escolhido.
+    fn exportar_marcados(&mut self, marcados: &[(String, String)], nome_sugerido: &str, backup: bool) {
+        let Some(caminho) = dialogo_salvar_arquivo(self.hwnd, "Exportar perfis", nome_sugerido)
+        else {
+            self.despertar();
+            return;
+        };
+        match self.ponte.exportar_para_arquivo(marcados, &caminho, backup) {
+            Ok(gravados) => mensagem(
+                self.hwnd,
+                "Exportar perfis",
+                &format!(
+                    "{} num arquivo só.\nÉ só mandar o arquivo para quem quiser usar.",
+                    crate::ponte::plural(gravados, "perfil exportado", "perfis exportados")
+                ),
+            ),
+            Err(erro) => mensagem_erro(self.hwnd, "Exportar perfis", &erro),
+        }
+        self.despertar();
+    }
+
+    /// Botão único Agrupado/Desagrupado: agrupa os perfis de foco
+    /// marcados numa pasta; clicando de novo, solta os marcados.
+    fn agrupar_desagrupar(&mut self) {
+        let marcados: Vec<String> = self
+            .ui
+            .perfis_selecionados
+            .iter()
+            .filter(|(tipo, _)| tipo == "foco")
+            .map(|(_, nome)| nome.clone())
+            .collect();
+        if marcados.is_empty() {
+            mensagem(
+                self.hwnd,
+                "Agrupar marcados em pasta",
+                "Selecione os perfis de foco que vão entrar na pasta.",
+            );
+            self.despertar();
+            return;
+        }
+        if self.ui.agrupado {
+            self.ponte.desagrupar_perfis(&marcados);
+            self.ui.agrupado = false;
+        } else {
+            let Some(pasta) = pedir_nome_valor(
+                self.hwnd,
+                "Agrupar marcados em pasta",
+                "Nome da pasta:",
+                "",
+                "Agrupar marcados",
+                true,
+            ) else {
+                self.despertar();
+                return;
+            };
+            match self.ponte.agrupar_perfis(&pasta, &marcados) {
+                Ok(()) => self.ui.agrupado = true,
+                Err(erro) => mensagem(self.hwnd, "Agrupar marcados em pasta", &erro),
             }
         }
         self.despertar();
     }
 
+    fn novo_perfil_ajustes(&mut self, tipo: &str) {
+        let (titulo, rotulo) = if tipo == "cpu" {
+            ("Novo perfil de CPU", "Nome do perfil de CPU:")
+        } else {
+            ("Novo perfil de configuração", "Nome do perfil de configuração:")
+        };
+        if let Some(nome) = pedir_nome(self.hwnd, titulo, rotulo, true) {
+            match self.ponte.criar_perfil_ajustes(tipo, &nome) {
+                Ok(_) => {}
+                Err(erro) => mensagem(self.hwnd, titulo, &erro),
+            }
+        }
+        self.despertar();
+    }
+
+    /// Nos Detalhes do perfil de foco: escolher CPU/configuração ligada.
+    fn escolher_ligado(&mut self, tipo: &str) {
+        let Some((_, perfil_foco)) = self.ui.detalhes_perfil.clone() else {
+            return;
+        };
+        let mut opcoes = vec!["Não ligar".to_string()];
+        opcoes.extend(self.ponte.nomes_ajustes(tipo));
+        let id = if tipo == "cpu" {
+            Id::DetalheCpuLigada
+        } else {
+            Id::DetalheConfigLigada
+        };
+        let tipo = tipo.to_string();
+        self.abrir_combo(id, opcoes, move |j, escolhido| {
+            let nome = (escolhido != "Não ligar").then_some(escolhido.as_str());
+            if let Err(erro) = j.ponte.ligar_ao_foco(&tipo, &perfil_foco, nome) {
+                mensagem(j.hwnd, "Ligar a este perfil", &erro);
+            }
+        });
+    }
+
+    /// Configurações que estavam ativas na última ativação.
+    fn mostrar_configuracoes_ativacao(&mut self) {
+        let Some(ultima) = self.ponte.ultima_ativacao.clone() else {
+            mensagem(self.hwnd, "Registro da ativação", "Nenhuma ativação registrada ainda. Ative o foco uma vez e o registro aparece aqui.");
+            self.despertar();
+            return;
+        };
+        let quando = ultima.get("quando").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let perfil = ultima.get("perfil").and_then(|v| v.as_str()).unwrap_or("");
+        let foto = ultima.get("configuracoes").cloned();
+        let mut linhas = vec![Linha::Paragrafo(format!(
+            "Registro da ativação: {} · perfil \"{perfil}\".",
+            crate::ponte::data_hora_local(quando)
+        ))];
+        match foto {
+            Some(foto) if foto.as_object().map(|o| !o.is_empty()).unwrap_or(false) => {
+                let mut textos = crate::ponte::linhas_ajustes_cpu(&foto);
+                textos.extend(crate::ponte::linhas_ajustes_configuracao(&foto));
+                linhas.push(Linha::Lista(textos));
+            }
+            _ => linhas.push(Linha::Paragrafo(
+                "Não guardei as configurações desta ativação. Da próxima ativação em diante, elas ficam aqui."
+                    .to_string(),
+            )),
+        }
+        let _ = abrir(
+            self.hwnd,
+            Spec {
+                titulo: "Configurações da ativação".to_string(),
+                linhas,
+                botoes: vec![BotaoDlg::novo("Fechar", EstiloBotao::Primario)],
+                padrao: 0,
+                cancelar: Some(0),
+                largura: 520,
+                titulo_vermelho: false,
+                sincronizar_oferta: false,
+                ligadas: Vec::new(),
+                exigir_marcado: false,
+                caixas_obrigatorias: Vec::new(),
+                acoes: vec![AcaoBotao::Fechar],
+            },
+        );
+        self.despertar();
+    }
+
+    /// Importar com prévia: nome repetido entra como "(1)", sem
+    /// sobrescrever nada em silêncio.
     fn importar_perfis(&mut self) {
-        if self.ponte.foco_ativo {
-            mensagem(self.hwnd, "Modo Foco", "Desative o foco para importar perfil: importar no meio trocaria o perfil da tela sem trocar o que a vigilância está usando.");
+        if self.ponte.foco_ativo || self.ativando || self.ponte.transicao_foco {
+            mensagem(self.hwnd, "Importar perfis", "Desative o foco para importar perfis. Nada foi importado.");
             self.despertar();
             return;
         }
@@ -968,88 +1568,159 @@ impl Janela {
             self.despertar();
             return;
         };
-        let exportacoes = match self.ponte.validar_importacao_arquivo(&caminho) {
+        let previa_core = match self.ponte.validar_importacao_arquivo(&caminho) {
             Ok(e) => e,
             Err(erro) => {
-                mensagem_erro(self.hwnd, "Modo Foco", &erro);
+                let texto = if erro.contains("Nada foi importado") {
+                    erro
+                } else {
+                    format!("{erro} Nada foi importado.")
+                };
+                mensagem_erro(self.hwnd, "Importar perfis", &texto);
                 self.despertar();
                 return;
             }
         };
-        let lote = exportacoes.len() > 1;
-        let mut substituicoes = Vec::new();
-        for exportacao in &exportacoes {
+        let exportacoes = &previa_core.exportacoes;
+        // Prévia com o nome final de cada um (repetido vira "(1)").
+        let mut existentes: std::collections::BTreeMap<String, BTreeSet<String>> =
+            std::collections::BTreeMap::new();
+        existentes.insert("foco".into(), self.ponte.nomes_perfis().into_iter().collect());
+        existentes.insert(
+            "prioridade".into(),
+            self.ponte.nomes_prioridade().into_iter().collect(),
+        );
+        existentes.insert("cpu".into(), self.ponte.nomes_ajustes("cpu").into_iter().collect());
+        existentes.insert(
+            "configuracao".into(),
+            self.ponte.nomes_ajustes("configuracao").into_iter().collect(),
+        );
+        let mut previa: Vec<String> = Vec::new();
+        for exportacao in exportacoes {
             let tipo = exportacao.get("tipo").and_then(|v| v.as_str()).unwrap_or("");
             let nome = exportacao.get("nome").and_then(|v| v.as_str()).unwrap_or("");
-            let existe = if tipo == "foco" {
-                self.ponte.nomes_perfis().iter().any(|n| n == nome)
-            } else {
-                self.ponte.nomes_prioridade().iter().any(|n| n == nome)
+            let conjunto = existentes.entry(tipo.to_string()).or_default();
+            let final_nome =
+                modo_foco_core::export_import::nome_disponivel(nome, conjunto);
+            conjunto.insert(final_nome.clone());
+            let detalhe = match tipo {
+                "foco" => crate::ponte::plural(
+                    exportacao
+                        .get("aplicativos")
+                        .and_then(|v| v.as_array())
+                        .map(|a| a.len())
+                        .unwrap_or(0),
+                    "aplicativo fica aberto",
+                    "aplicativos ficam abertos",
+                ),
+                "prioridade" => crate::ponte::plural(
+                    exportacao
+                        .get("niveis")
+                        .and_then(|v| v.as_object())
+                        .map(|o| o.len())
+                        .unwrap_or(0),
+                    "aplicativo com nível",
+                    "aplicativos com nível",
+                ),
+                "geral" => format!(
+                    "configurações, {}, seleções e última ativação",
+                    crate::ponte::plural(
+                        exportacao
+                            .get("vinculos_processo")
+                            .and_then(|v| v.as_object())
+                            .map(|o| o.len())
+                            .unwrap_or(0),
+                        "vínculo",
+                        "vínculos",
+                    )
+                ),
+                _ => crate::ponte::plural(
+                    exportacao
+                        .get("ajustes")
+                        .and_then(|v| v.as_object())
+                        .map(|o| o.len())
+                        .unwrap_or(0),
+                    "ajuste",
+                    "ajustes",
+                ),
             };
-            let mut substituir = false;
-            if existe {
-                let rotulo = if tipo == "foco" { "perfil de foco" } else { "perfil de prioridade" };
-                let aviso_lote = if lote { "\nCancelar cancela a importação inteira: nenhum perfil do arquivo entra." } else { "" };
-                let escolha = abrir(
-                    self.hwnd,
-                    Spec {
-                        titulo: "Perfil com esse nome já existe".to_string(),
-                        linhas: vec![Linha::Paragrafo(format!(
-                            "Já existe um {rotulo} chamado '{}'.\nSubstituir troca o conteúdo e os vínculos dele pelos do arquivo. \
-                             Guardar os dois mantém o seu e importa o novo com nome ajustado.{aviso_lote}",
-                            nome_exibicao(nome, NOME_PERFIL_LIMITE_MENSAGEM)
-                        ))],
-                        botoes: vec![
-                            BotaoDlg::novo("Substituir", EstiloBotao::Primario),
-                            BotaoDlg::novo("Guardar os dois", EstiloBotao::Secundario),
-                            BotaoDlg::novo("Cancelar", EstiloBotao::Secundario),
-                        ],
-                        padrao: 0,
-                        cancelar: Some(2),
-                        largura: 420,
-                        titulo_vermelho: false,
-                        sincronizar_oferta: false,
-                        ligadas: Vec::new(),
-                        exigir_marcado: false,
-                        acoes: vec![AcaoBotao::Fechar; 3],
-                    },
-                );
-                match escolha.map(|r| r.botao) {
-                    Some(0) => substituir = true,
-                    Some(1) => {}
-                    _ => {
-                        self.despertar();
-                        return;
-                    }
-                }
-            }
-            substituicoes.push(substituir);
+            let repetido = if final_nome != nome {
+                " (nome repetido: entra com esse nome novo; o seu fica como está)"
+            } else {
+                ""
+            };
+            previa.push(format!(
+                "{} \"{final_nome}\" — {detalhe}{repetido}",
+                Self::rotulo_tipo_perfil(tipo)
+            ));
         }
-        self.ponte.aplicar_importacao(&exportacoes, &substituicoes);
-        self.ui.vinculo_perfil = self.ponte.perfil_atual.clone();
-        self.reiniciar_marcao_prioridade();
-        self.atualizar_listas();
-        let mut descricoes = Vec::new();
-        for exportacao in &exportacoes {
-            let tipo = exportacao.get("tipo").and_then(|v| v.as_str()).unwrap_or("");
-            let nome = exportacao.get("nome").and_then(|v| v.as_str()).unwrap_or("");
-            let rotulo = if tipo == "foco" { "perfil de foco" } else { "perfil de prioridade" };
-            descricoes.push(format!("{rotulo} '{}'", nome_exibicao(nome, NOME_PERFIL_LIMITE_MENSAGEM)));
-        }
-        let mensagem_final = if descricoes.len() == 1 {
-            let mut d = descricoes[0].clone();
-            if let Some(c) = d.get_mut(0..1) {
-                c.make_ascii_uppercase();
-            }
-            format!("{d} importado e já selecionado.")
+        // Prévia da ponte: o que muda de verdade, com válvula
+        // desligando em destaque. Backup geral sobrescreve
+        // configurações/vínculos/seleções: nunca prometer o
+        // contrário.
+        let tem_geral = exportacoes
+            .iter()
+            .any(|e| e.get("tipo").and_then(|v| v.as_str()) == Some("geral"));
+        // Alertas do core (válvula, percent, Tempo real) entram
+        // no topo da lista, em destaque, antes de aplicar.
+        let detalhe = self.ponte.previa_importacao(exportacoes, &previa_core.alertas);
+        let (alertas, resto) = detalhe.split_at(previa_core.alertas.len().min(detalhe.len()));
+        let mut previa_com_alertas: Vec<String> = alertas.to_vec();
+        previa_com_alertas.extend(previa);
+        previa_com_alertas.extend(resto.iter().cloned());
+        let previa = previa_com_alertas;
+        let texto_previa = if tem_geral {
+            "Estes perfis vão entrar assim. O backup geral substitui suas configurações, vínculos e seleções atuais pelos do arquivo — confira o que muda abaixo."
         } else {
-            let mostrados: Vec<String> = descricoes.iter().take(10).map(|d| format!("- {d}")).collect();
-            let extra = if descricoes.len() > 10 { format!("\n... e mais {}", descricoes.len() - 10) } else { String::new() };
-            format!("{} perfis importados e já selecionados:\n{}{}", descricoes.len(), mostrados.join("\n"), extra)
+            "Estes perfis vão entrar assim. Nome repetido entra com nome novo; o seu fica como está."
         };
-        mensagem(self.hwnd, "Modo Foco", &mensagem_final);
+        let resultado = abrir(
+            self.hwnd,
+            Spec {
+                titulo: "Importar perfis".to_string(),
+                linhas: vec![
+                    Linha::Paragrafo(texto_previa.to_string()),
+                    Linha::Lista(previa),
+                ],
+                botoes: vec![
+                    BotaoDlg::novo("Importar perfis", EstiloBotao::Primario),
+                    BotaoDlg::novo("Cancelar", EstiloBotao::Secundario),
+                ],
+                padrao: 0,
+                cancelar: Some(1),
+                largura: 540,
+                titulo_vermelho: false,
+                sincronizar_oferta: false,
+                ligadas: Vec::new(),
+                exigir_marcado: false,
+                caixas_obrigatorias: Vec::new(),
+                acoes: vec![AcaoBotao::Fechar; 2],
+            },
+        );
+        if resultado.map(|r| r.botao != 0).unwrap_or(true) {
+            self.despertar();
+            return;
+        }
+        let substituicoes = vec![false; exportacoes.len()];
+        match self.ponte.aplicar_importacao(exportacoes, &substituicoes) {
+            Ok(importados) => {
+                self.ui.vinculo_perfil = self.ponte.perfil_atual.clone();
+                self.reiniciar_marcao_prioridade();
+                self.atualizar_listas();
+                mensagem(
+                    self.hwnd,
+                    "Importar perfis",
+                    &format!(
+                        "{}.",
+                        crate::ponte::plural(importados, "perfil importado", "perfis importados")
+                    ),
+                );
+            }
+            Err(erro) => mensagem_erro(self.hwnd, "Importar perfis", &erro),
+        }
         self.despertar();
     }
+
 
     // ---- atualização ---------------------------------------------------
 
@@ -1076,7 +1747,7 @@ impl Janela {
 
     /// Oferece a atualização quando não há foco nem cartão na frente.
     fn oferecer_atualizacao(&mut self) {
-        if self.ponte.foco_ativo || self.modal_aberto() || self.cartao.is_some() || self.ponte.atualizando {
+        if self.ponte.foco_ativo || self.ativando || self.modal_aberto() || self.cartao.is_some() || self.ponte.atualizando {
             return;
         }
         let Some(disponivel) = self.atualizacao_disponivel.clone() else {
@@ -1087,44 +1758,47 @@ impl Janela {
             return;
         }
         let texto = format!(
-            "Saiu a versão {} do Modo Foco (a sua é a {}).\nAtualizar agora? Seus perfis ficam como estão.",
+            "Saiu a versão {} (a sua é a {}). Atualizar fecha e reabre o Modo Foco na versão nova; seus perfis ficam como estão.",
             disponivel.versao, VERSAO
         );
-        let aceitar = if self.atualizacao_abertura {
-            // Abrindo: sempre pergunta, sem "não perguntar mais".
-            perguntar_sim_nao(self.hwnd, "Modo Foco", &texto)
-        } else {
-            let escolha = abrir(
-                self.hwnd,
-                Spec {
-                    titulo: "Modo Foco".to_string(),
-                    linhas: vec![Linha::Paragrafo(texto.clone())],
-                    botoes: vec![
-                        BotaoDlg::novo("Sim", EstiloBotao::Primario),
-                        BotaoDlg::novo("Não", EstiloBotao::Secundario),
-                        BotaoDlg::novo("Não perguntar mais desta versão", EstiloBotao::Secundario),
-                    ],
-                    padrao: 0,
-                    cancelar: Some(1),
-                    largura: 440,
-                    titulo_vermelho: false,
-                    sincronizar_oferta: false,
-                    ligadas: Vec::new(),
-                    exigir_marcado: false,
-                    acoes: vec![AcaoBotao::Fechar; 3],
-                },
-            )
-            .map(|r| r.botao)
-            .unwrap_or(1);
-            match escolha {
-                0 => true,
-                2 => {
-                    self.ponte.silenciar_atualizacao(&disponivel.versao);
-                    self.atualizacao_disponivel = None;
-                    false
-                }
-                _ => false,
+        // Abrindo: sempre pergunta, sem "não perguntar mais".
+        let mut botoes = vec![
+            BotaoDlg::novo("Atualizar agora", EstiloBotao::Primario),
+            BotaoDlg::novo("Agora não", EstiloBotao::Secundario),
+        ];
+        if !self.atualizacao_abertura {
+            botoes.push(BotaoDlg::novo(
+                "Não perguntar mais desta versão",
+                EstiloBotao::Secundario,
+            ));
+        }
+        let n_botoes = botoes.len();
+        let escolha = abrir(
+            self.hwnd,
+            Spec {
+                titulo: "Atualização disponível".to_string(),
+                linhas: vec![Linha::Paragrafo(texto)],
+                botoes,
+                padrao: 0,
+                cancelar: Some(1),
+                largura: 440,
+                titulo_vermelho: false,
+                sincronizar_oferta: false,
+                ligadas: Vec::new(),
+                exigir_marcado: false,
+                caixas_obrigatorias: Vec::new(),
+                acoes: vec![AcaoBotao::Fechar; n_botoes],
+            },
+        )
+        .map(|r| r.botao)
+        .unwrap_or(1);
+        let aceitar = match escolha {
+            0 => true,
+            2 => {
+                self.ponte.silenciar_atualizacao(&disponivel.versao);
+                false
             }
+            _ => false,
         };
         self.atualizacao_abertura = false;
         self.atualizacao_disponivel = None;
@@ -1136,23 +1810,26 @@ impl Janela {
     }
 
     fn aplicar_atualizacao(&mut self, disponivel: &AtualizacaoDisponivel) {
-        if self.ponte.foco_ativo {
-            mensagem(self.hwnd, "Modo Foco", "Desative o foco para atualizar.");
+        if self.ponte.foco_ativo || self.ativando || self.ponte.transicao_foco {
+            mensagem(self.hwnd, "Atualização disponível", "Desative o foco para atualizar. Nada foi trocado.");
+            return;
+        }
+        if self.ponte.atualizando {
             return;
         }
         self.ponte.atualizando = true;
         self.ponte
             .registrar("Baixando a atualização. O Modo Foco fecha e reabre sozinho na versão nova.");
-        match atualizacao::baixar_e_trocar(disponivel) {
-            Ok(()) => {
-                self.ponte.saiu = true;
-                self.sair = true;
-            }
-            Err(erro) => {
-                self.ponte.atualizando = false;
-                mensagem(self.hwnd, "Modo Foco", &erro);
-            }
-        }
+        // Download fora da thread da janela, com timeout: a
+        // janela continua viva e o resultado volta no tick.
+        let disponivel = disponivel.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.atualizacao_download_rx = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(atualizacao::baixar_e_trocar(&disponivel));
+        });
+        self.layout_sujo = true;
+        self.despertar();
     }
 
     // ---- ofertas e avisos da válvula ----------------------------------
@@ -1160,9 +1837,26 @@ impl Janela {
     /// Aplicativo vinculado (ou jogo conhecido) abriu: pergunta o perfil.
     fn oferecer(&mut self, oferta: &Oferta) {
         self.mostrar();
+        if self.ativando || self.ponte.transicao_foco || self.ponte.foco_ativo {
+            return;
+        }
         if oferta.jogo {
-            // Jogo abriu e a opção está ligada: mesma confirmação de sempre.
-            self.alternar_foco();
+            // Jogo abriu: marca o jogo como permitido e entra no
+            // caminho único com confirmação (nunca fecha o jogo).
+            let oferta_jogo = Oferta {
+                aplicativo: oferta.aplicativo.clone(),
+                perfil: oferta.perfil.clone(),
+                prioridade: oferta.prioridade.clone(),
+                jogo: true,
+            };
+            match self.ponte.preparar_oferta(&oferta_jogo) {
+                Ok(()) => self.alternar_foco(),
+                Err(erro) => mensagem(self.hwnd, "Ativar foco", &erro),
+            }
+            self.ui.vinculo_perfil = self.ponte.perfil_atual.clone();
+            self.sincronizar_bandeira();
+            self.layout_sujo = true;
+            self.despertar();
             return;
         }
         let nomes = self.ponte.nomes_perfis();
@@ -1171,7 +1865,7 @@ impl Janela {
             .iter()
             .position(|(_, completo)| **completo == oferta.perfil)
             .unwrap_or(0);
-        let mut opcoes_prio = vec!["Nenhum".to_string()];
+        let mut opcoes_prio = vec!["Não ligar".to_string()];
         opcoes_prio.extend(self.ponte.nomes_prioridade());
         let ligadas: Vec<(String, Vec<String>)> = nomes
             .iter()
@@ -1185,8 +1879,7 @@ impl Janela {
                 titulo: "Aplicativo vinculado abriu".to_string(),
                 linhas: vec![
                     Linha::Paragrafo(format!(
-                        "{} abriu. Quer ativar o foco com qual perfil? O perfil de prioridade ligado a ele vem marcado junto, \
-                         e dá para trocar.",
+                        "{} abriu. Ativar o foco com qual perfil? Depois eu confirmo o que vai fechar.",
                         oferta.aplicativo
                     )),
                     Linha::Combo {
@@ -1211,6 +1904,7 @@ impl Janela {
                 sincronizar_oferta: true,
                 ligadas,
                 exigir_marcado: false,
+                caixas_obrigatorias: Vec::new(),
                 acoes: vec![AcaoBotao::Fechar; 2],
             },
         );
@@ -1237,8 +1931,9 @@ impl Janela {
                 prioridade,
                 jogo: false,
             };
-            if let Err(erro) = self.ponte.aceitar_oferta(&aceita) {
-                mensagem(self.hwnd, "Modo Foco", &erro);
+            match self.ponte.preparar_oferta(&aceita) {
+                Ok(()) => self.alternar_foco(),
+                Err(erro) => mensagem(self.hwnd, "Ativar foco", &erro),
             }
             self.ui.vinculo_perfil = self.ponte.perfil_atual.clone();
             self.sincronizar_bandeira();
@@ -1259,73 +1954,144 @@ impl Janela {
         mensagem(
             self.hwnd,
             "Válvula de escape",
-            &format!("A válvula de escape deixou este aviso para você:\n\n{}", pendentes.join("\n\n")),
+            &pendentes.join("\n\n"),
         );
         self.despertar();
     }
 
     // ---- listas, RAM, limitador, válvula ------------------------------
 
+    /// Troca de aba (etapa 19): libera as listas das abas que
+    /// fecharam e reconstrói a da aba que abriu, na hora.
+    /// Marcação, pesquisa e ordenação moram fora das listas e
+    /// não são tocadas.
+    pub(crate) fn trocar_aba(&mut self, nova: usize) {
+        self.aba = nova;
+        self.ui.combo_aberto = None;
+        super::combo::fechar();
+        self.liberar_listas_fora_da_aba();
+        let listas = crate::ponte::listas_da_aba(self.aba);
+        if listas.foto || listas.prioridade {
+            self.atualizar_listas();
+        }
+        if listas.cpu || listas.valvula {
+            self.atualizar_cpu();
+        }
+        self.layout_sujo = true;
+    }
+
+    /// Libera lista que a aba atual não usa. Devolve os bytes
+    /// retidos aproximados que saíram, para o registro declarar
+    /// o ganho sem inflar.
+    pub(crate) fn liberar_listas_fora_da_aba(&mut self) -> usize {
+        let listas = crate::ponte::listas_da_aba(self.aba);
+        let mut liberados = 0usize;
+        if !listas.foto {
+            if let Some(foto) = self.foto.take() {
+                liberados += crate::ponte::bytes_linhas_foco(&foto.linhas)
+                    + crate::ponte::bytes_linhas_prioridade(&foto.linhas_prioridade)
+                    + foto.desempenho.capacity();
+            }
+            liberados += self.assinatura_lista.capacity();
+            self.assinatura_lista = String::new();
+        } else if let Some(foto) = &mut self.foto {
+            // Na aba Foco/Perfis a cópia da Prioridade dentro da
+            // foto não é usada: sai também.
+            if !foto.linhas_prioridade.is_empty() {
+                liberados += crate::ponte::bytes_linhas_prioridade(&foto.linhas_prioridade);
+                foto.linhas_prioridade = Vec::new();
+            }
+        }
+        if !listas.prioridade && !self.prioridade.is_empty() {
+            liberados += crate::ponte::bytes_linhas_prioridade(&self.prioridade)
+                + self.assinatura_prioridade.capacity();
+            self.prioridade = Vec::new();
+            self.assinatura_prioridade = String::new();
+        }
+        if !listas.cpu && !self.cpu_linhas.is_empty() {
+            liberados += crate::ponte::bytes_linhas_texto(&self.cpu_linhas);
+            self.cpu_linhas = Vec::new();
+        }
+        if !listas.valvula && !self.valvula_registro.is_empty() {
+            liberados += crate::ponte::bytes_linhas_texto(&self.valvula_registro);
+            self.valvula_registro = Vec::new();
+        }
+        if liberados > 0 {
+            diagnostico(
+                "listas liberadas",
+                &format!("aba {} liberou cerca de {liberados} bytes de listas de abas fechadas", self.aba),
+            );
+        }
+        liberados
+    }
+
     /// Lista da aba Foco e da Prioridade, num snapshot cada; só redesenha
-    /// se algo mudou (a lista não pisca nem pula).
+    /// se algo mudou (a lista não pisca nem pula). Etapa 19: aba
+    /// que não usa lista nenhuma não lê processo à toa nem retém
+    /// lista; ao voltar, reconstrói.
     pub(crate) fn atualizar_listas(&mut self) {
-        let foto = self.ponte.fotografar_lista();
-        let mut assinatura = format!("{:?}", foto.linhas.iter().map(|l| (&l.lower, l.partes, l.janela, (l.memoria_mb / 50.0) as i32, &l.filhos, l.marcado, l.travado)).collect::<Vec<_>>());
-        assinatura.push_str(&format!("{:?}", (foto.oculto_mb / 50.0) as i32));
-        let foto_processos_cache = (foto.processos.clone(), foto.meu_pid, foto.pai_pid);
+        let listas = crate::ponte::listas_da_aba(self.aba);
+        if !listas.foto && !listas.prioridade {
+            self.liberar_listas_fora_da_aba();
+            return;
+        }
+        let mut foto = self.ponte.fotografar_lista();
+        if listas.prioridade {
+            // Prioridade sai da mesma foto do Foco: fonte única,
+            // sem segunda leitura. Serviço de launcher entra só
+            // nela (etapa 18). A foto em si não fica retida.
+            let linhas_prioridade = std::mem::take(&mut foto.linhas_prioridade);
+            drop(foto);
+            self.foto = None;
+            self.assinatura_lista = String::new();
+            self.atualizar_prioridade(linhas_prioridade);
+            return;
+        }
+        // Foco/Perfis: a cópia da Prioridade não fica retida.
+        foto.linhas_prioridade = Vec::new();
+        if !self.prioridade.is_empty() {
+            self.prioridade = Vec::new();
+            self.assinatura_prioridade = String::new();
+        }
+        let mut assinatura = crate::ponte::assinatura_linhas_foco(&foto.linhas);
+        // Assinatura fina: a RAM de cada linha e os totais na
+        // precisão que a tela mostra (0,1 MB), igual ao
+        // Gerenciador. A faixa de 50 MB deixava o número até
+        // cerca de 49 MB defasado.
+        let mut valores: Vec<f64> = foto.linhas.iter().map(|l| l.memoria_mb).collect();
+        valores.extend([foto.total_mb, foto.livre_mb, foto.oculto_mb]);
+        assinatura.push_str(&crate::exibicao::assinatura_ram_fina(&valores));
+        assinatura.push_str(&foto.desempenho);
         if assinatura != self.assinatura_lista || self.foto.is_none() {
             self.assinatura_lista = assinatura;
             self.foto = Some(foto);
             self.layout_sujo = true;
         }
-        self.atualizar_prioridade(&foto_processos_cache);
     }
 
-    /// Lista da aba Prioridade: só aplicativo conhecido (lista fechada),
-    /// fora o próprio Modo Foco; ordem por memória.
-    fn atualizar_prioridade(&mut self, foto: &(Vec<modo_foco_core::types::Processo>, u32, u32)) {
-        // Mesma leitura da lista do Foco: sem segunda foto de processos.
-        let (processos, meu_pid, pai_pid) = (&foto.0, foto.1, foto.2);
-        let mut grupos: BTreeMap<String, LinhaPrioridadeTmp> = BTreeMap::new();
-        for processo in processos {
-            if processo.pid == meu_pid || processo.pid == pai_pid {
-                continue;
-            }
-            let conhecido = CLOSEABLE.iter().any(|c| *c == processo.lower);
-            if !conhecido || PROTECTED.iter().any(|p| *p == processo.lower) {
-                continue;
-            }
-            let grupo = grupos.entry(processo.lower.clone()).or_insert_with(|| LinhaPrioridadeTmp {
-                nome: processo.name.clone(),
-                lower: processo.lower.clone(),
-                caminho: processo.path.clone(),
-                memoria: 0,
-                partes: 0,
-            });
-            grupo.memoria += processo.memory;
-            grupo.partes += 1;
-        }
-        let mut linhas: Vec<super::paginas::LinhaPrioridade> = grupos
-            .into_values()
-            .map(|g| super::paginas::LinhaPrioridade {
-                nome: g.nome,
-                editora: if g.caminho.is_empty() { String::new() } else { modo_foco_win::editora_de(&g.caminho) },
-                lower: g.lower,
-                memoria_mb: g.memoria as f64 / (1024.0 * 1024.0),
-                partes: g.partes,
-            })
-            .collect();
-        linhas.sort_by(|a, b| b.memoria_mb.partial_cmp(&a.memoria_mb).unwrap_or(std::cmp::Ordering::Equal));
-        let assinatura = linhas.iter().map(|l| format!("{}:{}:{}:{}", l.lower, l.editora, l.partes, l.memoria_mb as i64)).collect::<Vec<_>>().join("|");
+    /// Lista da aba Prioridade: os mesmos aplicativos da aba Foco
+    /// (conhecidos e identificados ao vivo) mais serviço de
+    /// launcher, derivados da mesma foto. Identificado nasce
+    /// desmarcado, salvo nível já salvo
+    /// no perfil; reconhecer não marca nem limita sozinho.
+    fn atualizar_prioridade(&mut self, linhas: Vec<super::paginas::LinhaPrioridade>) {
+        // Ordem da foto do Foco, sem reordenar por RAM aqui: a
+        // ordenação da tela é escolha da pessoa, igual nas duas abas.
+        let mut assinatura = crate::ponte::assinatura_linhas_prioridade(&linhas);
+        let valores: Vec<f64> = linhas.iter().map(|l| l.memoria_mb).collect();
+        assinatura.push_str(&crate::exibicao::assinatura_ram_fina(&valores));
         if assinatura != self.assinatura_prioridade {
             self.assinatura_prioridade = assinatura;
             let conhecidos: BTreeSet<String> = linhas.iter().map(|l| l.lower.clone()).collect();
             // Quem sumiu da lista sai das marcações; quem ficou mantém.
             self.ui.prioridade_marcados.retain(|k, _| conhecidos.contains(k));
             self.ui.prioridade_niveis.retain(|k, _| conhecidos.contains(k));
+            // Aplicativo que abre depois entra ja marcado se estiver
+            // no perfil selecionado, no nivel salvo dele.
+            let niveis_salvos = self.ponte.niveis_prioridade();
             for linha in &linhas {
-                self.ui.prioridade_marcados.entry(linha.lower.clone()).or_insert(false);
-                self.ui.prioridade_niveis.entry(linha.lower.clone()).or_insert_with(|| "Alta".to_string());
+                self.ui.prioridade_marcados.entry(linha.lower.clone()).or_insert_with(|| niveis_salvos.contains_key(&linha.lower));
+                self.ui.prioridade_niveis.entry(linha.lower.clone()).or_insert_with(|| niveis_salvos.get(&linha.lower).cloned().unwrap_or_else(|| "Alta".to_string()));
             }
             self.prioridade = linhas;
             self.layout_sujo = true;
@@ -1334,30 +2100,51 @@ impl Janela {
 
     pub(crate) fn atualizar_ram(&mut self) {
         let ram = self.ponte.ram_status();
-        if ram != self.ram {
+        // Só redesenha quando o número exibido muda (1 casa/%):
+        // variação invisível não causa relayout completo.
+        let assinatura = match ram {
+            Some(r) => modo_foco_win::puro_ui::assinatura_ram(
+                r.usado_gb,
+                r.total_gb,
+                r.livre_gb,
+                r.carga_percent,
+            ),
+            None => String::new(),
+        };
+        if assinatura != self.ram_assinatura {
+            self.ram_assinatura = assinatura;
             self.ram = ram;
-            self.layout_sujo = true;
-            self.despertar();
+            self.despertar_visual();
         }
     }
 
+    /// Listas do Limitador e da Válvula: cada uma só é montada e
+    /// retida na aba dela (etapa 19).
     pub(crate) fn atualizar_cpu(&mut self) {
-        let linhas = linhas_status_cpu(
-            &self.ponte.limitados_status,
-            &self.ponte.desistidos,
-            self.ponte.foco_ativo,
-            self.ponte.limitador_ligado(),
-            &self.ponte.erro_limitador,
-            &self.ponte.limitados_historico,
-        );
-        if linhas != self.cpu_linhas {
-            self.cpu_linhas = linhas;
-            self.layout_sujo = true;
+        let listas = crate::ponte::listas_da_aba(self.aba);
+        if listas.cpu {
+            let linhas = linhas_status_cpu(
+                &self.ponte.limitados_status,
+                &self.ponte.desistidos,
+                self.ponte.foco_ativo,
+                self.ponte.limitador_ligado(),
+                &self.ponte.erro_limitador,
+                &self.ponte.limitados_historico,
+            );
+            if linhas != self.cpu_linhas {
+                self.cpu_linhas = linhas;
+                self.layout_sujo = true;
+            }
         }
-        let registro = linhas_registro_valvula(&self.ponte.config);
-        if registro != self.valvula_registro {
-            self.valvula_registro = registro;
-            self.layout_sujo = true;
+        if listas.valvula {
+            let registro = linhas_registro_valvula(&self.ponte.config);
+            if registro != self.valvula_registro {
+                self.valvula_registro = registro;
+                self.layout_sujo = true;
+            }
+        }
+        if !listas.cpu || !listas.valvula {
+            self.liberar_listas_fora_da_aba();
         }
     }
 
@@ -1376,16 +2163,21 @@ impl Janela {
             if let Ok((plano, fechados)) = rx.try_recv() {
                 self.ativacao_rx = None;
                 self.ativando = false;
-                self.ponte.concluir_ativacao(plano, fechados);
+                if let Err(erro) = self.ponte.concluir_ativacao(plano, fechados) {
+                    mensagem(self.hwnd, "Ativar foco", &erro);
+                }
                 self.sincronizar_bandeira();
                 self.layout_sujo = true;
             }
         }
         if self.ponte.processar_eventos() {
             self.layout_sujo = true;
-            self.sincronizar_campos();
             self.sincronizar_bandeira();
         }
+        // Toda volta do relógio: caixa fora de foco mostra o valor
+        // salvo vigente, sempre. Caixa vazia com valor selecionado
+        // é defeito (visto em 2026-12-30 no campo de MB).
+        self.sincronizar_campos();
         // Bandeira e atalho global.
         let mut eventos = Vec::new();
         for rx in &self.eventos_bandeja {
@@ -1393,10 +2185,17 @@ impl Janela {
                 eventos.push(e);
             }
         }
+        // Com diálogo aberto (ou saindo), todo evento de
+        // bandeja/atalho é descartado por igual: não executa
+        // atrás do modal nem fica guardado para depois. Sem
+        // modal, o menu inteiro executa (filtro testado em
+        // puro_ui; a condição invertida aqui matava o menu).
+        let eventos = modo_foco_win::puro_ui::eventos_bandeja_para_executar(
+            eventos,
+            self.modal_aberto(),
+            self.sair,
+        );
         for evento in eventos {
-            if self.modal_aberto() && matches!(evento, EventoBandeja::AlternarFoco | EventoBandeja::Sair) {
-                continue; // caixa nativa aberta: não empilha outra pergunta
-            }
             match evento {
                 EventoBandeja::Abrir => self.mostrar(),
                 EventoBandeja::Configuracoes => {
@@ -1407,17 +2206,52 @@ impl Janela {
                 EventoBandeja::AlternarFoco => self.alternar_foco(),
                 EventoBandeja::Sair => self.sair_de_verdade(),
             }
+            // Sair destruiu a janela: o resto do lote não roda
+            // sobre HWND morto.
+            if self.sair {
+                self.em_tick = false;
+                return;
+            }
         }
-        // Segunda instância pediu para mostrar a janela.
+        // Segunda instância pediu para mostrar a janela. Com
+        // modal, o sinal é descartado, não executado depois.
         let sinal = self.ponte.pasta_dados.join("mostrar-janela.txt");
         if sinal.exists() {
             let _ = std::fs::remove_file(&sinal);
-            self.mostrar();
+            if !modo_foco_win::puro_ui::evento_bandeja_descartar(
+                self.modal_aberto(),
+                self.sair,
+            ) {
+                self.mostrar();
+            }
         }
         // Aviso da pasta de dados (migração), como o Python (400 ms).
         if self.ticks == 2 {
             if let Some(aviso) = self.ponte.aviso_pasta.clone() {
-                mensagem(self.hwnd, "Modo Foco", &aviso);
+                mensagem(self.hwnd, "Pasta de dados", &aviso);
+            }
+        }
+        // Download da atualização terminou fora da janela.
+        if let Some(rx) = &self.atualizacao_download_rx {
+            if let Ok(resultado) = rx.try_recv() {
+                self.atualizacao_download_rx = None;
+                match resultado {
+                    Ok(()) => {
+                        self.ponte.saiu = true;
+                        self.sair = true;
+                    }
+                    Err(erro) => {
+                        self.ponte.atualizando = false;
+                        mensagem(self.hwnd, "Atualização", &erro);
+                    }
+                }
+                self.layout_sujo = true;
+            }
+        }
+        // Falha de gravação do salvar automático avisa na tela.
+        if !self.modal_aberto() {
+            if let Some(erro) = self.ponte.tomar_erro_gravacao() {
+                mensagem_erro(self.hwnd, "Guardar no computador", &erro);
             }
         }
         // Atualização conferida em thread.
@@ -1456,7 +2290,9 @@ impl Janela {
                 self.copias_respondidas = true;
             }
         }
-        // Listas e registro.
+        // Listas e registro. Etapa 19: lista de aba fechada sai
+        // mesmo quando a troca veio do assistente ou da bandeja.
+        self.liberar_listas_fora_da_aba();
         if self.ticks % 16 == 0 {
             self.atualizar_listas();
         }
@@ -1476,6 +2312,25 @@ impl Janela {
         if !self.ponte.foco_ativo && self.cartao.is_none() && !self.modal_aberto() && !self.ponte.pendentes.is_empty() {
             self.mostrar_pendentes_valvula();
         }
+        // Catálogo de jogos: permissão uma vez só (só com URL
+        // configurada, sem foco/jogo) e atualização semanal silenciosa.
+        // Não só num tick único: se foco/modal estavam na frente,
+        // tenta de novo a cada minuto até conseguir perguntar/baixar.
+        if self.ticks >= 40 && self.ticks % 240 == 40
+            && !self.ponte.foco_ativo && !self.ativando
+            && self.cartao.is_none() && !self.modal_aberto() {
+            if self.ponte.catalogo_precisa_permissao() {
+                let permitido = confirmar_botoes(
+                    self.hwnd,
+                    "Catálogo de jogos",
+                    "Posso atualizar a lista de jogos sozinho, no máximo uma vez por semana e nunca durante o foco ou com jogo aberto?",
+                    "Permitir",
+                    "Não permitir",
+                );
+                self.ponte.definir_catalogo_permissao(permitido);
+            }
+            self.ponte.talvez_atualizar_catalogo();
+        }
         // Atualização esperando pergunta.
         if self.atualizacao_disponivel.is_some() {
             self.oferecer_atualizacao();
@@ -1493,14 +2348,6 @@ impl Janela {
             }
         }
     }
-}
-
-struct LinhaPrioridadeTmp {
-    nome: String,
-    lower: String,
-    caminho: String,
-    memoria: u64,
-    partes: usize,
 }
 
 thread_local! {

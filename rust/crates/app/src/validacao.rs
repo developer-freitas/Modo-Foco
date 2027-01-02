@@ -29,7 +29,12 @@ pub fn aceita_digitando(tipo: TipoCaixa, texto: &str) -> bool {
     let t = texto.trim();
     match tipo {
         TipoCaixa::NomeLivre | TipoCaixa::NomeAplicativo => {
-            !texto.contains(['\n', '\r'])
+            // Sem controle nem caractere de direção que disfarça
+            // o nome (bidi) na tela.
+            !texto.chars().any(|c| {
+                c.is_control()
+                    || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}')
+            })
         }
         TipoCaixa::Percentual { .. } => {
             // Dígitos e no máximo um separador decimal (vírgula ou ponto).
@@ -63,8 +68,9 @@ pub fn valor_valido(tipo: TipoCaixa, texto: &str) -> bool {
         TipoCaixa::Megabytes { min } => {
             t.parse::<u32>().map(|v| v >= min).unwrap_or(false)
         }
-        TipoCaixa::NomeLivre => !t.is_empty(),
-        TipoCaixa::NomeAplicativo => !t.is_empty() && !t.contains(['\n', '\r']),
+        TipoCaixa::NomeLivre | TipoCaixa::NomeAplicativo => {
+            !t.is_empty() && aceita_digitando(tipo, texto)
+        }
     }
 }
 
@@ -112,4 +118,12 @@ mod testes {
         assert!(valor_valido(TipoCaixa::NomeLivre, &longo));
         assert!(!valor_valido(TipoCaixa::NomeLivre, "   "));
     }
+    #[test]
+    fn nome_com_controle_de_direcao_nao_entra() {
+        assert!(!aceita_digitando(TipoCaixa::NomeLivre, "Jogo\u{202e}exe"));
+        assert!(!valor_valido(TipoCaixa::NomeLivre, "Jogo\u{2066}"));
+        assert!(!valor_valido(TipoCaixa::NomeAplicativo, "bf4.exe\n"));
+        assert!(valor_valido(TipoCaixa::NomeLivre, "Jogo bom"));
+    }
+
 }

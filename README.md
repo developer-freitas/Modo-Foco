@@ -183,22 +183,21 @@ cargo test --workspace
 cargo build --release -p modo-foco-app
 ```
 
-A suíte automatizada do Rust roda junto da histórica do Python em `tests/`. O catálogo gerado em 2027-01-01 tem **6.752.341 bytes**, 151.482 jogos e SHA-256 `e4c9bb06e12ef34802f7dea40471bfc5070502e5a0faf3a0ae09bc2ba0aa80d9`. Os números da tabela abaixo são da v2.0.0.3, medidos em 2026-12-29; versão nova só ganha número novo com medição nova. Teste vermelho, release nem começa: o porteiro da release executa os testes do Rust e a suíte histórica do Python no Windows de verdade (`windows-latest`), e o workflow de testes roda `cargo test` no Linux mais `cargo check` no alvo Windows em push e pull request. Subiu na branch principal código Rust, nota de release, catálogo, script de publicação ou o workflow de release, a esteira compila no Windows, publica a release com o executável e o zip da mesma versão (o zip leva só o executável; a licença vai na nota da release e no rodapé do site) e atualiza o site e o catálogo sozinha. O commit que ela faz no site (`docs/index.html`, lote do catálogo e este README) não redispara a esteira, e disparo manual fora da branch principal é recusado. Se o passo do site falhar depois da release criada, reexecutar a esteira completa site e catálogo sem duplicar a release: anexo só conta como completo com hash conferido, e correção só de nota reedita a nota e o histórico do site sem recompilar. Publicar continua sendo decisão do autor: nada sai sem o push dele. O passo a passo e os arquivos que precisam entrar no commit estão em `docs/PUBLICACAO.md`.
+A suíte automatizada do Rust roda junto dos testes dos scripts de publicação em `tests/`. O catálogo gerado em 2027-01-01 tem **6.752.341 bytes**, 151.482 jogos e SHA-256 `e4c9bb06e12ef34802f7dea40471bfc5070502e5a0faf3a0ae09bc2ba0aa80d9`. Os números da tabela abaixo são da v2.0.0.3, medidos em 2026-12-29; versão nova só ganha número novo com medição nova. Teste vermelho, release nem começa: o porteiro da release executa os testes do Rust e os dos scripts de publicação no Windows de verdade (`windows-latest`), e o workflow de testes roda `cargo test` no Linux mais `cargo check` no alvo Windows em push e pull request. Subiu na branch principal código Rust, nota de release, catálogo, script de publicação ou o workflow de release, a esteira compila no Windows, publica a release com o executável e o zip da mesma versão (o zip leva só o executável; a licença vai na nota da release e no rodapé do site) e atualiza o site e o catálogo sozinha. O commit que ela faz no site (`docs/index.html`, lote do catálogo e este README) não redispara a esteira, e disparo manual fora da branch principal é recusado. Se o passo do site falhar depois da release criada, reexecutar a esteira completa site e catálogo sem duplicar a release: anexo só conta como completo com hash conferido, e correção só de nota reedita a nota e o histórico do site sem recompilar. Publicar continua sendo decisão do autor: nada sai sem o push dele. O passo a passo e os arquivos que precisam entrar no commit estão em `docs/PUBLICACAO.md`.
 
-A versão anterior, em Python, continua no repositório como referência histórica das regras: `modo_foco.pyw` e `lancador.py`, com a esteira dela desarmada (`.github/workflows/release.yml` é só registro histórico, sem gatilho de push e com os jobs desligados: push no Python não publica mais nada, para o download mais novo nunca voltar a ser a v1.14). Quem estava nela recebe a oferta de atualizar para a versão Rust ao abrir, com os perfis preservados.
+Quem estava na versão anterior, em Python, recebe a oferta de atualizar para a versão Rust ao abrir, com os perfis preservados. O código Python e a esteira dele saíram do repositório; o histórico fica no git.
 
 Estrutura principal:
 
 - `rust/` — o aplicativo atual, em Rust.
-- `modo_foco.pyw` e `lancador.py` — a versão Python anterior, referência das regras.
-- `tests/` — testes automatizados e, em `tests/manuais/`, as provas manuais de um clique.
+- `tests/` — testes dos scripts de publicação.
 - `docs/index.html` — página de download com seletor de versão e histórico.
 - `docs/notas-v<versão>.md` — nota de release revisada, em português, obrigatória para publicar.
 - `catalogo/` — catálogo de jogos versionado, com manifesto e SHA-256; `docs/catalogo/` é a cópia que o site entrega.
 - `scripts/atualizar_site.py` — atualiza a página a cada release, com o botão sempre baixando o executável da versão selecionada.
 - `scripts/publicar_catalogo_site.py` — confere o trio do catálogo (manifesto, `.sha256`, formato e contagens) e gera o lote que o site entrega; `scripts/gerar_catalogo_jogos.py` gera o trio versionado do catálogo.
 - `docs/PUBLICACAO.md` — checklist de publicação: arquivos que precisam entrar no commit, gerados dispensáveis, o que nunca entra e decisões pendentes do autor.
-- `.github/workflows/` — robôs de testes e de release, com versionamento de quatro números e nota de release revisada em `docs/`. A esteira Python antiga está desarmada, só como histórico.
+- `.github/workflows/` — robôs de testes e de release, com versionamento de quatro números e nota de release revisada em `docs/`.
 
 ## Privacidade
 
@@ -220,8 +219,8 @@ Medido na mesma máquina, com o mesmo teste geral automatizado: processos descar
 | Teste geral na máquina real | 12 de 14 itens | 14 de 14 itens |
 | Primeira abertura | Extraía e montava as peças | Abre direto |
 | Navegador embutido | Não | Não |
-| Testes automatizados | Suíte histórica em `tests/` | Suíte do Rust + a histórica do Python |
-| Release | Esteira desarmada: push no `modo_foco.pyw` não publica mais (só histórico) | Push na branch principal em `rust/`, nota, catálogo, script de publicação ou workflow publica e atualiza o site |
+| Testes automatizados | Suíte própria da época | Suíte do Rust + testes dos scripts de publicação |
+| Release | Saiu do repositório; histórico no git | Push na branch principal em `rust/`, nota, catálogo, script de publicação ou workflow publica e atualiza o site |
 | Regras de segurança | Lista conhecida + válvula de escape | Lista conhecida + desconhecido marcado e confirmado + aviso forte + válvula |
 | Atualização | Pede permissão, perfis preservados | Pede permissão, perfis preservados |
 

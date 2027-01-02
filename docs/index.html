@@ -2325,6 +2325,38 @@
     .mf-modal-field-input {
       width: 100%;
     }
+
+    /* Protótipo: simulação no lugar da foto do topo, nas dimensões da foto (470px, proporção 754x966) */
+    .hero-sim { align-items: flex-start; min-width: 0; }
+    .hero-sim-box, .hero-sim .mf-sim-mount, .hero-sim .mf-window { min-width: 0; }
+    .hero-sim .mf-titlebar, .hero-sim .mf-header, .hero-sim .mf-tablist { flex: 0 0 auto; }
+    .hero-sim-box { position: relative; z-index: 1; width: 100%; max-width: 470px; }
+    .js .hero-sim .mf-sim-mount { display: block; width: 100%; aspect-ratio: 754 / 966; }
+    .hero-sim .mf-window { width: 100%; max-width: 470px; height: 100%; display: flex; flex-direction: column; border-radius: 12px; }
+    .hero-sim .mf-body { flex: 1 1 auto; height: auto; min-height: 0; }
+    .hero-sim .mf-header { padding: 10px 14px 6px; gap: 2px 12px; }
+    .hero-sim .mf-app-title { font-size: 22px; }
+    .hero-sim .mf-app-slogan { font-size: 12px; }
+    .hero-sim .mf-ram-status { font-size: 12px; }
+    .hero-sim .mf-tablist { padding: 0 8px; }
+    .hero-sim .mf-tab { padding: 8px 7px 9px; }
+    .hero-sim .mf-foco-top { max-height: 160px; }
+    .hero-sim .mf-foco-top .mf-row { margin: 3px 0; }
+    .hero-sim .mf-foco-top .mf-note { font-size: 12.5px; }
+    .hero-sim .mf-btn-big { min-height: 40px; }
+    .hero-sim .mf-status-line { font-size: 12.5px; line-height: 1.35; }
+    .hero-sim .mf-log-box { max-height: 52px; overflow-y: auto; font-size: 12px; }
+    .hero-sim .mf-foco-list-box { min-height: 84px; }
+    .hero-sim .mf-page-scroll { padding: 10px 14px 14px; }
+    .hero-sim-notice { margin: 12px 0 0; max-width: 470px; padding: 10px 12px; font-size: 0.84rem; }
+    html:not(.js) .hero-sim-notice { display: none; }
+    .hero-sim-fallback .sim-nojs-note { margin: 12px 0 0; font-size: 0.88rem; }
+    @media (max-width: 560px) {
+      .hero-sim .mf-body { height: auto; }
+      .hero-sim .mf-header { padding: 8px 12px 4px; }
+      .hero-sim .mf-app-title { font-size: 20px; }
+      .hero-sim .mf-foco-top { max-height: 118px; }
+    }
   </style>
 </head>
 <body>
@@ -2443,16 +2475,31 @@
           </p>
         </div>
 
-        <div class="hero-media">
-          <div class="shot-frame">
-            <img
-              src="prints/foco.jpg"
-              alt="Tela principal da aba Foco do Modo Foco, mostrando o perfil selecionado, a lista de aplicativos permitidos e o botão Ativar Foco."
-              width="754"
-              height="966"
-              loading="eager"
-              decoding="async"
-            >
+        <div class="hero-media hero-sim" id="por-dentro">
+          <div class="hero-sim-box">
+            <div id="mf-sim-mount" class="mf-sim-mount" aria-label="Simulação interativa do aplicativo Modo Foco"></div>
+
+            <div class="sim-fallback hero-sim-fallback">
+              <div class="shot-frame">
+                <img
+                  src="prints/foco.jpg"
+                  alt="Tela principal da aba Foco do Modo Foco, mostrando o perfil selecionado, a lista de aplicativos permitidos e o botão Ativar Foco."
+                  width="754"
+                  height="966"
+                  loading="eager"
+                  decoding="async"
+                >
+              </div>
+              <p class="sim-nojs-note">Ative o JavaScript para usar a simulação interativa das 9 abas do aplicativo.</p>
+            </div>
+
+            <p class="sim-notice hero-sim-notice" role="note">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/>
+                <path d="M12 10.5v5.5M12 7.5h.01" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+              </svg>
+              <span>Esta é uma simulação para conhecer o aplicativo. Nada aqui mexe no seu computador e tudo volta ao início se você recarregar a página.</span>
+            </p>
           </div>
         </div>
       </div>
@@ -2669,120 +2716,6 @@
       </div>
     </section>
 
-    <!-- Por dentro (simulação interativa das 9 abas + fallback sem JS) -->
-    <section class="section section-divider" id="por-dentro">
-      <div class="container">
-        <p class="section-kicker">Por dentro</p>
-        <h2 class="section-title">As 9 abas do aplicativo.</h2>
-        <p class="section-intro">Troque de aba, role as listas, marque o que pode rodar e teste os controles como no aplicativo.</p>
-
-        <p class="sim-notice" role="note">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/>
-            <path d="M12 10.5v5.5M12 7.5h.01" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
-          </svg>
-          <span>Esta é uma simulação para conhecer o aplicativo. Nada aqui mexe no seu computador e tudo volta ao início se você recarregar a página.</span>
-        </p>
-
-        <div id="mf-sim-mount" class="mf-sim-mount" aria-label="Simulação interativa do aplicativo Modo Foco"></div>
-
-        <div class="sim-fallback">
-          <p class="sim-nojs-note">Ative o JavaScript para usar a simulação interativa. Abaixo estão os prints reais das 9 abas do aplicativo.</p>
-          <div class="gallery-stage">
-            <figure class="gallery-panel" data-tab="foco">
-              <div class="gallery-shot">
-                <img src="prints/foco.jpg" alt="Aba Foco do Modo Foco com seleção de perfil, lista de programas que podem ficar abertos e botão para ativar o foco." width="754" height="966" loading="lazy" decoding="async">
-              </div>
-              <figcaption class="gallery-caption">
-                <h3>Foco</h3>
-                <p>Escolha o perfil, marque o que pode ficar aberto e ative ou desative o foco na mesma tela.</p>
-              </figcaption>
-            </figure>
-
-            <figure class="gallery-panel" data-tab="perfis">
-              <div class="gallery-shot">
-                <img src="prints/perfis.jpg" alt="Aba Perfis do Modo Foco para criar, organizar e ligar perfis diferentes." width="754" height="966" loading="lazy" decoding="async">
-              </div>
-              <figcaption class="gallery-caption">
-                <h3>Perfis</h3>
-                <p>Crie, duplique e organize perfis ligados para cada jogo ou rotina no computador.</p>
-              </figcaption>
-            </figure>
-
-            <figure class="gallery-panel" data-tab="conexoes">
-              <div class="gallery-shot">
-                <img src="prints/conexoes.jpg" alt="Aba Conexões do Modo Foco exibindo as conexões e integrações disponíveis no aplicativo." width="754" height="966" loading="lazy" decoding="async">
-              </div>
-              <figcaption class="gallery-caption">
-                <h3>Conexões</h3>
-                <p>Acompanhe o que está ligado ao perfil e o que precisa continuar funcionando junto.</p>
-              </figcaption>
-            </figure>
-
-            <figure class="gallery-panel" data-tab="prioridade">
-              <div class="gallery-shot">
-                <img src="prints/prioridade.jpg" alt="Aba Prioridade do Modo Foco com opções de prioridade de CPU para processos." width="754" height="966" loading="lazy" decoding="async">
-              </div>
-              <figcaption class="gallery-caption">
-                <h3>Prioridade</h3>
-                <p>Defina a prioridade de CPU do que continua aberto, inclusive serviços de launcher.</p>
-              </figcaption>
-            </figure>
-
-            <figure class="gallery-panel" data-tab="limitador">
-              <div class="gallery-shot">
-                <img src="prints/limitador.jpg" alt="Aba Limitador de CPU do Modo Foco com o limitador de uso de CPU." width="754" height="966" loading="lazy" decoding="async">
-              </div>
-              <figcaption class="gallery-caption">
-                <h3>Limitador de CPU</h3>
-                <p>Controle o uso de CPU de programas que não fecham durante o foco.</p>
-              </figcaption>
-            </figure>
-
-            <figure class="gallery-panel" data-tab="valvula">
-              <div class="gallery-shot">
-                <img src="prints/valvula.jpg" alt="Aba Válvula de escape do Modo Foco com controles de recuperação rápida." width="754" height="966" loading="lazy" decoding="async">
-              </div>
-              <figcaption class="gallery-caption">
-                <h3>Válvula de escape</h3>
-                <p>Ajustes da válvula de escape para retomar o controle rápido se precisar.</p>
-              </figcaption>
-            </figure>
-
-            <figure class="gallery-panel" data-tab="configuracoes">
-              <div class="gallery-shot">
-                <img src="prints/configuracoes.jpg" alt="Aba Configurações do Modo Foco com opções gerais, catálogo e desinstalação." width="754" height="966" loading="lazy" decoding="async">
-              </div>
-              <figcaption class="gallery-caption">
-                <h3>Configurações</h3>
-                <p>Opções gerais do aplicativo, catálogo de jogos, desinstalação e limpeza separadas.</p>
-              </figcaption>
-            </figure>
-
-            <figure class="gallery-panel" id="novidades" data-tab="novidades">
-              <div class="gallery-shot">
-                <img src="prints/novidades.jpg" alt="Aba Novidades dentro do aplicativo Modo Foco." width="754" height="966" loading="lazy" decoding="async">
-              </div>
-              <figcaption class="gallery-caption">
-                <h3>Novidades</h3>
-                <p>Espaço interno do aplicativo dedicado a avisos e novidades da versão instalada.</p>
-              </figcaption>
-            </figure>
-
-            <figure class="gallery-panel" data-tab="ajuda">
-              <div class="gallery-shot">
-                <img src="prints/ajuda.jpg" alt="Aba Ajuda dentro do aplicativo Modo Foco com orientações de uso." width="754" height="966" loading="lazy" decoding="async">
-              </div>
-              <figcaption class="gallery-caption">
-                <h3>Ajuda</h3>
-                <p>Orientações diretas dentro do próprio programa para tirar dúvidas sem sair da janela.</p>
-              </figcaption>
-            </figure>
-          </div>
-        </div>
-      </div>
-    </section>
-
     <!-- Download e primeiros passos -->
     <section class="section section-divider" id="download">
       <div class="container start-grid">
@@ -2981,7 +2914,8 @@
 
       var openTabLinks = document.querySelectorAll('[data-open-tab]');
       openTabLinks.forEach(function (link) {
-        link.addEventListener('click', function () {
+        link.addEventListener('click', function (event) {
+          event.preventDefault();
           var name = link.getAttribute('data-open-tab');
           var sim = ensureSim();
           if (name === 'novidades') {
@@ -2998,7 +2932,11 @@
           for (var i = 0; i < entries.length; i++) {
             if (entries[i].isIntersecting) {
               obs.disconnect();
-              ensureSim();
+              if ('requestIdleCallback' in window) {
+                requestIdleCallback(ensureSim, { timeout: 900 });
+              } else {
+                setTimeout(ensureSim, 60);
+              }
               break;
             }
           }

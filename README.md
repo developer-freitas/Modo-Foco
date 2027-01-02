@@ -12,7 +12,7 @@ São **9 abas**: Foco, Perfis, Conexões, Prioridade, Limitador de CPU, Válvula
 
 Sem conta, sem telemetria, sem anúncio. Seus perfis ficam no seu computador.
 
-**[Baixar o Modo Foco](https://developer-freitas.github.io/Modo-Foco/)** · [Baixar o executável direto](https://github.com/developer-freitas/Modo-Foco/releases/latest/download/ModoFoco.exe) · Versão atual para baixar: **v2.0.0.3** · Próxima versão, **v2.1.0.0**, em preparação — ainda não saiu.
+**[Baixar o Modo Foco](https://developer-freitas.github.io/Modo-Foco/)** · [Baixar o executável direto](https://github.com/developer-freitas/Modo-Foco/releases/latest/download/ModoFoco.exe) · Versão atual: **v2.1.0.0**
 
 <img src="docs/prints/foco.jpg" alt="Aba Foco do Modo Foco: escolha do perfil, lista do que pode rodar e botão de ativar o foco" width="520">
 

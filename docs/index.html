@@ -1897,9 +1897,43 @@
 
     /* Lista do Foco */
     .mf-shelf-title {
-      margin: 4px 0 2px 4px;
+      margin: 6px 0 2px 4px;
       font-size: 13.33px;
+      font-weight: 700;
       color: var(--mf-muted);
+    }
+
+    .mf-shelf-sub {
+      margin: 0 0 4px 4px;
+      font-size: 12.67px;
+      color: var(--mf-muted);
+    }
+
+    .mf-badge {
+      display: inline-block;
+      margin-left: 6px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 11.5px;
+      font-weight: 600;
+      line-height: 1.35;
+      vertical-align: middle;
+    }
+
+    .mf-badge-risk {
+      background: rgba(210, 153, 34, 0.16);
+      border: 1px solid rgba(210, 153, 34, 0.45);
+      color: #e3b341;
+    }
+
+    .mf-badge-launcher {
+      background: rgba(88, 166, 255, 0.14);
+      border: 1px solid rgba(88, 166, 255, 0.4);
+      color: #79c0ff;
+    }
+
+    .mf-disc-children {
+      margin: 2px 0 6px 18px;
     }
 
     .mf-foco-row {
@@ -2194,13 +2228,17 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      height: 32px;
+      height: 34px;
       padding: 0 12px;
       background: #0a0e14;
       border-bottom: 1px solid #1f242c;
-      font-size: 12px;
-      font-weight: 600;
+      font-size: 13px;
+      font-weight: 700;
       color: #c9d1d9;
+    }
+
+    .mf-modal-bar.is-danger {
+      color: #f85149;
     }
 
     .mf-modal-close {
@@ -3007,7 +3045,7 @@
           { nome: 'Personalizado', mb: -1 }
         ];
 
-        var OPCOES_INTERVALO = ['15', '30', '60', '120', 'Personalizado'];
+        var OPCOES_INTERVALO = ['5', '10', '15', '30', '60', '120', 'Personalizado'];
         var PRIORITY_LEVELS = [
           'Tempo real',
           'Alta',
@@ -3020,8 +3058,8 @@
         var NUCLEOS_FISICOS = 8;
         var NUCLEOS_LOGICOS = 16;
 
-        // Dados reais visíveis nos prints 03 e 06 (nenhum programa inventado)
-        var APPS_FOCO = [
+        // Fonte única de processos (itens 5, 18, 19 e 20): Foco e Prioridade leem os mesmos objetos
+        var PROCESSOS = [
           {
             lower: 'msedgewebview2.exe',
             nome: 'WebView2 do WhatsApp',
@@ -3033,7 +3071,24 @@
             orfa: false,
             pai: 'whatsapp.root.exe',
             aviso_forte: false,
+            launcher: false,
+            uso_cpu_exemplo: 1.8,
             filhos: ['msedgewebview2.exe — 8 partes abertas']
+          },
+          {
+            lower: 'obs64.exe',
+            nome: 'obs64.exe',
+            editora: 'OBS Project',
+            memoria_mb: 145.6,
+            partes: 1,
+            prateleira: 0,
+            webview: false,
+            orfa: false,
+            aviso_forte: true,
+            risco: 'pode interromper gravação ou transmissão aberta',
+            launcher: false,
+            uso_cpu_exemplo: 0.4,
+            filhos: []
           },
           {
             lower: 'muse.root.exe',
@@ -3045,7 +3100,23 @@
             webview: false,
             orfa: false,
             aviso_forte: false,
+            launcher: false,
+            uso_cpu_exemplo: 1.4,
             filhos: []
+          },
+          {
+            lower: 'chrome.exe',
+            nome: 'chrome.exe',
+            editora: 'Google LLC',
+            memoria_mb: 80.0,
+            partes: 13,
+            prateleira: 0,
+            webview: false,
+            orfa: false,
+            aviso_forte: false,
+            launcher: false,
+            uso_cpu_exemplo: 2.6,
+            filhos: ['chrome.exe — 13 partes abertas']
           },
           {
             lower: 'steamwebhelper.exe',
@@ -3057,6 +3128,8 @@
             webview: false,
             orfa: false,
             aviso_forte: false,
+            launcher: false,
+            uso_cpu_exemplo: 1.9,
             filhos: ['steamwebhelper.exe — 7 partes abertas']
           },
           {
@@ -3069,6 +3142,8 @@
             webview: false,
             orfa: false,
             aviso_forte: false,
+            launcher: false,
+            uso_cpu_exemplo: 1.3,
             filhos: ['EACefSubProcess.exe — 5 partes abertas']
           },
           {
@@ -3081,6 +3156,8 @@
             webview: false,
             orfa: false,
             aviso_forte: false,
+            launcher: false,
+            uso_cpu_exemplo: 0.7,
             filhos: ['WhatsApp.Root.exe — 1 parte aberta']
           },
           {
@@ -3093,7 +3170,37 @@
             webview: false,
             orfa: false,
             aviso_forte: false,
+            launcher: false,
+            uso_cpu_exemplo: 0.6,
             filhos: ['EADesktop.exe — 1 parte aberta']
+          },
+          {
+            lower: 'steam.exe',
+            nome: 'steam.exe',
+            editora: 'Valve Corporation',
+            memoria_mb: 14.5,
+            partes: 1,
+            prateleira: 0,
+            webview: false,
+            orfa: false,
+            aviso_forte: false,
+            launcher: true,
+            uso_cpu_exemplo: 1.6,
+            filhos: []
+          },
+          {
+            lower: 'microsoftstartfeedprovider.exe',
+            nome: 'MicrosoftStartFeedProvider.exe',
+            editora: 'Microsoft Corporation',
+            memoria_mb: 1.1,
+            partes: 1,
+            prateleira: 0,
+            webview: false,
+            orfa: false,
+            aviso_forte: false,
+            launcher: false,
+            uso_cpu_exemplo: 0.2,
+            filhos: []
           },
           {
             lower: 'filecoauth.exe',
@@ -3105,6 +3212,8 @@
             webview: false,
             orfa: false,
             aviso_forte: false,
+            launcher: false,
+            uso_cpu_exemplo: 0.1,
             filhos: []
           },
           {
@@ -3117,22 +3226,43 @@
             webview: false,
             orfa: false,
             aviso_forte: false,
+            launcher: false,
+            uso_cpu_exemplo: 0.1,
+            filhos: []
+          },
+          {
+            lower: 'eadesktop_helper.exe',
+            nome: 'Ajudante de EADesktop.exe',
+            editora: 'Electronic Arts',
+            memoria_mb: 2.3,
+            partes: 1,
+            prateleira: 1,
+            webview: false,
+            orfa: false,
+            aviso_forte: false,
+            launcher: false,
+            risco: 'atenção — desconhecido sem janela aberta: pode ter trabalho em segundo plano',
+            uso_cpu_exemplo: 0.2,
             filhos: []
           }
         ];
 
-        // Lista visível no print 06 (inclui steam.exe, serviço de launcher que não fecha no Foco)
-        var APPS_PRIORIDADE = [
-          { lower: 'msedgewebview2.exe', nome: 'WebView2 do WhatsApp', editora: 'Microsoft Corporation', memoria_mb: 389.7, partes: 8 },
-          { lower: 'muse.root.exe', nome: 'Muse.Root.exe', editora: 'Muse.Root', memoria_mb: 109.2, partes: 1 },
-          { lower: 'steamwebhelper.exe', nome: 'steamwebhelper.exe', editora: 'Valve Corporation', memoria_mb: 62.1, partes: 7 },
-          { lower: 'eacefsubprocess.exe', nome: 'EACefSubProcess.exe', editora: 'Electronic Arts', memoria_mb: 36.6, partes: 5 },
-          { lower: 'whatsapp.root.exe', nome: 'WhatsApp.Root.exe', editora: 'WhatsApp.Root', memoria_mb: 21.2, partes: 1 },
-          { lower: 'eadesktop.exe', nome: 'EADesktop.exe', editora: 'Electronic Arts', memoria_mb: 19.4, partes: 1 },
-          { lower: 'steam.exe', nome: 'steam.exe', editora: 'Valve Corporation', memoria_mb: 10.2, partes: 1, launcher: true },
-          { lower: 'filecoauth.exe', nome: 'FileCoAuth.exe', editora: 'Microsoft Corporation', memoria_mb: 2.0, partes: 1 },
-          { lower: 'jarvispalmas.exe', nome: 'JarvisPalmas.exe', editora: '', memoria_mb: 1.6, partes: 1 },
-          { lower: 'microsoftstartfeedprovider.exe', nome: 'MicrosoftStartFeedProvider.exe', editora: 'Microsoft', memoria_mb: null, partes: null }
+        var APPS_FOCO = PROCESSOS.filter(function (p) { return !p.launcher; });
+        var APPS_PRIORIDADE = PROCESSOS.filter(function (p) { return p.prateleira === 0; });
+
+        var PROCESSOS_POR_LOWER = {};
+        PROCESSOS.forEach(function (p) { PROCESSOS_POR_LOWER[p.lower] = p; });
+
+        // Sugestões de vínculo por nome identificado (item 14)
+        var SUGESTOES_VINCULO = [
+          { nome: 'Assetto Corsa', exe: 'acs.exe', aliases: ['assetto', 'assetto corsa', 'acs'] },
+          { nome: 'Battlefield 4', exe: 'bf4.exe', aliases: ['bf', 'bf4', 'battlefield', 'battlefield 4'] },
+          { nome: 'Battlefield 1', exe: 'bf1.exe', aliases: ['bf', 'bf1', 'battlefield', 'battlefield 1'] },
+          { nome: 'Genshin Impact', exe: 'GenshinImpact.exe', aliases: ['genshin', 'genshin impact'] },
+          { nome: 'Roblox', exe: 'RobloxPlayerBeta.exe', aliases: ['roblox'] },
+          { nome: 'League of Legends', exe: 'League of Legends.exe', aliases: ['lol', 'league', 'league of legends'] },
+          { nome: 'WhatsApp', exe: 'WhatsApp.Root.exe', aliases: ['whatsapp', 'wpp'] },
+          { nome: 'Steam', exe: 'steam.exe', aliases: ['steam'] }
         ];
 
         var EXPLICACAO_TITULOS = {
@@ -3163,21 +3293,64 @@
           config_icones_ocultos: 'Ícones ocultos',
           config_assistente: 'Assistente inicial',
           config_copias_antigas: 'Cópias antigas na pasta',
-          config_limpar_dados: 'Limpar dados',
-          config_desinstalar: 'Desinstalar'
+          config_limpar_dados: 'Limpar perfis e configurações',
+          config_desinstalar: 'Desinstalar o Modo Foco'
         };
+
+        // Textos exatos do Apêndice A (itens 1, 26 e 27)
+        var EXPLICACOES = {
+          foco_pode_rodar: 'Conhecidos: marque o que pode rodar. Desconhecidos: marque o que quer fechar. Não sei o que são nem se são seguros. Marque só o que você conhece. Desconhecido nasce desmarcado e a marcação vale só para aquela ativação. Ajudante de aplicativo marcado vem junto. Parte interna do Windows, serviço, licença, antivírus e anticheat nunca fecham nem aparecem. Banco, sincronização, VPN, senha, Docker, OBS e automação (CODESYS/Modbus) podem fechar, mas a confirmação mostra o risco e pede para confirmar que você entendeu. Ao ativar, ele pede para fechar, espera um pouco para salvar e encerra mesmo com a pergunta de salvar aberta.',
+          config_reabrir: 'Desligado na instalação nova. Ligando, reabre o que o foco fechou do jeito que estava: com janela quem tinha janela, sem janela quem estava em segundo plano. Reabre o aplicativo, não a sessão: aba, documento ou conversa como estavam não voltam. Só vale mudar antes de ativar o foco; desligada, ele nem anota o que estava aberto. Ajudante, atualizador e peça interna fecham igual, mas só voltam com o aplicativo principal. Quem fechou sem caminho conhecido não reabre. Os dois casos ficam no registro.',
+          config_aplicativo_fechar: 'Vale para qualquer aplicativo vinculado ao perfil em uso (aba Perfis, em Quando abrir um aplicativo), não só jogo conhecido. Ele fechou e ficou fechado por alguns segundos, o foco desliga sozinho e o que foi fechado reabre, se a opção de reabrir estiver ligada. Sem aplicativo vinculado a este perfil, nada desliga sozinho: o foco continua até você desativar.',
+          config_atualizacao: 'Desligada, ele só pergunta ao abrir. O tempo entre perguntas é escolhido abaixo. Na pergunta, “Não perguntar mais desta versão” vale para as perguntas com o aplicativo aberto; ao abrir, ele pergunta de novo uma vez.',
+          config_memoria_voltar: 'Na instalação nova nasce em 1 MB: conhecido fora do perfil que reabrir durante o foco usando mais memória que o valor escolhido fecha de novo, quantas vezes voltar. Em Desligado, esta opção não fecha ninguém de novo. Cuidado: aplicativo que o Windows reabre sozinho pode ficar fechando e voltando, gastando processador e perdendo trabalho não salvo; se acontecer, desligue esta opção ou ponha o aplicativo no perfil. Desconhecido que você não marcou e parte interna do Windows nunca são tocados; desconhecido que você marcou para fechar fecha igual ao conhecido.',
+          config_jogo_abrir: 'Desligado na instalação nova. Ligando, Battlefield, Genshin, Roblox ou League abriu, a confirmação de ativar aparece na hora. Atalho: Ctrl+Alt+F liga e desliga o foco de qualquer lugar.',
+          config_icones_ocultos: 'Minimizar fica na barra de tarefas. Fechar no X vai para os ícones ocultos, perto do relógio, e o Modo Foco continua rodando. Duplo clique no ícone abre de volta; o botão direito tem Abrir, Configurações, Ativar ou Desativar foco e Fechar, que é sair de verdade. Dá para trocar esse jeito aqui.',
+          config_copias_antigas: 'Perfis e configurações moram na pasta de dados do usuário do Windows, fora da pasta do aplicativo, e atualizar não apaga perfil nenhum. Se ainda houver cópia antiga na pasta do aplicativo, este botão pergunta se quer mandar para a Lixeira. Sem cópia antiga, ele só avisa que a pasta já está limpa.',
+          config_desinstalar: 'Desinstala de verdade: remove peças internas, atalhos, perfis e configurações, mandando para a Lixeira, e o executável visível sai junto depois que o aplicativo fechar. Nada é apagado sem você confirmar, e perfil nunca sai em silêncio.',
+          config_limpar_dados: 'Apaga só perfis e configurações, mandando para a Lixeira, e deixa o Modo Foco como novo, igual à primeira abertura. O aplicativo continua instalado, com peças e atalhos no lugar. Nada é apagado sem você confirmar.',
+          cpu_como_trabalha: 'Durante o foco, aplicativo fora do perfil que passar do limite pelo tempo escolhido fica segurado nesse limite. Quem está no perfil nunca é limitado. Parte interna do Windows e serviço comum nunca são tocados; serviço de launcher não fecha, mas pode tomar teto. Sem aviso na tela: a lista abaixo mostra quem foi limitado até desativar o foco.',
+          cpu_desligado_padrao: 'Na instalação nova: limitador ligado em 1% esperando 1 segundo, fechar de novo quem voltar usando mais de 1 MB, fundo em 1 núcleo, prioridade de disco ligada, válvula ligada em 10%, reabrir desligado, oferecer foco ao abrir jogo desligado e minimizar para os ícones ocultos desligado. Mudar qualquer coisa salva sozinho na hora.',
+          cpu_limite_aplicativo: 'O limite vale para o aplicativo somado com os ajudantes dele, em porcentagem da CPU inteira. Cópias abertas do mesmo programa têm limite próprio, cada uma o seu.',
+          cpu_quanto_nesta_maquina: 'O limite é porcentagem da CPU inteira desta máquina: meio núcleo, um núcleo e dois núcleos são convertidos para essa porcentagem conforme os núcleos daqui.',
+          cpu_ajuste_media: 'O limite enviado é um pouco menor que o escolhido, para a média ficar no limite escolhido. Em medições bem curtas o uso pode passar um pouco, mas a média fica nele.',
+          cpu_esperar: 'É o tempo que o aplicativo precisa ficar acima do limite antes de ser segurado. Zero limita assim que passar do limite. Para liberar, o uso precisa acalmar abaixo de 90% do limite por alguns segundos.',
+          prioridade_aplicativos: 'Marque os que quer ajustar, escolha o nível de cada um e clique em Aplicar agora aos marcados. Desconhecido nasce desmarcado. O nível é reaplicado a cada 30 segundos só durante o foco. Tempo real pode travar o PC.',
+          prioridade_perfis_ligados: 'Usar este perfil de prioridade junto com estes perfis de foco (pode marcar vários):',
+          foco_vinculo_processo: 'Na aba Perfis, em Quando abrir um aplicativo, escreva o nome do aplicativo ou do jogo (ex.: bf4.exe, Assetto Corsa) e vincule a um perfil. Quando ele abrir com o Modo Foco aberto, ele pergunta qual perfil usar, toda vez, e dá para escolher também o perfil de prioridade. Nada ativa sozinho sem você aceitar. Exportar o perfil leva o vínculo junto, e com a opção ligada nas Configurações, fechar o aplicativo vinculado desativa o foco sozinho.',
+          valvula_como_trabalha: 'Ligada é o padrão. Se der problema, ela ignora o que ia dar errado, continua rodando e deixa o aviso na aba Foco para você ver depois. Nada desliga e nenhum aviso rouba sua tela. Só se o mesmo problema se repetir em 10 episódios ela desliga a parte com problema e avisa. Exceção: o próprio Modo Foco pesando desliga o foco na hora, como explicado abaixo. Desligada por você, ela não conta nem desliga nada — mas desconhecido que você não marcou continua sem fechar.',
+          valvula_erro_interno: 'O mesmo erro interno 5 vezes em 120 segundos, impedindo o trabalho, é um episódio: ignorado e registrado, sem desligar nada. Chegando a 10 episódios assim, desliga a parte com problema: o limitador, se o erro for dele; o fundo, se for dos núcleos e do disco; o foco inteiro, se for o resto. Erro isolado só fica registrado.',
+          valvula_renascendo: 'Aplicativo que fecha e volta com o mesmo nome 5 vezes em 120 segundos é um episódio: ignorado e registrado. Repetindo até 10 episódios, ele desiste de fechar esse aplicativo nesta ativação, sem brigar sem parar. Limitar continua valendo.',
+          valvula_windows_recusando: 'Uma recusa isolada do Windows é normal e o motivo aparece na lista do limitador. Recusa em mais da metade dos aplicativos de uma vez é um episódio: ignorada e registrada; repetindo até 10 episódios, desliga só o limitador e avisa depois.',
+          valvula_cpu_propria: 'Ligou o foco, espera 1 minuto e verifica por 30 segundos se o próprio Modo Foco passa do limite. Passando do limite por 10 segundos somados nessa janela (a cada segundo, são 10 verificações), desliga o foco na hora e avisa. O limite nasce em 10% da CPU inteira e dá para mudar de 1% a 50%.',
+          valvula_fechamento_fora: 'Antes de fechar qualquer coisa, ele confere se pode: conhecido fora do perfil, ou desconhecido que você marcou para fechar. Fora disso, não fecha, continua o resto e o aviso fica na aba Foco mostrando qual aplicativo era. Só na décima tentativa do mesmo nome desliga tudo e avisa. Desconhecido não marcado nunca fecha, mesmo com a válvula desligada: desligada ela só não conta nem desliga nada.',
+          valvula_registro: 'Tudo que ela ignorou e o que ela desligou fica registrado aqui, com o motivo e a contagem. O aviso também aparece ao desativar o foco ou reabrir o aplicativo.',
+          cpu_afinidade: 'Aplicativo de fundo fora do perfil fica só nos núcleos escolhidos durante o foco; os outros ficam livres para o jogo. Não fecha nada nem limita velocidade. Na instalação nova nasce ligado, com o fundo em 1 núcleo. Tudo volta ao desativar, e funciona mesmo com o limitador desligado. Quem está no perfil e parte do Windows nunca são tocados.',
+          cpu_prioridade_disco: 'Quando o jogo carrega e outro aplicativo usa o disco ao mesmo tempo, os dois esperam na fila. Com isto ligado, o fundo espera um pouco mais e o jogo passa na frente. Na instalação nova nasce ligado. Tudo volta ao desativar, e funciona mesmo com o limitador desligado.',
+          config_assistente: 'Mostra um cartão por aba, só com o que a tela não diz. Continuar avança, Pular esta aba pula a aba e Pular assistente encerra. Numa atualização, só aparece o que mudou.'
+        };
+
+        var CATEGORIAS_ARQUIVOS = [
+          'Perfis',
+          'Perfis de prioridade',
+          'Configurações',
+          'Estado do foco',
+          'Registro do ícone oculto'
+        ];
 
         var state = {
           aba: 0,
           focoAtivo: false,
+          transicaoFoco: false,
           perfilAtual: 'Battlefield + WhatsApp',
           perfis: {
-            'Asseto': { apps: ['steamwebhelper.exe', 'whatsapp.root.exe', 'eadesktop.exe'], countBase: 3, pasta: null },
-            'Battlefield + WhatsApp': { apps: ['steamwebhelper.exe', 'whatsapp.root.exe', 'eadesktop.exe'], countBase: 8, pasta: null },
-            'Battlefield solo': { apps: ['steamwebhelper.exe', 'eadesktop.exe'], countBase: 6, pasta: null },
-            'Estudo': { apps: ['whatsapp.root.exe'], countBase: 2, pasta: null },
-            'nada': { apps: [], countBase: 6, pasta: null }
+            'Asseto': { apps: ['steamwebhelper.exe', 'whatsapp.root.exe', 'eadesktop.exe'], pasta: null },
+            'Battlefield + WhatsApp': { apps: ['steamwebhelper.exe', 'whatsapp.root.exe', 'eadesktop.exe'], pasta: null },
+            'Battlefield solo': { apps: ['steamwebhelper.exe', 'eadesktop.exe'], pasta: null },
+            'Estudo': { apps: ['whatsapp.root.exe'], pasta: null },
+            'nada': { apps: [], pasta: null }
           },
+          desconhecidosMarcados: {},
           perfisCpu: {},
           perfisConfig: {
             'normal': {
@@ -3226,27 +3399,17 @@
           conexaoConfig: 'Não ligar',
           conexaoPrio: 'Não ligar',
           registro: [
-            'Última ativação: 01/01/2027 16:04, perfil "Asseto". Fechou 4 aplicativos: chrome.exe, Muse.Root.exe, WhatsApp.Root.exe, Muse.ChromeHost.exe.'
+            'Nenhuma ativação registrada ainda.'
           ],
-          ultimaAtivacao: {
-            quando: '01/01/2027 16:04',
-            perfil: 'Asseto',
-            fechou: ['chrome.exe', 'Muse.Root.exe', 'WhatsApp.Root.exe', 'Muse.ChromeHost.exe'],
-            configSnapshot: [
-              'Limitador de CPU: desligado',
-              'Núcleos para o fundo: 1',
-              'Baixar prioridade de disco: sim',
-              'Fechar quem voltar com mais de: 1 MB',
-              'Reabrir ao desativar: não'
-            ]
-          },
+          ultimaAtivacao: null,
           fechadosNaAtivacao: [],
+          // Instalação nova (itens 21 e 22): limitador ligado em 1%, espera 1s
           limitador: {
-            ligado: false,
+            ligado: true,
             opcao: 'Personalizado',
             personalizado: 1,
-            esperaTexto: '',
-            esperaSalva: 3,
+            esperaTexto: '1',
+            esperaSalva: 1,
             afinidade: true,
             nucleosFundo: 1,
             disco: true
@@ -3290,14 +3453,18 @@
         function plural(n, sing, plur) {
           return n + ' ' + (n === 1 ? sing : plur);
         }
-        function textoTetoPercent(percent) {
-          var p = Math.min(100, Math.max(0.1, percent));
-          var threads = (p / 100) * NUCLEOS_LOGICOS;
-          var unid = Math.abs(threads - 1) < 0.001 ? 'processador lógico' : 'processadores lógicos';
-          return 'Isso é ' + formatarNumero(p, 1) + '% da CPU inteira, mais ou menos ' + formatarNucleos(threads) + ' ' + unid + '.';
+        function pad2(n) {
+          return n < 10 ? '0' + n : String(n);
+        }
+        function formatarRamCabecalho(usado, total) {
+          var disp = Math.max(0, total - usado);
+          var pct = Math.round((usado / total) * 100);
+          return 'RAM ' + usado.toFixed(1) + ' de ' + total.toFixed(1) + ' GB | disponível ' + disp.toFixed(1) + ' GB (' + pct + '%)';
         }
         function parsePercent(texto, fallback) {
-          var n = parseFloat(String(texto || '').trim().replace(',', '.'));
+          var raw = String(texto || '').trim();
+          if (!raw || raw.charAt(0) === '-') return fallback;
+          var n = parseFloat(raw.replace(',', '.'));
           if (isNaN(n)) return fallback;
           return Math.min(100, Math.max(0.1, n));
         }
@@ -3311,12 +3478,20 @@
           if (nome && nome.slice(-4) !== '.exe') nome += '.exe';
           return nome;
         }
-        function nomeDisponivel(base, conjunto) {
+        // Duplicar (item 7): remove sufixo " (n)" e pega o menor número livre >= 1
+        function nomeDisponivelDuplicar(base, conjunto) {
+          var limpo = base.trim();
+          var m = limpo.match(/^(.*) \((\d+)\)$/);
+          var raiz = m ? m[1] : limpo;
+          var i = 1;
+          while (conjunto[raiz + ' (' + i + ')']) i++;
+          return raiz + ' (' + i + ')';
+        }
+        // Importar (item 13): mantém se estiver livre; se repetir, sobe "(n)"
+        function nomeDisponivelImportar(base, conjunto) {
           var limpo = base.trim();
           if (!conjunto[limpo]) return limpo;
-          var i = 1;
-          while (conjunto[limpo + ' (' + i + ')']) i++;
-          return limpo + ' (' + i + ')';
+          return nomeDisponivelDuplicar(limpo, conjunto);
         }
         function nomesPerfis() {
           return Object.keys(state.perfis);
@@ -3373,8 +3548,10 @@
         function chaveSel(tipo, nome) {
           return tipo + '::' + nome;
         }
+        // Data e hora reais do visitante (item 8)
         function agoraCurto() {
-          return '01/01/2027 16:05';
+          var d = new Date();
+          return pad2(d.getDate()) + '/' + pad2(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
         }
         function svgCheck() {
           var s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -3447,6 +3624,9 @@
           var box = el('span', 'mf-check-box');
           box.appendChild(svgCheck());
           var span = el('span', 'mf-check-text', text);
+          if (opts.badgeText) {
+            span.appendChild(el('span', 'mf-badge ' + (opts.badgeClass || 'mf-badge-risk'), opts.badgeText));
+          }
           wrap.appendChild(input);
           wrap.appendChild(box);
           wrap.appendChild(span);
@@ -3646,7 +3826,7 @@
           var titleId = 'mf-modal-title-' + Math.random().toString(36).slice(2, 8);
           dlg.setAttribute('aria-labelledby', titleId);
 
-          var bar = el('div', 'mf-modal-bar');
+          var bar = el('div', 'mf-modal-bar' + (spec.tituloVermelho ? ' is-danger' : ''));
           bar.appendChild(el('span', '', spec.titulo));
           var closeX = el('button', 'mf-modal-close');
           closeX.type = 'button';
@@ -3675,8 +3855,10 @@
               body.appendChild(h);
             } else if (linha.tipo === 'paragrafo') {
               var p = el('p', 'mf-modal-p', linha.texto);
-              if (!dlg.querySelector('#' + titleId)) p.id = titleId;
               body.appendChild(p);
+            } else if (linha.tipo === 'aviso') {
+              var aw = el('p', 'mf-warn', linha.texto);
+              body.appendChild(aw);
             } else if (linha.tipo === 'nota') {
               body.appendChild(el('p', 'mf-modal-note', linha.texto));
             } else if (linha.tipo === 'lista') {
@@ -3703,7 +3885,6 @@
               fieldRefs.push(inp);
               if (!firstInputEl) firstInputEl = inp;
             } else if (linha.tipo === 'caixa') {
-              var idxCheck = checkRefs.length;
               var stateObj = { checked: !!linha.marcado, texto: linha.texto, obrigatoria: !!linha.obrigatoria, el: null };
               var cb = makeCheckbox(linha.texto, stateObj.checked, function (val) {
                 stateObj.checked = val;
@@ -3714,7 +3895,6 @@
               checkRefs.push(stateObj);
               if (linha.obrigatoria && !firstRequiredEl) firstRequiredEl = inpCb;
               body.appendChild(cb);
-              void idxCheck;
             }
           });
 
@@ -3782,7 +3962,6 @@
           document.addEventListener('keydown', onKey, true);
           activeModal = { backdrop: backdrop, onKey: onKey, prevFocus: prevFocus };
 
-          // Foco inicial igual a exibicao.rs (foco_inicial_dialogo): obrigatória -> campo -> cancelar -> padrão
           if (firstRequiredEl) {
             firstRequiredEl.focus();
           } else if (firstInputEl) {
@@ -3818,14 +3997,16 @@
           });
         }
 
-        function dlgConfirmarDestrutivo(titulo, texto, botaoTexto, onConfirm) {
+        // Um único título por diálogo destrutivo (item 4)
+        function dlgConfirmarDestrutivo(titulo, texto, botaoTexto, onConfirm, extras) {
+          var linhas = [{ tipo: 'paragrafo', texto: texto }];
+          if (extras && extras.length) {
+            extras.forEach(function (l) { linhas.push(l); });
+          }
           openModal({
             titulo: titulo,
             tituloVermelho: true,
-            linhas: [
-              { tipo: 'titulo', texto: titulo },
-              { tipo: 'paragrafo', texto: texto }
-            ],
+            linhas: linhas,
             botoes: [
               { texto: botaoTexto, estilo: 'perigo', onClick: onConfirm },
               { texto: 'Cancelar', estilo: 'secundario' }
@@ -3835,10 +4016,14 @@
           });
         }
 
-        function dlgConfirmarBotoes(titulo, texto, botaoTexto, cancelarTexto, onConfirm) {
+        function dlgConfirmarBotoes(titulo, texto, botaoTexto, cancelarTexto, onConfirm, extras) {
+          var linhas = [{ tipo: 'paragrafo', texto: texto }];
+          if (extras && extras.length) {
+            extras.forEach(function (l) { linhas.push(l); });
+          }
           openModal({
             titulo: titulo,
-            linhas: [{ tipo: 'paragrafo', texto: texto }],
+            linhas: linhas,
             botoes: [
               { texto: botaoTexto, estilo: 'primario', onClick: onConfirm },
               { texto: cancelarTexto, estilo: 'secundario' }
@@ -3871,9 +4056,9 @@
           return wrap;
         }
 
-        function makeExplicacao(key, customText) {
+        function makeExplicacao(key) {
           var titulo = EXPLICACAO_TITULOS[key] || key;
-          var texto = customText || 'Texto completo desta explicação não está nos arquivos enviados para a simulação.';
+          var texto = EXPLICACOES[key] || '';
           return makeDisclosure('exp:' + key, titulo, texto);
         }
 
@@ -3894,10 +4079,16 @@
         var hBrand = el('div', 'mf-header-brand');
         hBrand.appendChild(el('p', 'mf-app-title', 'MODO FOCO'));
         hBrand.appendChild(el('p', 'mf-app-slogan', 'O máximo possível. O mínimo necessário.'));
-        var ramEl = el('p', 'mf-ram-status', 'RAM 6.3 de 11.4 GB | disponível 5.0 GB');
+        var ramEl = el('p', 'mf-ram-status', formatarRamCabecalho(6.3, 11.4));
         header.appendChild(hBrand);
         header.appendChild(ramEl);
         win.appendChild(header);
+
+        function atualizarRamCabecalho() {
+          if (state.focoAtivo) ramEl.textContent = formatarRamCabecalho(5.9, 11.4);
+          else if (state.aba === 8) ramEl.textContent = formatarRamCabecalho(6.2, 11.4);
+          else ramEl.textContent = formatarRamCabecalho(6.3, 11.4);
+        }
 
         var tablist = el('div', 'mf-tablist');
         tablist.setAttribute('role', 'tablist');
@@ -3936,24 +4127,28 @@
             btn.setAttribute('tabindex', sel ? '0' : '-1');
             if (sel && moveFocus) btn.focus();
           });
+          atualizarRamCabecalho();
           render();
-          if (state.aba === 8) {
-            ramEl.textContent = 'RAM 6.3 de 11.4 GB | disponível 5.1 GB';
-          } else {
-            ramEl.textContent = 'RAM 6.3 de 11.4 GB | disponível 5.0 GB';
-          }
         }
 
         function ativarOuDesativarFoco() {
+          if (state.transicaoFoco) return;
           if (state.focoAtivo) {
-            state.focoAtivo = false;
-            var reabriu = state.config.reabrir_fechadas && state.fechadosNaAtivacao.length > 0;
-            state.registro.push(
-              'Foco desativado em ' + agoraCurto() + ' (simulação).' +
-              (reabriu ? ' Reabriria: ' + state.fechadosNaAtivacao.join(', ') + '.' : ' Nada foi fechado de verdade.')
-            );
-            state.fechadosNaAtivacao = [];
+            state.transicaoFoco = true;
             render();
+            setTimeout(function () {
+              state.focoAtivo = false;
+              state.transicaoFoco = false;
+              var reabriu = state.config.reabrir_fechadas && state.fechadosNaAtivacao.length > 0;
+              state.registro.push(
+                'Foco desativado em ' + agoraCurto() + ' (simulação).' +
+                (reabriu ? ' Reabriria: ' + state.fechadosNaAtivacao.join(', ') + '.' : ' Nada foi fechado de verdade.')
+              );
+              state.fechadosNaAtivacao = [];
+              state.desconhecidosMarcados = {};
+              atualizarRamCabecalho();
+              render();
+            }, 320);
             return;
           }
           var marcados = appsMarcadosDoPerfil(state.perfilAtual);
@@ -3961,11 +4156,13 @@
           var avisos = [];
           var desconhecidos = [];
           APPS_FOCO.forEach(function (app) {
-            var ficaAberto = marcados.indexOf(app.lower) >= 0 || isTravado(app, marcados);
-            if (app.prateleira === 0 && !ficaAberto) {
-              if (app.aviso_forte) avisos.push(app);
-              else comuns.push(app);
-            } else if (app.prateleira !== 0 && marcados.indexOf(app.lower) >= 0) {
+            if (app.prateleira === 0) {
+              var ficaAberto = marcados.indexOf(app.lower) >= 0 || isTravado(app, marcados);
+              if (!ficaAberto) {
+                if (app.aviso_forte) avisos.push(app);
+                else comuns.push(app);
+              }
+            } else if (state.desconhecidosMarcados[app.lower]) {
               desconhecidos.push(app);
             }
           });
@@ -3977,26 +4174,27 @@
           if (comuns.length) {
             linhas.push({
               tipo: 'lista',
-              itens: comuns.map(function (a) { return a.nome + '  -  ' + mb(a.memoria_mb); })
+              itens: comuns.map(function (a) { return a.nome; })
             });
           }
           if (avisos.length) {
-            linhas.push({ tipo: 'paragrafo', texto: 'Aviso forte — estes aplicativos pedem confirmação extra:' });
+            linhas.push({ tipo: 'aviso', texto: 'Atenção — fechar estes pode interromper o que está rodando:' });
             linhas.push({
               tipo: 'lista',
-              itens: avisos.map(function (a) { return a.nome + '  -  ' + mb(a.memoria_mb); })
+              itens: avisos.map(function (a) { return a.nome + ' — ' + a.risco; })
             });
             linhas.push({ tipo: 'caixa', texto: 'Entendi, fechar mesmo assim', marcado: false, obrigatoria: true });
           }
           if (desconhecidos.length) {
-            linhas.push({ tipo: 'paragrafo', texto: 'Desconhecidos marcados:' });
+            linhas.push({ tipo: 'aviso', texto: 'Atenção — aplicativos desconhecidos marcados' });
             linhas.push({
               tipo: 'lista',
-              itens: desconhecidos.map(function (a) { return a.nome + '  -  ' + mb(a.memoria_mb); })
+              itens: desconhecidos.map(function (a) { return a.nome; })
             });
-            linhas.push({ tipo: 'paragrafo', texto: 'Não sei o que são nem se são seguros.' });
+            linhas.push({ tipo: 'paragrafo', texto: 'Não sei o que são nem se são seguros. Fechar pode interromper trabalho ou serviço que você usa.' });
             linhas.push({ tipo: 'caixa', texto: 'Entendi, fechar os desconhecidos mesmo assim', marcado: false, obrigatoria: true });
           }
+          linhas.push({ tipo: 'nota', texto: 'Quem tiver trabalho não salvo pede para salvar. O que não fechar sozinho é encerrado depois.' });
           linhas.push({ tipo: 'nota', texto: 'Simulação: nenhum aplicativo será fechado de verdade.' });
 
           openModal({
@@ -4017,27 +4215,58 @@
           });
         }
 
+        function gerarLinhasCpuSnapshot(cpuObj, valLigada, valLimite) {
+          var pct = cpuObj.opcao === 'Personalizado' ? cpuObj.personalizado : (OPCOES_LIMITADOR_VAL[cpuObj.opcao] || 6.3);
+          return [
+            'Limitador de CPU: ' + (cpuObj.ligado ? 'ligado' : 'desligado'),
+            'Limite por aplicativo: ' + formatarPercent(pct) + '% da CPU inteira',
+            'Espera antes de limitar: ' + cpuObj.esperaSalva + 's',
+            'Aplicativos de fundo em poucos núcleos: ' + (cpuObj.afinidade ? 'ligado (' + plural(cpuObj.nucleosFundo, 'núcleo', 'núcleos') + ')' : 'desligado'),
+            'Prioridade de disco dos aplicativos de fundo: ' + (cpuObj.disco ? 'baixada' : 'normal'),
+            'Válvula de escape: ' + (valLigada ? 'ligada' : 'desligada') + ' (peso do próprio Modo Foco até ' + formatarPercent(valLimite) + '% da CPU inteira)'
+          ];
+        }
+
+        function gerarLinhasConfigSnapshot(cfgObj, exatosAba) {
+          var lblReabrir = exatosAba ? 'Reabrir aplicativos fechados ao desativar o foco' : 'Reabrir aplicativos fechados ao desativar o foco';
+          var lblVinc = exatosAba ? 'Desativar o foco sozinho quando o aplicativo vinculado fechar' : 'Desativar o foco quando o aplicativo vinculado fechar';
+          var lblJogo = exatosAba ? 'Oferecer ativar o foco quando um jogo abrir' : 'Oferecer foco quando um jogo abrir';
+          return [
+            lblReabrir + ': ' + (cfgObj.reabrir_fechadas ? 'sim' : 'não'),
+            lblVinc + ': ' + (cfgObj.restaurar_ao_fechar_jogo ? 'sim' : 'não'),
+            'Perguntar atualização com o aplicativo aberto: ' + (cfgObj.perguntar_atualizacao_aberto ? 'sim (a cada ' + cfgObj.intervalo_minutos + ' minutos)' : 'não'),
+            'Fechar quem voltar durante o foco com mais de: ' + (cfgObj.limitador_ram_mb > 0 ? cfgObj.limitador_ram_mb + ' MB' : 'desligado'),
+            lblJogo + ': ' + (cfgObj.ativar_ao_abrir_jogo ? 'sim' : 'não'),
+            'Fechar no X vai para os ícones ocultos (continua rodando): ' + (cfgObj.fechar_ocultos ? 'sim' : 'não'),
+            'Minimizar vai para os ícones ocultos (continua rodando): ' + (cfgObj.minimizar_ocultos ? 'sim' : 'não')
+          ];
+        }
+
         function executarAtivacao(listaFechar) {
-          state.focoAtivo = true;
-          state.fechadosNaAtivacao = listaFechar.map(function (a) { return a.nome; });
-          var texto = 'Ativado em ' + agoraCurto() + ', perfil "' + state.perfilAtual + '" (simulação). ' +
-            (state.fechadosNaAtivacao.length
-              ? 'Fecharia ' + plural(state.fechadosNaAtivacao.length, 'aplicativo', 'aplicativos') + ': ' + state.fechadosNaAtivacao.join(', ') + '.'
-              : 'Nenhum aplicativo precisou fechar.');
-          state.registro.push(texto);
-          state.ultimaAtivacao = {
-            quando: agoraCurto(),
-            perfil: state.perfilAtual,
-            fechou: state.fechadosNaAtivacao.slice(),
-            configSnapshot: [
-              'Limitador de CPU: ' + (state.limitador.ligado ? 'ligado em ' + limitadorPercentAtual() + '%' : 'desligado'),
-              'Núcleos para o fundo: ' + state.limitador.nucleosFundo,
-              'Baixar prioridade de disco: ' + (state.limitador.disco ? 'sim' : 'não'),
-              'Fechar quem voltar com mais de: ' + (state.config.limitador_ram_mb > 0 ? state.config.limitador_ram_mb + ' MB' : 'desligado'),
-              'Reabrir ao desativar: ' + (state.config.reabrir_fechadas ? 'sim' : 'não')
-            ]
-          };
+          state.transicaoFoco = true;
           render();
+          setTimeout(function () {
+            state.focoAtivo = true;
+            state.transicaoFoco = false;
+            var quando = agoraCurto();
+            state.fechadosNaAtivacao = listaFechar.map(function (a) { return a.nome; });
+            // Marcação de desconhecidos vale só para aquela ativação (item 5)
+            state.desconhecidosMarcados = {};
+            var texto = 'Ativado em ' + quando + ', perfil "' + state.perfilAtual + '" (simulação). ' +
+              (state.fechadosNaAtivacao.length
+                ? 'Fecharia ' + plural(state.fechadosNaAtivacao.length, 'aplicativo', 'aplicativos') + ': ' + state.fechadosNaAtivacao.join(', ') + '.'
+                : 'Nenhum aplicativo precisou fechar.');
+            state.registro.push(texto);
+            state.ultimaAtivacao = {
+              quando: quando,
+              perfil: state.perfilAtual,
+              fechou: state.fechadosNaAtivacao.slice(),
+              configSnapshot: gerarLinhasCpuSnapshot(state.limitador, state.valvula.ligada, state.valvula.limite)
+                .concat(gerarLinhasConfigSnapshot(state.config, false))
+            };
+            atualizarRamCabecalho();
+            render();
+          }, 320);
         }
 
         function limitadorPercentAtual() {
@@ -4065,6 +4294,54 @@
             minWidth: 230,
             onPick: function (esc) {
               acaoMenuPerfil(tipo, nome, esc);
+            }
+          });
+        }
+
+        // Menu de botão direito / teclado da pasta (item 15)
+        function abrirMenuPasta(pasta, membros, x, y, ownerBtn) {
+          var opcoes = [
+            'Selecionar pasta inteira',
+            'Tirar pasta da seleção',
+            'Renomear pasta',
+            'Desagrupar pasta (os perfis ficam)'
+          ];
+          openPopup({
+            anchorRect: { left: x, top: y, right: x + 1, bottom: y + 1, width: 260 },
+            options: opcoes,
+            selectedIndex: -1,
+            ownerBtn: ownerBtn || null,
+            ariaLabel: 'Opções da pasta ' + pasta,
+            minWidth: 260,
+            onPick: function (esc) {
+              if (esc === 'Selecionar pasta inteira') {
+                membros.forEach(function (m) { state.perfisSelecionados[chaveSel('foco', m)] = true; });
+                render();
+              } else if (esc === 'Tirar pasta da seleção') {
+                membros.forEach(function (m) { delete state.perfisSelecionados[chaveSel('foco', m)]; });
+                render();
+              } else if (esc === 'Renomear pasta') {
+                dlgPedirNome('Renomear pasta', 'Nome da pasta:', pasta, 'Renomear', function (nova) {
+                  nova = nova.trim();
+                  if (!nova || nova === pasta) return;
+                  membros.forEach(function (m) {
+                    if (state.perfis[m]) state.perfis[m].pasta = nova;
+                  });
+                  if (state.gruposRecolhidos[pasta]) {
+                    state.gruposRecolhidos[nova] = state.gruposRecolhidos[pasta];
+                    delete state.gruposRecolhidos[pasta];
+                  }
+                  render();
+                });
+              } else if (esc === 'Desagrupar pasta (os perfis ficam)') {
+                membros.forEach(function (m) {
+                  if (state.perfis[m]) state.perfis[m].pasta = null;
+                });
+                delete state.gruposRecolhidos[pasta];
+                var aindaTemPasta = nomesPerfis().some(function (n) { return !!state.perfis[n].pasta; });
+                state.agrupado = aindaTemPasta;
+                render();
+              }
             }
           });
         }
@@ -4102,7 +4379,7 @@
             render();
           } else if (esc === 'Duplicar') {
             var map = tipo === 'foco' ? state.perfis : (tipo === 'cpu' ? state.perfisCpu : (tipo === 'configuracao' ? state.perfisConfig : state.perfisPrioridade));
-            var novo = nomeDisponivel(nome, map);
+            var novo = nomeDisponivelDuplicar(nome, map);
             map[novo] = JSON.parse(JSON.stringify(map[nome]));
             render();
             dlgMensagem('Duplicar perfil', 'Perfil duplicado como "' + novo + '".');
@@ -4209,14 +4486,14 @@
               nome = nome.trim();
               if (!nome) return;
               if (state.perfis[nome]) { dlgMensagem('Novo perfil', 'Já existe um perfil com esse nome.'); return; }
-              state.perfis[nome] = { apps: [], countBase: 0, pasta: null };
+              state.perfis[nome] = { apps: [], pasta: null };
               state.perfilAtual = nome;
               state.vinculoPerfil = nome;
               render();
             });
           }));
           pRow.appendChild(makeBtn('Duplicar perfil', '', function () {
-            var novo = nomeDisponivel(state.perfilAtual, state.perfis);
+            var novo = nomeDisponivelDuplicar(state.perfilAtual, state.perfis);
             state.perfis[novo] = JSON.parse(JSON.stringify(state.perfis[state.perfilAtual]));
             state.perfilAtual = novo;
             state.vinculoPerfil = novo;
@@ -4303,7 +4580,7 @@
           top.appendChild(regRow);
           wrap.appendChild(top);
 
-          // Lista rolável
+          // Lista rolável com duas prateleiras: Conhecidos e Desconhecidos (item 5)
           var listBox = el('div', 'mf-foco-list-box');
           var marcados = appsMarcadosDoPerfil(state.perfilAtual);
           var prateleiraAtual = null;
@@ -4312,7 +4589,7 @@
               prateleiraAtual = app.prateleira;
               listBox.appendChild(el('p', 'mf-shelf-title', app.prateleira === 0 ? 'Conhecidos — marque o que pode rodar' : 'Desconhecidos — marque o que quer fechar'));
               if (app.prateleira !== 0) {
-                listBox.appendChild(el('p', 'mf-shelf-title', 'Não sei o que são nem se são seguros. Marque só o que você conhece.'));
+                listBox.appendChild(el('p', 'mf-shelf-sub', 'Não sei o que são nem se são seguros. Marque só o que você conhece.'));
               }
             }
             var row = el('div', 'mf-foco-row');
@@ -4332,19 +4609,26 @@
             }
             row.appendChild(slot);
 
-            var travado = isTravado(app, marcados);
-            var isMarcado = marcados.indexOf(app.lower) >= 0;
+            var ehDesconhecido = app.prateleira !== 0;
+            var travado = !ehDesconhecido && isTravado(app, marcados);
+            var isMarcado = ehDesconhecido ? !!state.desconhecidosMarcados[app.lower] : marcados.indexOf(app.lower) >= 0;
             var txt = rotuloFoco(app) + (travado ? '  -  ajudante de aplicativo marcado; fica aberto junto (clique para marcar também)' : '');
+            var badgeText = ehDesconhecido ? (app.risco || 'desconhecido') : (app.aviso_forte ? 'aviso forte' : '');
             var cbWrap = makeCheckbox(txt, isMarcado, function (val) {
-              var list = state.perfis[state.perfilAtual].apps;
-              var pos = list.indexOf(app.lower);
-              if (travado || val) {
-                if (pos < 0) list.push(app.lower);
-              } else if (pos >= 0) {
-                list.splice(pos, 1);
+              if (ehDesconhecido) {
+                if (val) state.desconhecidosMarcados[app.lower] = true;
+                else delete state.desconhecidosMarcados[app.lower];
+              } else {
+                var list = state.perfis[state.perfilAtual].apps;
+                var pos = list.indexOf(app.lower);
+                if (travado || val) {
+                  if (pos < 0) list.push(app.lower);
+                } else if (pos >= 0) {
+                  list.splice(pos, 1);
+                }
               }
               render();
-            }, { travado: travado, full: true });
+            }, { travado: travado, full: true, badgeText: badgeText, badgeClass: 'mf-badge-risk' });
             row.appendChild(cbWrap);
             listBox.appendChild(row);
 
@@ -4361,18 +4645,26 @@
 
           // Rodapé fixo: botão ATIVAR/DESATIVAR + status + registro
           var footer = el('div', 'mf-foco-footer');
+          var bigLabel = state.transicaoFoco
+            ? (state.focoAtivo ? 'DESATIVANDO…' : 'ATIVANDO…')
+            : (state.focoAtivo ? 'DESATIVAR FOCO' : 'ATIVAR FOCO');
           footer.appendChild(makeBtn(
-            state.focoAtivo ? 'DESATIVAR FOCO' : 'ATIVAR FOCO',
+            bigLabel,
             'mf-btn-big ' + (state.focoAtivo ? 'mf-btn-danger' : 'mf-btn-primary'),
-            ativarOuDesativarFoco
+            ativarOuDesativarFoco,
+            state.transicaoFoco
           ));
 
           var totalMb = 0;
           var livreMb = 0;
           APPS_FOCO.forEach(function (a) {
             totalMb += a.memoria_mb;
-            var fica = marcados.indexOf(a.lower) >= 0 || isTravado(a, marcados);
-            if (!fica) livreMb += a.memoria_mb;
+            if (a.prateleira === 0) {
+              var fica = marcados.indexOf(a.lower) >= 0 || isTravado(a, marcados);
+              if (!fica) livreMb += a.memoria_mb;
+            } else if (state.desconhecidosMarcados[a.lower]) {
+              livreMb += a.memoria_mb;
+            }
           });
           footer.appendChild(el(
             'p',
@@ -4401,6 +4693,10 @@
               var p = state.perfis[det.nome];
               scroll.appendChild(el('p', 'mf-body-text', 'Pasta: ' + ((p && p.pasta) || 'sem pasta')));
               scroll.appendChild(el('p', 'mf-body-text', perfilCountLabel(det.nome)));
+              var nomesApps = p ? p.apps.map(function (lw) {
+                return PROCESSOS_POR_LOWER[lw] ? PROCESSOS_POR_LOWER[lw].nome : lw;
+              }) : [];
+              scroll.appendChild(el('p', 'mf-body-text', nomesApps.length ? 'Aplicativos: ' + nomesApps.join(', ') : 'Nenhum aplicativo marcado neste perfil.'));
               var prios = nomesPrioridade().filter(function (pr) {
                 return state.perfisPrioridade[pr].ligados.indexOf(det.nome) >= 0;
               });
@@ -4427,11 +4723,23 @@
               scroll.appendChild(rCfg);
               scroll.appendChild(el('p', 'mf-note', 'Perfil ligado entra valendo ao ativar este foco. Sem ligação, nada muda.'));
             } else if (det.tipo === 'cpu') {
-              scroll.appendChild(el('p', 'mf-body-text', 'Ajustes salvos do limitador na criação deste perfil.'));
+              var cpuObj = state.perfisCpu[det.nome];
+              if (cpuObj) {
+                var valLig = Object.prototype.hasOwnProperty.call(cpuObj, 'valvulaLigada') ? cpuObj.valvulaLigada : state.valvula.ligada;
+                var valLim = Object.prototype.hasOwnProperty.call(cpuObj, 'valvulaLimite') ? cpuObj.valvulaLimite : state.valvula.limite;
+                gerarLinhasCpuSnapshot(cpuObj, valLig, valLim).forEach(function (ln) {
+                  scroll.appendChild(el('p', 'mf-body-text', ln));
+                });
+              }
               var lfCpu = nomesPerfis().filter(function (f) { return state.ligacoesCpu[f] === det.nome; });
               scroll.appendChild(el('p', 'mf-body-text', 'Ligado a: ' + (lfCpu.length ? lfCpu.join(' - ') : 'nenhum perfil de foco')));
             } else if (det.tipo === 'configuracao') {
-              scroll.appendChild(el('p', 'mf-body-text', 'Ajustes gerais salvos na criação deste perfil.'));
+              var cfgObj = state.perfisConfig[det.nome];
+              if (cfgObj) {
+                gerarLinhasConfigSnapshot(cfgObj, true).forEach(function (ln) {
+                  scroll.appendChild(el('p', 'mf-body-text', ln));
+                });
+              }
               var lfCfg = nomesPerfis().filter(function (f) { return state.ligacoesConfig[f] === det.nome; });
               scroll.appendChild(el('p', 'mf-body-text', 'Ligado a: ' + (lfCfg.length ? lfCfg.join(' - ') : 'nenhum perfil de foco')));
             } else {
@@ -4458,11 +4766,42 @@
             dlgMensagem('Exportar perfis', 'Simulação: ' + plural(selCount, 'perfil exportado', 'perfis exportados') + ' num arquivo só. Nenhum arquivo foi baixado.');
           }));
           btnRow.appendChild(makeBtn('Importar perfis…', '', function () {
-            if (state.focoAtivo) {
+            if (state.focoAtivo || state.transicaoFoco) {
               dlgMensagem('Importar perfis', 'Desative o foco para importar perfis. Nada foi importado.');
               return;
             }
-            dlgMensagem('Importar perfis', 'Simulação: o seletor de arquivo .json e a prévia de importação abrem aqui no aplicativo real. Nenhum arquivo foi lido.');
+            var nomeFocoNovo = nomeDisponivelImportar('Estudo', state.perfis);
+            var nomePrioNovo = nomeDisponivelImportar('Competitivo', state.perfisPrioridade);
+            openModal({
+              titulo: 'Importar perfis',
+              linhas: [
+                { tipo: 'paragrafo', texto: 'Estes perfis vão entrar assim. Nome repetido entra com nome novo; o seu fica como está.' },
+                { tipo: 'aviso', texto: 'Atenção: este arquivo desliga a válvula de escape.' },
+                { tipo: 'aviso', texto: 'Atenção: este arquivo põe aplicativo em Tempo real.' },
+                {
+                  tipo: 'lista',
+                  itens: [
+                    'Perfil de foco: ' + nomeFocoNovo + (nomeFocoNovo !== 'Estudo' ? ' (renomeado de "Estudo")' : '') + ' · 2 aplicativos (WhatsApp.Root.exe, chrome.exe)',
+                    'Perfil de prioridade: ' + nomePrioNovo + ' · 1 aplicativo (steam.exe: Tempo real)'
+                  ]
+                },
+                { tipo: 'paragrafo', texto: 'Simulação: nenhum arquivo real foi lido do computador. Confirmar adiciona estes perfis de exemplo só nesta página.' }
+              ],
+              botoes: [
+                {
+                  texto: 'Importar perfis',
+                  estilo: 'primario',
+                  onClick: function () {
+                    state.perfis[nomeFocoNovo] = { apps: ['whatsapp.root.exe', 'chrome.exe'], pasta: null };
+                    state.perfisPrioridade[nomePrioNovo] = { niveis: { 'steam.exe': 'Tempo real' }, ligados: [] };
+                    render();
+                  }
+                },
+                { texto: 'Cancelar', estilo: 'secundario' }
+              ],
+              padrao: 0,
+              cancelar: 1
+            });
           }));
           btnRow.appendChild(makeBtn(state.agrupado ? 'Desagrupar marcados' : 'Agrupar marcados em pasta', '', function () {
             var focosSel = Object.keys(state.perfisSelecionados).filter(function (k) { return k.indexOf('foco::') === 0; }).map(function (k) { return k.slice(6); });
@@ -4537,16 +4876,20 @@
           }));
           scroll.appendChild(vRow);
 
+          // Sugestões por nome identificado (item 14)
           var vq = state.vinculoTexto.trim().toLowerCase();
           if (vq) {
-            var sugs = APPS_FOCO.filter(function (a) {
-              return (a.nome.toLowerCase().indexOf(vq) === 0 || a.lower.indexOf(vq) === 0) && a.lower !== vq;
+            var sugs = SUGESTOES_VINCULO.filter(function (item) {
+              if (item.exe.toLowerCase() === vq) return false;
+              if (item.nome.toLowerCase().indexOf(vq) >= 0) return true;
+              if (item.exe.toLowerCase().indexOf(vq) >= 0) return true;
+              return item.aliases.some(function (al) { return al.indexOf(vq) >= 0; });
             }).slice(0, 6);
             if (sugs.length) {
               var sBox = el('div', 'mf-suggestions');
-              sugs.forEach(function (a) {
-                sBox.appendChild(makeBtn(a.nome, '', function () {
-                  state.vinculoTexto = a.lower;
+              sugs.forEach(function (item) {
+                sBox.appendChild(makeBtn(item.nome, '', function () {
+                  state.vinculoTexto = item.exe;
                   render();
                 }));
               });
@@ -4585,7 +4928,7 @@
             return btn;
           }
 
-          // Perfis de foco (com suporte a pastas)
+          // Perfis de foco (com suporte a pastas e menu de contexto na pasta — item 15)
           scroll.appendChild(el('h4', 'mf-section-title', 'Perfis de foco'));
           var grupos = {};
           var semPasta = [];
@@ -4628,6 +4971,17 @@
               });
               render();
             });
+            gBtn.addEventListener('contextmenu', function (ev) {
+              ev.preventDefault();
+              abrirMenuPasta(pasta, membros, ev.clientX, ev.clientY, gBtn);
+            });
+            gBtn.addEventListener('keydown', function (ev) {
+              if (ev.key === 'ContextMenu' || (ev.shiftKey && ev.key === 'F10')) {
+                ev.preventDefault();
+                var r = gBtn.getBoundingClientRect();
+                abrirMenuPasta(pasta, membros, r.left + 24, r.bottom, gBtn);
+              }
+            });
             gRow.appendChild(gBtn);
             scroll.appendChild(gRow);
             if (!recolhido) {
@@ -4664,7 +5018,10 @@
               nome = nome.trim();
               if (!nome) return;
               if (state.perfisCpu[nome]) { dlgMensagem('Novo perfil de CPU', 'Já existe um perfil de CPU com esse nome.'); return; }
-              state.perfisCpu[nome] = JSON.parse(JSON.stringify(state.limitador));
+              var snap = JSON.parse(JSON.stringify(state.limitador));
+              snap.valvulaLigada = state.valvula.ligada;
+              snap.valvulaLimite = state.valvula.limite;
+              state.perfisCpu[nome] = snap;
               render();
             });
           }));
@@ -4923,6 +5280,9 @@
               if (val) prObj.niveis[app.lower] = nivel;
               else delete prObj.niveis[app.lower];
               render();
+            }, {
+              badgeText: app.launcher ? 'serviço de launcher' : '',
+              badgeClass: 'mf-badge-launcher'
             }));
             var right = el('div', 'mf-prio-right');
             right.appendChild(el('span', 'mf-label', 'Nível:'));
@@ -4961,10 +5321,6 @@
             pInp.value = formatarPercent(state.limitador.personalizado);
             pInp.setAttribute('aria-label', 'Porcentagem personalizada da CPU inteira');
             pInp.setAttribute('inputmode', 'decimal');
-            pInp.addEventListener('input', function () {
-              var cleaned = pInp.value.replace(/[^0-9.,]/g, '');
-              if (cleaned !== pInp.value) pInp.value = cleaned;
-            });
             pInp.addEventListener('blur', function () {
               state.limitador.personalizado = parsePercent(pInp.value, state.limitador.personalizado);
               render();
@@ -4981,7 +5337,7 @@
           if (state.limitador.opcao === 'Personalizado') {
             scroll.appendChild(el('p', 'mf-note', 'Escreva de 0,1 a 100 (% da CPU inteira), com vírgula ou ponto.'));
           }
-          scroll.appendChild(makeExplicacao('cpu_quanto_nesta_maquina', textoTetoPercent(limitadorPercentAtual())));
+          scroll.appendChild(makeExplicacao('cpu_quanto_nesta_maquina'));
           scroll.appendChild(makeExplicacao('cpu_ajuste_media'));
 
           var eRow = el('div', 'mf-row');
@@ -4989,25 +5345,21 @@
           var eInp = document.createElement('input');
           eInp.type = 'text';
           eInp.className = 'mf-input mf-input-spin';
-          eInp.value = state.limitador.esperaTexto;
+          eInp.value = String(state.limitador.esperaSalva);
           eInp.setAttribute('aria-label', 'Segundos para esperar antes de limitar');
           eInp.setAttribute('inputmode', 'numeric');
-          eInp.addEventListener('input', function () {
-            var cleaned = eInp.value.replace(/\D/g, '');
-            if (cleaned !== eInp.value) eInp.value = cleaned;
-          });
           eInp.addEventListener('blur', function () {
             var raw = eInp.value.trim();
-            var n = raw === '' ? 3 : parseInt(raw, 10);
-            if (isNaN(n)) n = 3;
-            n = Math.min(30, Math.max(0, n));
-            state.limitador.esperaSalva = n;
-            state.limitador.esperaTexto = String(n);
+            if (/^\d+$/.test(raw)) {
+              var n = Math.min(30, Math.max(0, parseInt(raw, 10)));
+              state.limitador.esperaSalva = n;
+              state.limitador.esperaTexto = String(n);
+            }
             render();
           });
           eInp.addEventListener('keydown', function (ev) {
             if (ev.key === 'Enter') { ev.preventDefault(); eInp.blur(); }
-            if (ev.key === 'Escape') { eInp.value = state.limitador.esperaTexto; eInp.blur(); }
+            if (ev.key === 'Escape') { eInp.value = String(state.limitador.esperaSalva); eInp.blur(); }
           });
           eRow.appendChild(eInp);
 
@@ -5017,9 +5369,7 @@
           sUp.setAttribute('aria-label', 'Aumentar espera em 1 segundo');
           sUp.appendChild(svgSpin(true));
           sUp.addEventListener('click', function () {
-            var cur = state.limitador.esperaTexto === '' ? 3 : parseInt(state.limitador.esperaTexto, 10);
-            if (isNaN(cur)) cur = 3;
-            cur = Math.min(30, Math.max(0, cur + 1));
+            var cur = Math.min(30, Math.max(0, state.limitador.esperaSalva + 1));
             state.limitador.esperaSalva = cur;
             state.limitador.esperaTexto = String(cur);
             render();
@@ -5029,9 +5379,7 @@
           sDown.setAttribute('aria-label', 'Diminuir espera em 1 segundo');
           sDown.appendChild(svgSpin(false));
           sDown.addEventListener('click', function () {
-            var cur = state.limitador.esperaTexto === '' ? 3 : parseInt(state.limitador.esperaTexto, 10);
-            if (isNaN(cur)) cur = 3;
-            cur = Math.min(30, Math.max(0, cur - 1));
+            var cur = Math.min(30, Math.max(0, state.limitador.esperaSalva - 1));
             state.limitador.esperaSalva = cur;
             state.limitador.esperaTexto = String(cur);
             render();
@@ -5069,13 +5417,28 @@
           if (!state.focoAtivo) {
             box.appendChild(el('p', '', 'Foco desativado: o limitador só age durante o foco.'));
           } else if (!state.limitador.ligado) {
-            box.appendChild(el('p', '', 'Limitador de CPU desligado.'));
+            box.appendChild(el('p', '', 'Limitador desligado na opção acima.'));
           } else {
-            var pTxt = formatarPercent(limitadorPercentAtual()) + '% da CPU inteira';
-            box.appendChild(el('p', '', 'steam.exe  -  teto simulado: ' + pTxt));
-            appsMarcadosDoPerfil(state.perfilAtual).forEach(function (a) {
-              box.appendChild(el('p', '', a + '  -  teto simulado: ' + pTxt));
+            var lim = limitadorPercentAtual();
+            var marcados = appsMarcadosDoPerfil(state.perfilAtual);
+            var limitados = PROCESSOS.filter(function (p) {
+              return p.prateleira === 0 &&
+                !p.aviso_forte &&
+                marcados.indexOf(p.lower) < 0 &&
+                !isTravado(p, marcados) &&
+                p.uso_cpu_exemplo > lim;
             });
+            if (!limitados.length) {
+              box.appendChild(el('p', '', 'Nada limitado nesta ativação, e ninguém acima do limite.'));
+            } else {
+              limitados.forEach(function (p) {
+                box.appendChild(el(
+                  'p',
+                  '',
+                  p.nome + '  -  usando ' + formatarNumero(p.uso_cpu_exemplo, 1) + '%  -  limite ' + formatarNumero(lim, 1) + '% (' + plural(p.partes, 'parte', 'partes') + ')  -  limitado'
+                ));
+              });
+            }
           }
           scroll.appendChild(box);
           return scroll;
@@ -5103,14 +5466,12 @@
           vInp.value = formatarPercent(state.valvula.limite);
           vInp.setAttribute('aria-label', 'Limite do peso do próprio Modo Foco em porcentagem da CPU inteira');
           vInp.setAttribute('inputmode', 'decimal');
-          vInp.addEventListener('input', function () {
-            var cleaned = vInp.value.replace(/[^0-9.,]/g, '');
-            if (cleaned !== vInp.value) vInp.value = cleaned;
-          });
           vInp.addEventListener('blur', function () {
-            var n = parseFloat(vInp.value.trim().replace(',', '.'));
-            if (isNaN(n)) n = state.valvula.limite;
-            state.valvula.limite = Math.min(50, Math.max(1, n));
+            var raw = vInp.value.trim();
+            if (/^-?\d+(?:[.,]\d+)?$/.test(raw)) {
+              var n = parseFloat(raw.replace(',', '.'));
+              if (!isNaN(n)) state.valvula.limite = Math.min(50, Math.max(1, n));
+            }
             render();
           });
           vInp.addEventListener('keydown', function (ev) {
@@ -5151,12 +5512,13 @@
             iRow.appendChild(makeCombo(iLabel, OPCOES_INTERVALO, function (esc) {
               if (esc === 'Personalizado') {
                 state.config.intervalo_personalizado = true;
+                if (state.config.intervalo_minutos < 1) state.config.intervalo_minutos = 1;
               } else {
                 state.config.intervalo_personalizado = false;
                 state.config.intervalo_minutos = parseInt(esc, 10) || 30;
               }
               render();
-            }, 'Intervalo de verificação de atualização', 95));
+            }, 'Intervalo de verificação de atualização', 110));
             if (state.config.intervalo_personalizado) {
               var iInp = document.createElement('input');
               iInp.type = 'text';
@@ -5164,14 +5526,12 @@
               iInp.value = String(state.config.intervalo_minutos);
               iInp.setAttribute('aria-label', 'Minutos personalizados para perguntar atualização');
               iInp.setAttribute('inputmode', 'numeric');
-              iInp.addEventListener('input', function () {
-                var cleaned = iInp.value.replace(/\D/g, '');
-                if (cleaned !== iInp.value) iInp.value = cleaned;
-              });
               iInp.addEventListener('blur', function () {
-                var n = parseInt(iInp.value.trim(), 10);
-                if (isNaN(n)) n = 30;
-                state.config.intervalo_minutos = Math.min(1440, Math.max(1, n));
+                var raw = iInp.value.trim();
+                if (/^\d+$/.test(raw)) {
+                  var n = parseInt(raw, 10);
+                  if (n >= 1) state.config.intervalo_minutos = Math.min(1440, n);
+                }
                 render();
               });
               iInp.addEventListener('keydown', function (ev) {
@@ -5191,6 +5551,7 @@
           rRow.appendChild(makeCombo(ramLabel, OPCOES_RAM.map(function (o) { return o.nome; }), function (esc) {
             if (esc === 'Personalizado') {
               state.config.ram_personalizado = true;
+              if (state.config.limitador_ram_mb <= 0) state.config.limitador_ram_mb = 1;
             } else {
               var found = OPCOES_RAM.find(function (o) { return o.nome === esc; });
               state.config.ram_personalizado = false;
@@ -5199,31 +5560,28 @@
             render();
           }, 'Limite de memória de quem voltar', 120));
           if (ramLabel === 'Personalizado') {
+            if (state.config.limitador_ram_mb <= 0) state.config.limitador_ram_mb = 1;
             var rInp = document.createElement('input');
             rInp.type = 'text';
             rInp.className = 'mf-input mf-input-num';
-            rInp.value = state.config.limitador_ram_mb > 0 ? String(state.config.limitador_ram_mb) : '';
+            rInp.value = String(state.config.limitador_ram_mb);
             rInp.setAttribute('aria-label', 'Memória personalizada em MB');
             rInp.setAttribute('inputmode', 'numeric');
-            rInp.addEventListener('input', function () {
-              var cleaned = rInp.value.replace(/\D/g, '');
-              if (cleaned !== rInp.value) rInp.value = cleaned;
-            });
             rInp.addEventListener('blur', function () {
               var raw = rInp.value.trim();
-              if (!raw) { render(); return; }
-              var n = parseInt(raw, 10);
-              if (isNaN(n)) n = 1;
-              state.config.limitador_ram_mb = Math.min(65536, Math.max(1, n));
+              if (/^\d+$/.test(raw)) {
+                var n = parseInt(raw, 10);
+                if (n >= 1) state.config.limitador_ram_mb = Math.min(65536, n);
+              }
               render();
             });
             rInp.addEventListener('keydown', function (ev) {
               if (ev.key === 'Enter') { ev.preventDefault(); rInp.blur(); }
-              if (ev.key === 'Escape') { rInp.value = state.config.limitador_ram_mb > 0 ? String(state.config.limitador_ram_mb) : ''; rInp.blur(); }
+              if (ev.key === 'Escape') { rInp.value = String(state.config.limitador_ram_mb); rInp.blur(); }
             });
             rRow.appendChild(rInp);
+            rRow.appendChild(el('span', 'mf-label', 'MB'));
           }
-          rRow.appendChild(el('span', 'mf-label', 'MB'));
           scroll.appendChild(rRow);
           scroll.appendChild(makeExplicacao('config_memoria_voltar'));
 
@@ -5243,26 +5601,46 @@
 
           var b2 = el('div', 'mf-row');
           b2.appendChild(makeBtn('Mandar cópias antigas para a Lixeira', '', function () {
-            dlgConfirmarBotoes('Cópias antigas', 'Cópias antigas que não são mais usadas: perfis, configurações. Mandar para a Lixeira? Dá para recuperar de lá.', 'Mandar para a Lixeira', 'Manter por enquanto', function () {
-              dlgMensagem('Cópias antigas', 'Simulação: as cópias antigas iriam para a Lixeira recuperável. Nada foi apagado.');
-            });
+            if (state.focoAtivo || state.transicaoFoco) {
+              dlgMensagem('Cópias antigas', 'O foco está ativo ou mudando. Desative o foco e tente de novo; nada foi mexido.');
+              return;
+            }
+            dlgConfirmarBotoes(
+              'Cópias antigas',
+              'Cópias antigas encontradas nestas categorias. Mandar para a Lixeira? Dá para recuperar de lá.',
+              'Mandar para a Lixeira',
+              'Manter por enquanto',
+              function () {
+                dlgMensagem('Cópias antigas', 'Simulação: as cópias antigas iriam para a Lixeira recuperável. Nada foi apagado.');
+              },
+              [
+                { tipo: 'lista', itens: CATEGORIAS_ARQUIVOS },
+                { tipo: 'paragrafo', texto: 'Se manter, não pergunto de novo. Dá para mandar depois em Configurações.' },
+                { tipo: 'paragrafo', texto: 'Simulação: nada foi mexido no seu computador.' }
+              ]
+            );
           }));
           scroll.appendChild(b2);
           scroll.appendChild(makeExplicacao('config_copias_antigas'));
 
           var b3 = el('div', 'mf-row');
           b3.appendChild(makeBtn('Limpar perfis e configurações', 'mf-btn-danger', function () {
-            if (state.focoAtivo) {
+            if (state.focoAtivo || state.transicaoFoco) {
               dlgMensagem('Limpar perfis e configurações', 'O foco está ativo ou mudando. Desative o foco e tente de novo; nada foi apagado.');
               return;
             }
             dlgConfirmarDestrutivo(
               'Limpar perfis e configurações',
-              'Mandar para a Lixeira e limpar? O Modo Foco continua instalado e abre como novo. Dá para recuperar da Lixeira. (Simulação: nada será apagado.)',
+              'Mandar para a Lixeira e limpar? Estes arquivos saem:',
               'Mandar para a Lixeira e limpar',
               function () {
                 dlgMensagem('Limpar perfis e configurações', 'Simulação concluída: perfis e configurações iriam para a Lixeira. Nada foi apagado.');
-              }
+              },
+              [
+                { tipo: 'lista', itens: CATEGORIAS_ARQUIVOS },
+                { tipo: 'paragrafo', texto: 'O Modo Foco continua instalado e abre como novo. Dá para recuperar da Lixeira.' },
+                { tipo: 'paragrafo', texto: 'Simulação: nada foi apagado no seu computador.' }
+              ]
             );
           }));
           scroll.appendChild(b3);
@@ -5270,17 +5648,22 @@
 
           var b4 = el('div', 'mf-row');
           b4.appendChild(makeBtn('Desinstalar o Modo Foco', 'mf-btn-danger', function () {
-            if (state.focoAtivo) {
+            if (state.focoAtivo || state.transicaoFoco) {
               dlgMensagem('Desinstalar o Modo Foco', 'O foco está ativo ou mudando. Desative o foco e tente de novo; nada foi apagado.');
               return;
             }
             dlgConfirmarDestrutivo(
               'Desinstalar o Modo Foco',
-              'Mandar para a Lixeira e desinstalar? O Modo Foco fecha e sai junto. Dá para recuperar da Lixeira. Para só começar do zero, cancele e use Limpar perfis e configurações. (Simulação: nada será apagado.)',
+              'Mandar para a Lixeira e desinstalar? Estes arquivos saem:',
               'Mandar para a Lixeira e desinstalar',
               function () {
                 dlgMensagem('Desinstalar o Modo Foco', 'Simulação concluída: o programa, os perfis e os atalhos iriam para a Lixeira. Nada foi apagado.');
-              }
+              },
+              [
+                { tipo: 'lista', itens: CATEGORIAS_ARQUIVOS.concat(['Executável visível (ModoFoco.exe, que sai junto depois que o aplicativo fechar)']) },
+                { tipo: 'paragrafo', texto: 'O Modo Foco fecha e sai junto. Dá para recuperar da Lixeira. Para só começar do zero, cancele e use Limpar perfis e configurações.' },
+                { tipo: 'paragrafo', texto: 'Simulação: nada foi apagado no seu computador.' }
+              ]
             );
           }));
           scroll.appendChild(b4);
@@ -5292,9 +5675,99 @@
           var scroll = el('div', 'mf-page-scroll');
           scroll.appendChild(el('h3', 'mf-page-title', 'Novidades'));
           scroll.appendChild(el('p', 'mf-note', 'O que mudou nas últimas versões. Clique na setinha da versão para ver os assuntos, e na seta do assunto para ler o que mudou.'));
-          ['v2.1', 'v2.0', 'v1.14'].forEach(function (ver) {
-            scroll.appendChild(makeDisclosure('nov:' + ver, ver, 'Os assuntos internos desta versão não estavam nos arquivos enviados para a simulação.', { version: true }));
+
+          var versoes = [
+            {
+              ver: 'v2.1',
+              assuntos: [
+                {
+                  titulo: 'CPU e memória',
+                  texto: 'CPU é porcentagem da CPU inteira. Memória é a privada de cada aplicativo, sem somar a parte compartilhada com outros programas.'
+                },
+                {
+                  titulo: 'Serviço de launcher não fecha, mas limita',
+                  texto: 'Serviço em segundo plano de launcher (EA, Steam, Epic, Ubisoft, GOG e Xbox) nunca fecha nem aparece para fechar, porque fechar quebra o launcher inteiro. Ele pode tomar teto do limitador e nível na Prioridade. A janela do launcher fecha normalmente.'
+                },
+                {
+                  titulo: 'Salvar automático',
+                  texto: 'Marcação, prioridade, configuração, vínculo e conexão salvam sozinhos na hora, no mesmo perfil. Se não der para gravar, ele avisa na tela em vez de fingir que salvou.'
+                },
+                {
+                  titulo: 'Confirmação exata e restauração conferida',
+                  texto: 'A lista que você confirma é exatamente a que fecha: aplicativo que abrir durante a confirmação fica aberto. Ao desativar ou sair, tudo que mudou volta, conferido um por um; se algo não voltar, ele avisa e mantém o estado para tentar de novo. Só a barra de tarefas, se o Windows recusar voltar, não prende a desativação: ele desativa, avisa e diz onde conferir.'
+                },
+                {
+                  titulo: 'Atualização conferida e catálogo de jogos',
+                  texto: 'Atualizar só aceita a versão oficial, conferida antes de trocar. O catálogo de jogos baixa só com a sua permissão, em lote semanal no máximo, é conferido antes de usar e não baixa durante o foco nem com jogo aberto. Backup de tudo leva configurações, vínculos e seleções junto.'
+                },
+                {
+                  titulo: 'Perfis e Conexões',
+                  texto: 'Perfis reúne foco, prioridade, CPU e configuração, com exportar, importar, backup, agrupar e duplicar. Conexões mostra o que ativa junto com cada perfil.'
+                },
+                {
+                  titulo: 'Conhecidos, desconhecidos e limpeza de fundo',
+                  texto: 'A lista separa conhecidos de desconhecidos, que nascem desmarcados: marque só o que você conhece. Widgets, feed, Game Assist, captura, coautoria e WebView2 sem dono ou de dono fora do perfil fecham na limpeza de fundo; dono dentro do perfil mantém o dele.'
+                }
+              ]
+            },
+            {
+              ver: 'v2.0',
+              assuntos: [
+                {
+                  titulo: 'Mesmo Modo Foco, mais leve',
+                  texto: 'Mesmo comportamento, mesmos perfis e configurações, bem mais leve na memória e no processador. Nada muda no seu jeito de usar.'
+                }
+              ]
+            },
+            {
+              ver: 'v1.14',
+              assuntos: [
+                {
+                  titulo: 'Válvula de escape',
+                  texto: 'Aba própria, ligada por padrão. Se algo der problema, ela ignora o que ia dar errado, registra e avisa depois, sem roubar sua tela. Só no décimo episódio do mesmo problema ela desliga a parte com problema.'
+                },
+                {
+                  titulo: 'Aplicativo vinculado ao perfil',
+                  texto: 'Vincule um aplicativo a um perfil: quando ele abrir com o Modo Foco aberto, ele oferece o perfil vinculado, perguntando toda vez, com a prioridade ligada já marcada junto.'
+                },
+                {
+                  titulo: 'Núcleos e disco do fundo',
+                  texto: 'Na aba Limitador de CPU, duas opções novas, na época desligadas por padrão: mandar o fundo para poucos núcleos, você escolhe quantos, e baixar a prioridade de disco dele. Valem só durante o foco e restauram ao desativar.'
+                },
+                {
+                  titulo: 'Assistente dentro da janela',
+                  texto: 'Na primeira abertura, um cartão dentro do próprio Modo Foco explica cada coisa, aba por aba. Continuar avança e Pular esta aba pula a aba inteira. Atualização mostra só o que chegou de novo.'
+                }
+              ]
+            }
+          ];
+
+          versoes.forEach(function (v) {
+            var vKey = 'nov:' + v.ver;
+            var vWrap = el('div', 'mf-disc-block');
+            var vAberta = !!state.explicacoesAbertas[vKey];
+            var vBtn = el('button', 'mf-disc-btn is-version');
+            vBtn.type = 'button';
+            vBtn.setAttribute('aria-expanded', vAberta ? 'true' : 'false');
+            var vIcon = el('span', 'mf-disc-icon');
+            vIcon.appendChild(svgChevron(vAberta));
+            vBtn.appendChild(vIcon);
+            vBtn.appendChild(document.createTextNode(v.ver));
+            vBtn.addEventListener('click', function () {
+              state.explicacoesAbertas[vKey] = !state.explicacoesAbertas[vKey];
+              render();
+            });
+            vWrap.appendChild(vBtn);
+            if (vAberta) {
+              var ch = el('div', 'mf-disc-children');
+              v.assuntos.forEach(function (ass, idx) {
+                ch.appendChild(makeDisclosure(vKey + ':' + idx, ass.titulo, ass.texto));
+              });
+              vWrap.appendChild(ch);
+            }
+            scroll.appendChild(vWrap);
           });
+
           scroll.appendChild(el('p', 'mf-note', 'Quer ver as versões mais antigas a fundo? O histórico completo de cada versão fica no site:'));
           var a = el('a', 'mf-link', 'https://developer-freitas.github.io/Modo-Foco/');
           a.href = 'https://developer-freitas.github.io/Modo-Foco/';
@@ -5317,8 +5790,58 @@
           scroll.appendChild(el('p', 'mf-ajuda-p', 'Limitador de CPU ligado em 1% esperando 1 segundo, fechar de novo quem voltar usando mais de 1 MB, fundo em 1 núcleo, prioridade de disco ligada, válvula ligada com limite de 10% para o próprio Modo Foco, reabrir ao desativar desligado, oferecer foco ao abrir jogo desligado e minimizar para os ícones ocultos desligado.'));
 
           scroll.appendChild(el('h4', 'mf-ajuda-h', 'PERFIS E CONEXÕES'));
-          scroll.appendChild(el('p', 'mf-ajuda-p', 'Aba Perfis: todos os perfis num lugar só — foco, prioridade, CPU e configuração. Marque para exportar os selecionados num arquivo só, faça backup de tudo ou importe com prévia; nome repetido entra como (1), sem sobrescrever, salvo se você escolher substituir na prévia. A prévia avisa se o arquivo desligar a válvula ou puser aplicativo em Tempo real. Botão direito num perfil abre Detalhes, Duplicar, Renomear, Exportar este perfil e Excluir. No perfil de foco só entra aplicativo conhecido; prioridade pode levar aplicativo que você'));
-          scroll.appendChild(el('p', 'mf-note', 'O restante do texto da aba Ajuda está cortado abaixo da área visível do print enviado.'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', 'Aba Perfis: todos os perfis num lugar só — foco, prioridade, CPU e configuração. Marque para exportar os selecionados num arquivo só, faça backup de tudo ou importe com prévia; nome repetido entra como (1), sem sobrescrever, salvo se você escolher substituir na prévia. A prévia avisa se o arquivo desligar a válvula ou puser aplicativo em Tempo real. Botão direito num perfil abre Detalhes, Duplicar, Renomear, Exportar este perfil e Excluir. No perfil de foco só entra aplicativo conhecido; prioridade pode levar aplicativo que você marcou e WebView2 por dono, vínculo e ajustes entram junto. Se um perfil do arquivo estiver errado, o arquivo inteiro é recusado com o motivo, sem mexer nos seus perfis. É na aba Perfis, em "Quando abrir um aplicativo", que você vincula um aplicativo ou jogo a um perfil: quando ele abrir, o Modo Foco pergunta toda vez qual perfil usar, e nada ativa sem você aceitar.'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', 'Aba Conexões: qual perfil de prioridade, de CPU e de configuração entra junto quando um perfil de foco ativa. Ligar e desligar salva sozinho. Excluir perfil não deixa ligação morta.'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', 'Onde ficam os dados: perfis, prioridades, configurações e estado moram em %APPDATA%\\ModoFoco, fora da pasta do aplicativo. Na pasta visível fica só o ModoFoco.exe. Atualizar não apaga perfil nenhum.'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', 'Perfis que já vêm prontos:'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', '- Battlefield solo: só o Battlefield 4, o EA app e a Steam rodam. Todo o resto fecha.'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', '- Battlefield + WhatsApp: o mesmo do solo, mas o WhatsApp fica aberto junto.'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', '- Estudo: só o VS Code e o Chrome rodam.'));
+
+          scroll.appendChild(el('h4', 'mf-ajuda-h', 'SEGURANÇA'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', '- Nunca fecha nem aparece para fechar: parte interna do Windows, serviço, driver, licença, antivírus, anticheat, acessibilidade e serviço em segundo plano de launcher (EA, Steam, Epic, Ubisoft, GOG e Xbox), porque fechar o serviço quebra o launcher inteiro. O serviço de launcher pode ser limitado e priorizado; a janela do launcher fecha normalmente. A Pesquisa do Windows também não aparece, porque volta em segundos e fechar não libera nada.'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', '- Conhecidos — marque o que pode rodar: navegador, Steam, Epic, Discord, WhatsApp, VS Code, ChatGPT, BlueStacks e parecidos. Fora do perfil, fecham depois da sua confirmação.'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', '- Desconhecidos — marque o que quer fechar. Não sei o que são nem se são seguros. Marque só o que você conhece. Nascem desmarcados, só fecha o que você marcar e a marcação vale só para aquela ativação.'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', '- Aviso forte: banco de dados, sincronização, VPN, gerenciador de senha, Docker, máquina virtual, OBS e automação (CODESYS, Modbus) podem fechar, mas a confirmação mostra o risco e pede para confirmar que você entendeu.'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', '- Ao ativar, ele pede para cada aplicativo fechar e espera um pouco para você salvar. Passado esse tempo, encerra mesmo se a pergunta de salvar ainda estiver aberta: salve antes de ativar, ou ponha no perfil o que não pode fechar. O registro mostra o que fechou.'));
+
+          scroll.appendChild(el('h4', 'mf-ajuda-h', 'DESEMPENHO'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', 'Ao ativar: energia em desempenho máximo, prioridade alta no que ficou rodando, barra de tarefas quieta, limitador, núcleos e disco do fundo conforme suas configurações. Ao desativar, tudo volta ao que era, conferido um por um; se algo não voltar, ele avisa e mantém o estado para tentar de novo. Só a barra de tarefas, se o Windows recusar voltar, não prende a desativação: ele desativa, avisa e diz onde conferir.'));
+
+          scroll.appendChild(el('h4', 'mf-ajuda-h', 'ABA PRIORIDADE'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', 'Marque o aplicativo, escolha o nível (Tempo real, Alta, Acima do normal, Normal, Abaixo do normal ou Baixa) e clique em Aplicar agora aos marcados. Desconhecido nasce desmarcado. Marcação e nível salvam sozinhos no perfil e são reaplicados a cada 30 segundos só durante o foco. Tempo real pode travar o PC.'));
+
+          scroll.appendChild(el('h4', 'mf-ajuda-h', 'CATÁLOGO DE JOGOS'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', 'O catálogo ajuda a reconhecer jogos nos Desconhecidos. Ele baixa só com a sua permissão, em lote semanal no máximo, é conferido antes de usar e não baixa durante o foco nem com jogo aberto. Sem catálogo, o jogo ainda pode aparecer nos Desconhecidos por outros sinais, como a janela, a pasta ou quem lançou; reconhecer não autoriza fechar: só fecha o que você marcar.'));
+
+          scroll.appendChild(el('h4', 'mf-ajuda-h', 'LIMPEZA DE FUNDO E WEBVIEW2'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', 'Alguns programas mostram página da internet por dentro usando uma parte do Edge chamada WebView2. Ela aparece com o nome do aplicativo principal, por exemplo "WebView2 do Muse", e só fecha junto com ele. Sem dono, ou com o dono fora do perfil, fecha na limpeza de fundo.'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', 'Fora do perfil também fecham, na ativação e se voltarem durante o foco: Widgets, feed de notícias, Game Assist, Ferramenta de Captura, coautoria de documentos e superfícies parecidas que comem memória sem serem necessárias. Dentro do perfil, ficam.'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', 'Na lista, aplicativo com setinha tem ajudantes: clique para ver quem vai junto.'));
+
+          scroll.appendChild(el('h4', 'mf-ajuda-h', 'ABA LIMITADOR DE CPU'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', 'Durante o foco, aplicativo fora do perfil que passar do limite pelo tempo escolhido fica segurado nesse limite, somado com os ajudantes dele. Cópias do mesmo programa têm limite próprio. Dá para escolher meio, um ou dois núcleos, ou escrever a porcentagem da CPU inteira; a aba mostra quanto isso é nesta máquina. Esperar zero limita na hora; para liberar, o uso precisa acalmar abaixo de 90% do limite por alguns segundos.'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', 'Quem está no perfil nunca é limitado. Aviso forte, serviço comum e parte interna do Windows também não tomam teto; serviço de launcher não fecha, mas pode tomar teto. Na dúvida, ele não limita e escreve o motivo na lista. Sem aviso na tela durante o foco: a lista fica na própria aba até desativar.'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', 'Núcleos e disco do fundo ficam nesta aba. Só durante o foco, só fora do perfil, e tudo volta ao desativar.'));
+
+          scroll.appendChild(el('h4', 'mf-ajuda-h', 'CONFIGURAÇÕES'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', 'Reabrir ao desativar: desligado na instalação nova. Ligando, reabre o que fechou do jeito que estava — com janela quem tinha janela, sem janela quem estava em segundo plano. Reabre o aplicativo, não a sessão. Ajudante, atualizador e peça interna fecham igual, mas só voltam com o aplicativo principal; quem fechou sem caminho conhecido não reabre. Os dois casos ficam no registro. Só vale mudar antes de ativar.'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', 'Desativar o foco sozinho quando o aplicativo vinculado fechar: ele fechou e ficou fechado por alguns segundos, o foco desliga sozinho.'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', 'Fechar quem voltar: na instalação nova nasce em 1 MB. Conhecido fora do perfil que reabrir durante o foco usando mais que o valor fecha de novo, e desconhecido que você marcou para fechar também. Desconhecido não marcado nunca é tocado. Em Desligado, esta opção não fecha ninguém de novo. Cuidado com aplicativo que o Windows reabre sozinho: pode ficar fechando e voltando.'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', 'Oferecer ativar quando um jogo abrir: desligado na instalação nova. Ligando, jogo conhecido abrindo mostra a confirmação, sem ativar nada sozinho. Atalho Ctrl+Alt+F liga e desliga de qualquer lugar.'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', 'Atualização sempre pede permissão, nunca é silenciosa, e só aceita a versão oficial conferida. Limpar perfis e configurações e Desinstalar são separados, mostram o que sai, pedem confirmação e mandam para a Lixeira; com foco ativo, nenhum dos dois apaga.'));
+
+          scroll.appendChild(el('h4', 'mf-ajuda-h', 'VÁLVULA DE ESCAPE'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', 'Ligada por padrão. Se der problema, ela ignora o que ia dar errado, continua rodando e deixa o aviso para você ver depois, sem roubar sua tela. Só se o mesmo problema se repetir em 10 episódios ela desliga a parte com problema e avisa. O próprio Modo Foco pesando é a exceção: passando do limite por 10 segundos somados na janela de verificação, desliga o foco na hora e avisa. Desconhecido que você não marcou nunca fecha, mesmo com a válvula desligada.'));
+
+          scroll.appendChild(el('h4', 'mf-ajuda-h', 'PRIVACIDADE'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', 'Sem conta, sem telemetria, sem anúncio. Nada seu é coletado, enviado ou vendido. Dados ficam em %APPDATA%\\ModoFoco, no seu computador. As únicas conexões são conferir e, com a sua permissão, baixar versão nova e o catálogo de jogos. Nenhuma das duas manda informação sua.'));
+
+          scroll.appendChild(el('h4', 'mf-ajuda-h', 'ASSISTENTE E NOVIDADES'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', 'O assistente mostra um cartão por aba, só com o que a tela não diz; dá para reabrir em Configurações. A aba Novidades conta o que mudou nas últimas versões. Abrir o site do Modo Foco — histórico completo de versões leva às versões antigas.'));
+
+          scroll.appendChild(el('h4', 'mf-ajuda-h', 'ÍCONES OCULTOS'));
+          scroll.appendChild(el('p', 'mf-ajuda-p', 'Aqueles ícones são programas em segundo plano. Quando o Modo Foco fecha o programa, o ícone some junto. Minimizar fica na barra de tarefas; fechar no X vai para os ícones ocultos e ele continua rodando; sair de verdade é pelo menu do ícone.'));
           return scroll;
         }
 

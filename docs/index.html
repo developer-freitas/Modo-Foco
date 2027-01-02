@@ -5783,8 +5783,45 @@
           return scroll;
         }
 
+        var abaRenderizada = null;
         function render() {
           closePopup(false);
+          // A re-renderização recria o painel; sem isto, a rolagem interna
+          // (lista do Foco, topo, página da aba) volta ao topo a cada ação
+          // e o foco cai para o body. Preserva os dois na mesma aba.
+          var mesmaAba = abaRenderizada === state.aba;
+          var rolagemInterna = [];
+          var focoAnterior = null;
+          if (mesmaAba) {
+            var contadores = {};
+            bodyHost.querySelectorAll('*').forEach(function (node) {
+              if (node.scrollHeight > node.clientHeight || node.scrollWidth > node.clientWidth) {
+                var chave = node.tagName + '|' + node.className;
+                var indice = contadores[chave] || 0;
+                contadores[chave] = indice + 1;
+                if (node.scrollTop || node.scrollLeft) {
+                  rolagemInterna.push({ chave: chave, indice: indice, top: node.scrollTop, left: node.scrollLeft });
+                }
+              }
+            });
+            var ativo = document.activeElement;
+            if (ativo && ativo !== document.body && bodyHost.contains(ativo)) {
+              var seletorFoco = ativo.tagName.toLowerCase() +
+                (ativo.className ? '.' + String(ativo.className).trim().split(/\s+/).join('.') : '');
+              var equivalentes = bodyHost.querySelectorAll(seletorFoco);
+              for (var i = 0; i < equivalentes.length; i++) {
+                if (equivalentes[i] === ativo) {
+                  focoAnterior = {
+                    seletor: seletorFoco,
+                    indice: i,
+                    inicio: typeof ativo.selectionStart === 'number' ? ativo.selectionStart : null,
+                    fim: typeof ativo.selectionEnd === 'number' ? ativo.selectionEnd : null
+                  };
+                  break;
+                }
+              }
+            }
+          }
           bodyHost.innerHTML = '';
           var panel = el('div', 'mf-panel');
           panel.id = 'mf-panel-' + state.aba;
@@ -5804,6 +5841,35 @@
           }
           panel.appendChild(content);
           bodyHost.appendChild(panel);
+          abaRenderizada = state.aba;
+          if (rolagemInterna.length) {
+            var contadoresNovos = {};
+            var porChave = {};
+            bodyHost.querySelectorAll('*').forEach(function (node) {
+              if (node.scrollHeight > node.clientHeight || node.scrollWidth > node.clientWidth) {
+                var chave = node.tagName + '|' + node.className;
+                var indice = contadoresNovos[chave] || 0;
+                contadoresNovos[chave] = indice + 1;
+                porChave[chave + '|' + indice] = node;
+              }
+            });
+            rolagemInterna.forEach(function (item) {
+              var alvo = porChave[item.chave + '|' + item.indice];
+              if (alvo) {
+                alvo.scrollTop = item.top;
+                alvo.scrollLeft = item.left;
+              }
+            });
+          }
+          if (focoAnterior) {
+            var novoFoco = bodyHost.querySelectorAll(focoAnterior.seletor)[focoAnterior.indice];
+            if (novoFoco && !novoFoco.disabled) {
+              novoFoco.focus({ preventScroll: true });
+              if (focoAnterior.inicio !== null && typeof novoFoco.setSelectionRange === 'function') {
+                try { novoFoco.setSelectionRange(focoAnterior.inicio, focoAnterior.fim); } catch (e) { /* campo sem seleção */ }
+              }
+            }
+          }
         }
 
         render();

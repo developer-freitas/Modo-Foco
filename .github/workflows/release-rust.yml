@@ -1,0 +1,537 @@
+# Release do Modo Foco em Rust, esteira completa:
+# subiu na main codigo Rust, nota de release, catalogo, script de
+# publicacao ou este workflow, roda os testes como porteiro no
+# Windows de verdade, publica a release e atualiza o site e o
+# catalogo sozinho.
+#
+# Regras de disparo (nao quebrar):
+# - Publicar continua sendo decisao do dono: nada aqui roda sem push
+#   na main (ou disparo manual na main) feito por ele.
+# - Texto nunca promete versao cujo codigo nao esta na main: nota,
+#   catalogo e script podem ir junto com o codigo ou depois dele;
+#   correcao so de nota/catalogo/script redispara esta esteira e
+#   reedita nota/site sem duplicar a release.
+# - docs/index.html, README.md e docs/catalogo/ (lote/manifesto
+#   gerados) NAO sao gatilho de proposito: e o commit que o passo do
+#   site faz, e ele nao pode criar laco redisparando a esteira.
+# - Disparo manual fora da main falha alto no job "trava": release
+#   so sai da main.
+#
+# Idempotente de verdade: release existente so conta como completa
+# com os 5 anexos presentes, digest conferido e conteudo cruzado
+# batendo (exe x .sha256, zip so com o exe e mesmo hash, lote do
+# catalogo x manifesto versionado). Rascunho ou pre-release falha
+# alto em vez de virar "completa" com download inacessivel. Nota e
+# reeditada mesmo no ramo completo, para correcao de nota entrar.
+# Site ja atualizado nao gera commit novo.
+name: Publicar release Rust
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "rust/**"
+      - "docs/notas-*.md"
+      - "catalogo/**"
+      - "scripts/publicar_catalogo_site.py"
+      - "scripts/atualizar_site.py"
+      - "modo_foco.ico.b64"
+      - ".github/workflows/release-rust.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-rust
+  cancel-in-progress: false
+
+jobs:
+  trava:
+    name: Release so da main
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Conferir branch
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "Release so sai da main; disparo em $GITHUB_REF recusado."
+            exit 1
+          fi
+          echo "Na main: seguindo."
+
+  # Porteiro de verdade: os testes rodam e executam no Windows
+  # (windows-latest), nao so compilam para Windows no Ubuntu, e a
+  # testes dos scripts de publicacao rodam junto. Se qualquer um falhar, o
+  # job de release nem comeca (needs). Um job so, para nao duplicar
+  # custo com porteiro Ubuntu + porteiro Windows em paralelo.
+  testes:
+    name: Testes no Windows (porteiro da release)
+    needs: trava
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-python@v5.6.0
+        with:
+          python-version: "3.13"
+      - name: Rodar testes dos scripts de publicacao
+        run: python -m unittest discover -s tests -v
+      # Toolchain fixada em versao: "stable" solto mudava o
+      # compilador sem commit nenhum.
+      - uses: dtolnay/rust-toolchain@1.85.0
+        with:
+          toolchain: "1.85.0"
+      - name: Rodar testes do workspace Rust no Windows
+        working-directory: rust
+        run: cargo test --workspace
+
+  release:
+    needs: testes
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: dtolnay/rust-toolchain@1.85.0
+        with:
+          toolchain: "1.85.0"
+
+      - name: Ler versao
+        id: versao
+        shell: pwsh
+        run: |
+          $texto = Get-Content rust/Cargo.toml -Raw
+          if ($texto -match 'version\s*=\s*"(\d+\.\d+\.\d+)"') {
+            # Versao fixada da leva: 2.1.0.0, sem numero de
+            # execucao. Publicar de novo exige subir a versao no
+            # Cargo.toml e escrever a nota revisada da nova versao.
+            "versao=$($Matches[1]).0" >> $env:GITHUB_OUTPUT
+          } else {
+            throw "version nao encontrada em rust/Cargo.toml"
+          }
+
+      # Nota revisada, catalogo versionado, scripts de publicacao,
+      # icone e origem do catalogo sao pre-requisito: conferir antes
+      # de compilar ou publicar qualquer coisa, para commit
+      # esquecendo arquivo nao quebrar a publicacao no meio.
+      # O trio do catalogo confere inteiro: hash x manifesto x
+      # arquivo .sha256, bytes e contagens do cabecalho x manifesto.
+      - name: Conferir pre-requisitos versionados
+        id: pre
+        shell: pwsh
+        run: |
+          $nota = "docs/notas-v${{ steps.versao.outputs.versao }}.md"
+          foreach ($arquivo in @($nota,
+              "catalogo/catalogo-jogos-v1.parte-1.txt",
+              "catalogo/catalogo-jogos-v1.parte-2.txt",
+              "catalogo/catalogo-jogos-v1.parte-3.txt",
+              "catalogo/catalogo-jogos-v1.parte-4.txt",
+              "catalogo/catalogo-jogos-v1.manifesto.json",
+              "catalogo/catalogo-jogos-v1.txt.sha256",
+              "scripts/publicar_catalogo_site.py",
+              "scripts/atualizar_site.py",
+              "modo_foco.ico.b64",
+              "docs/catalogo/ORIGEM.md",
+              "LICENSE")) {
+            if (-not (Test-Path $arquivo)) { throw "Arquivo versionado faltando: $arquivo" }
+            if ((Get-Item $arquivo).Length -le 0) { throw "Arquivo versionado vazio: $arquivo" }
+          }
+          # Catalogo versionado em partes; o arquivo inteiro e
+          # montado aqui e conferido por hash/manifesto abaixo.
+          $partes = Get-ChildItem catalogo/catalogo-jogos-v1.parte-*.txt | Sort-Object Name
+          if ($partes.Count -ne 4) { throw "catalogo em $($partes.Count) partes, esperado 4" }
+          $saida = [IO.File]::Create("catalogo/catalogo-jogos-v1.txt")
+          try { foreach ($parte in $partes) { $bytesParte = [IO.File]::ReadAllBytes($parte.FullName); $saida.Write($bytesParte, 0, $bytesParte.Length) } } finally { $saida.Dispose() }
+          $manifesto = Get-Content catalogo/catalogo-jogos-v1.manifesto.json -Raw | ConvertFrom-Json
+          $hash = (Get-FileHash catalogo/catalogo-jogos-v1.txt -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $manifesto.sha256) {
+            throw "SHA-256 do catalogo nao bate com o manifesto: $hash x $($manifesto.sha256)"
+          }
+          $bytes = (Get-Item catalogo/catalogo-jogos-v1.txt).Length
+          if ($bytes -ne $manifesto.bytes) {
+            throw "Bytes do catalogo nao batem com o manifesto: $bytes x $($manifesto.bytes)"
+          }
+          if ($manifesto.jogos -le 0) { throw "Manifesto sem jogos: $($manifesto.jogos)" }
+          $shaArquivo = ((Get-Content catalogo/catalogo-jogos-v1.txt.sha256 -Raw).Trim() -split '\s+')
+          if ($shaArquivo[0].ToLower() -ne $hash) {
+            throw "Arquivo .sha256 nao bate com o catalogo: $($shaArquivo[0]) x $hash"
+          }
+          if ($shaArquivo.Count -gt 1 -and $shaArquivo[1] -ne "catalogo-jogos-v1.txt") {
+            throw "Arquivo .sha256 aponta para outro nome: $($shaArquivo[1])"
+          }
+          $cabecalho = Get-Content catalogo/catalogo-jogos-v1.txt -TotalCount 1
+          if ($cabecalho -notmatch '^# modo-foco-catalogo-jogos formato=1 gerado=(\d{4}-\d{2}-\d{2}) jogos=(\d+) jogos_steam=(\d+) jogos_ea=(\d+) executaveis_unicos=(\d+) referencias=(\d+)$') {
+            throw "Cabecalho do catalogo fora do formato v1: $cabecalho"
+          }
+          if ($Matches[1] -ne $manifesto.gerado -or
+              [int]$Matches[2] -ne $manifesto.jogos -or
+              [int]$Matches[3] -ne $manifesto.jogos_steam -or
+              [int]$Matches[4] -ne $manifesto.jogos_ea -or
+              [int]$Matches[5] -ne $manifesto.executaveis_unicos -or
+              [int]$Matches[6] -ne $manifesto.referencias_executavel) {
+            throw "Cabecalho do catalogo diverge do manifesto: $cabecalho"
+          }
+          $notaHash = (Get-FileHash $nota -Algorithm SHA256).Hash.ToLower()
+          "catalogo_sha=$hash" >> $env:GITHUB_OUTPUT
+          "nota_sha=$notaHash" >> $env:GITHUB_OUTPUT
+          Write-Host "Pre-requisitos conferidos: nota $nota, catalogo $($manifesto.jogos) jogos, $bytes bytes, SHA-256 $hash."
+
+      # Completa nao e "anexo existe com tamanho > 0": baixa os
+      # anexos e confere digest e conteudo cruzado. Qualquer
+      # divergencia (inclusive catalogo corrigido depois) marca
+      # incompleta e a reexecucao recompila e reenvia com --clobber.
+      - name: Release ja existe e esta completa?
+        id: existe
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $tag = "v${{ steps.versao.outputs.versao }}"
+          $json = gh release view $tag --json assets,isDraft,isPrerelease 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            "existe=nao" >> $env:GITHUB_OUTPUT
+            "completa=nao" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          $rel = $json | ConvertFrom-Json
+          if ($rel.isDraft -or $rel.isPrerelease) {
+            throw "Release $tag existe como rascunho/pre-release: a esteira nao promove nem aponta o site para download inacessivel. Publique ou apague na mao e reexecute."
+          }
+          "existe=sim" >> $env:GITHUB_OUTPUT
+          $problemas = [System.Collections.Generic.List[string]]::new()
+          $esperados = @("ModoFoco.zip", "ModoFoco.exe", "ModoFoco.exe.sha256", "catalogo-lote.txt", "catalogo-manifesto.json")
+          foreach ($nome in $esperados) {
+            $anexo = $rel.assets | Where-Object { $_.name -eq $nome }
+            if (-not $anexo) { $problemas.Add("anexo faltando: $nome"); continue }
+            if ($anexo.size -le 0) { $problemas.Add("anexo vazio: $nome") }
+            if (-not $anexo.digest -or $anexo.digest -notmatch '^sha256:[0-9a-f]{64}$') {
+              $problemas.Add("anexo sem digest sha256 conferivel: $nome")
+            }
+          }
+          if ($problemas.Count -eq 0) {
+            $dir = Join-Path $env:RUNNER_TEMP "release-existente"
+            if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
+            New-Item -ItemType Directory -Force $dir | Out-Null
+            gh release download $tag --dir $dir --clobber
+            if ($LASTEXITCODE -ne 0) { throw "download dos anexos da release $tag falhou; reexecutar confere de novo" }
+            foreach ($nome in $esperados) {
+              $anexo = $rel.assets | Where-Object { $_.name -eq $nome }
+              $hash = (Get-FileHash (Join-Path $dir $nome) -Algorithm SHA256).Hash.ToLower()
+              if ("sha256:$hash" -ne $anexo.digest) {
+                $problemas.Add("digest nao bate com o anexo baixado: $nome")
+              }
+            }
+            $hashExe = (Get-FileHash (Join-Path $dir "ModoFoco.exe") -Algorithm SHA256).Hash.ToLower()
+            $shaExe = ((Get-Content (Join-Path $dir "ModoFoco.exe.sha256") -Raw).Trim() -split '\s+')[0].ToLower()
+            if ($shaExe -ne $hashExe) { $problemas.Add("ModoFoco.exe.sha256 nao bate com o ModoFoco.exe") }
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $dir "ModoFoco.zip"))
+            try {
+              $nomes = @($zip.Entries | ForEach-Object { $_.FullName })
+              if ($nomes.Count -ne 1 -or $nomes[0] -ne 'ModoFoco.exe') {
+                $problemas.Add("zip nao leva so ModoFoco.exe: $($nomes -join ', ')")
+              } else {
+                $fluxo = $zip.Entries[0].Open()
+                try {
+                  $sha = [Security.Cryptography.SHA256]::Create()
+                  $hashZip = ([BitConverter]::ToString($sha.ComputeHash($fluxo))).Replace('-','').ToLower()
+                } finally { $fluxo.Dispose() }
+                if ($hashZip -ne $hashExe) { $problemas.Add("exe dentro do zip difere do anexo ModoFoco.exe") }
+              }
+            } finally { $zip.Dispose() }
+            $hashLote = (Get-FileHash (Join-Path $dir "catalogo-lote.txt") -Algorithm SHA256).Hash.ToLower()
+            if ($hashLote -ne "${{ steps.pre.outputs.catalogo_sha }}") {
+              $problemas.Add("catalogo-lote.txt da release difere do catalogo versionado")
+            }
+            $manifestoSite = Get-Content (Join-Path $dir "catalogo-manifesto.json") -Raw | ConvertFrom-Json
+            if ($manifestoSite.lote -ne "catalogo-lote.txt" -or $manifestoSite.sha256 -ne $hashLote) {
+              $problemas.Add("catalogo-manifesto.json da release nao bate com o lote")
+            }
+          }
+          if ($problemas.Count -eq 0) {
+            "completa=sim" >> $env:GITHUB_OUTPUT
+            Write-Host "Release $tag completa e conferida por hash."
+          } else {
+            "completa=nao" >> $env:GITHUB_OUTPUT
+            Write-Host "Release $tag incompleta: $($problemas -join '; '). Recompilando e completando."
+          }
+          exit 0
+
+      - name: Gerar e conferir icone a partir do arquivo do repositorio
+        if: steps.existe.outputs.completa == 'nao'
+        shell: pwsh
+        run: |
+          $b64 = (Get-Content modo_foco.ico.b64 -Raw) -replace '\s', ''
+          New-Item -ItemType Directory -Force rust/crates/app/resources | Out-Null
+          [IO.File]::WriteAllBytes("rust/crates/app/resources/modo_foco.ico", [Convert]::FromBase64String($b64))
+          $ico = [IO.File]::ReadAllBytes("rust/crates/app/resources/modo_foco.ico")
+          if ($ico.Length -le 0 -or $ico[0] -ne 0 -or $ico[1] -ne 0 -or $ico[2] -ne 1 -or $ico[3] -ne 0) {
+            throw "icone gerado invalido (tamanho $($ico.Length))"
+          }
+          Write-Host "Icone conferido: $($ico.Length) bytes."
+
+      - name: Compilar release
+        if: steps.existe.outputs.completa == 'nao'
+        working-directory: rust
+        env:
+          # Versao de quatro numeros dentro do executavel, igual a
+          # da tag: sem isto ele se diz a versao do pacote + .0 do
+          # build.rs, que pode nao ser a publicada.
+          MODO_FOCO_VERSAO: ${{ steps.versao.outputs.versao }}
+        run: cargo build --release -p modo-foco-app
+
+      # O build.rs segue sem recurso se nao achar rc.exe/windres;
+      # na esteira isso nao passa calado: sem VERSIONINFO certo e
+      # sem icone embutido, a release nem comeca.
+      - name: Conferir VERSIONINFO e icone embutidos
+        if: steps.existe.outputs.completa == 'nao'
+        shell: pwsh
+        run: |
+          $esperada = "${{ steps.versao.outputs.versao }}"
+          $exe = (Resolve-Path rust/target/release/modo-foco-app.exe).Path
+          $info = (Get-Item $exe).VersionInfo
+          if ($info.FileVersion -ne $esperada -or $info.ProductVersion -ne $esperada) {
+            throw "VERSIONINFO errado: FileVersion=$($info.FileVersion) ProductVersion=$($info.ProductVersion), esperado $esperada (build.rs seguiu sem recurso?)"
+          }
+          if ($info.ProductName -ne "Modo Foco") {
+            throw "VERSIONINFO sem ProductName 'Modo Foco': '$($info.ProductName)'"
+          }
+          Add-Type -AssemblyName System.Drawing
+          $icone = [System.Drawing.Icon]::ExtractAssociatedIcon($exe)
+          if (-not $icone) { throw "executavel sem icone embutido" }
+          Write-Host "VERSIONINFO $esperada e icone embutido conferidos."
+
+      - name: Empacotar so o executavel visivel
+        if: steps.existe.outputs.completa == 'nao'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item rust/target/release/modo-foco-app.exe dist/ModoFoco.exe
+          # O zip leva SO o ModoFoco.exe: nada de peca interna nem
+          # arquivo de licenca do lado dele na pasta da pessoa (a
+          # licenca vai na nota da release e no rodape do site).
+          # Quem vem da v1.14 recebe a oferta de atualizar e baixa
+          # este mesmo nome.
+          Compress-Archive -Path dist/ModoFoco.exe -DestinationPath dist/ModoFoco.zip -Force
+          # Codigo de verificacao do executavel: a atualizacao so
+          # troca depois de conferir este SHA-256.
+          $hash = (Get-FileHash dist/ModoFoco.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash ModoFoco.exe" | Set-Content -NoNewline -Encoding ascii dist/ModoFoco.exe.sha256
+          foreach ($arquivo in @("dist/ModoFoco.zip", "dist/ModoFoco.exe", "dist/ModoFoco.exe.sha256")) {
+            if (-not (Test-Path $arquivo)) { throw "Arquivo nao gerado: $arquivo" }
+            if ((Get-Item $arquivo).Length -le 0) { throw "Arquivo vazio: $arquivo" }
+          }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path dist/ModoFoco.zip))
+          try {
+            $nomes = @($zip.Entries | ForEach-Object { $_.FullName })
+            if ($nomes.Count -ne 1 -or $nomes[0] -ne 'ModoFoco.exe') {
+              throw "Zip da release tem que levar so ModoFoco.exe, levou: $($nomes -join ', ')"
+            }
+          } finally { $zip.Dispose() }
+          Write-Host "Pacote limpo: zip so com o executavel visivel."
+
+      - name: Gerar catalogo do site
+        if: steps.existe.outputs.completa == 'nao'
+        shell: pwsh
+        run: |
+          python scripts/publicar_catalogo_site.py
+          if ($LASTEXITCODE -ne 0) { throw "geracao do catalogo do site falhou" }
+          foreach ($arquivo in @("docs/catalogo/catalogo-lote.txt", "docs/catalogo/catalogo-manifesto.json")) {
+            if (-not (Test-Path $arquivo)) { throw "Catalogo nao gerado: $arquivo" }
+            if ((Get-Item $arquivo).Length -le 0) { throw "Catalogo vazio: $arquivo" }
+          }
+          $hashLote = (Get-FileHash docs/catalogo/catalogo-lote.txt -Algorithm SHA256).Hash.ToLower()
+          if ($hashLote -ne "${{ steps.pre.outputs.catalogo_sha }}") {
+            throw "lote gerado difere do catalogo versionado: $hashLote"
+          }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item docs/catalogo/catalogo-lote.txt dist/catalogo-lote.txt
+          Copy-Item docs/catalogo/catalogo-manifesto.json dist/catalogo-manifesto.json
+
+      - name: Publicar release
+        if: steps.existe.outputs.existe == 'nao'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Nota revisada em portugues, versionada no repositorio:
+          # nunca a mensagem crua do commit. Sem nota, sem release
+          # (conferido no passo de pre-requisitos).
+          $notaArquivo = "docs/notas-v${{ steps.versao.outputs.versao }}.md"
+          gh release create "v${{ steps.versao.outputs.versao }}" dist/ModoFoco.zip dist/ModoFoco.exe dist/ModoFoco.exe.sha256 dist/catalogo-lote.txt dist/catalogo-manifesto.json --title "Modo Foco v${{ steps.versao.outputs.versao }}" --notes-file $notaArquivo
+          if ($LASTEXITCODE -ne 0) { throw "criacao da release falhou" }
+
+      # Reexecucao com release criada mas incompleta: completa os
+      # anexos, sem criar release duplicada.
+      - name: Completar release existente incompleta
+        if: steps.existe.outputs.existe == 'sim' && steps.existe.outputs.completa == 'nao'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "v${{ steps.versao.outputs.versao }}" dist/ModoFoco.zip dist/ModoFoco.exe dist/ModoFoco.exe.sha256 dist/catalogo-lote.txt dist/catalogo-manifesto.json --clobber
+          if ($LASTEXITCODE -ne 0) { throw "completar anexos da release falhou" }
+
+      # Nota sempre reeditada quando a release ja existia, completa
+      # ou nao: correcao so de nota (que agora redispara a esteira)
+      # entra na release sem recompilar nada.
+      - name: Reeditar nota da release existente
+        if: steps.existe.outputs.existe == 'sim'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $notaArquivo = "docs/notas-v${{ steps.versao.outputs.versao }}.md"
+          gh release edit "v${{ steps.versao.outputs.versao }}" --title "Modo Foco v${{ steps.versao.outputs.versao }}" --notes-file $notaArquivo
+          if ($LASTEXITCODE -ne 0) { throw "atualizar nota da release falhou" }
+
+      # Conferencia final igual a do passo "existe", mas falhando
+      # alto: digest, conteudo cruzado e catalogo versionado.
+      - name: Conferir release publicada
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v${{ steps.versao.outputs.versao }}"
+          $rel = gh release view $tag --json assets,isDraft,isPrerelease | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw "release $tag nao encontrada depois de publicar" }
+          if ($rel.isDraft -or $rel.isPrerelease) {
+            throw "release $tag esta como rascunho/pre-release depois de publicar"
+          }
+          $esperados = @("ModoFoco.zip", "ModoFoco.exe", "ModoFoco.exe.sha256", "catalogo-lote.txt", "catalogo-manifesto.json")
+          $dir = Join-Path $env:RUNNER_TEMP "release-conferencia"
+          if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          gh release download $tag --dir $dir --clobber
+          if ($LASTEXITCODE -ne 0) { throw "download dos anexos da release $tag falhou na conferencia" }
+          foreach ($nome in $esperados) {
+            $anexo = $rel.assets | Where-Object { $_.name -eq $nome }
+            if (-not $anexo) { throw "Anexo faltando na release: $nome" }
+            if ($anexo.size -le 0) { throw "Anexo vazio na release: $nome" }
+            $hash = (Get-FileHash (Join-Path $dir $nome) -Algorithm SHA256).Hash.ToLower()
+            if ("sha256:$hash" -ne $anexo.digest) {
+              throw "Digest nao bate com o anexo baixado: $nome"
+            }
+            Write-Host "$nome publicado e conferido: $($anexo.size) bytes, sha256 $hash"
+          }
+          $hashExe = (Get-FileHash (Join-Path $dir "ModoFoco.exe") -Algorithm SHA256).Hash.ToLower()
+          $shaExe = ((Get-Content (Join-Path $dir "ModoFoco.exe.sha256") -Raw).Trim() -split '\s+')[0].ToLower()
+          if ($shaExe -ne $hashExe) { throw "ModoFoco.exe.sha256 nao bate com o ModoFoco.exe publicado" }
+          $hashLote = (Get-FileHash (Join-Path $dir "catalogo-lote.txt") -Algorithm SHA256).Hash.ToLower()
+          if ($hashLote -ne "${{ steps.pre.outputs.catalogo_sha }}") {
+            throw "catalogo-lote.txt publicado difere do catalogo versionado"
+          }
+          $manifestoSite = Get-Content (Join-Path $dir "catalogo-manifesto.json") -Raw | ConvertFrom-Json
+          if ($manifestoSite.lote -ne "catalogo-lote.txt" -or $manifestoSite.sha256 -ne $hashLote) {
+            throw "catalogo-manifesto.json publicado nao bate com o lote"
+          }
+
+      # Site e catalogo sempre, mesmo com a release ja criada: e o
+      # que faz a reexecucao consertar site velho. Parte da main
+      # atual (a reexecucao parte do commit antigo), repete a
+      # conferencia de pre-requisitos sobre ela e so commita se algo
+      # mudou. Se a nota ou o catalogo da main atual divergirem dos
+      # desta execucao, falha alto: a correcao nova tem a propria
+      # execucao, e esta nao pode regredir site nem resumo.
+      - name: Atualizar o site e o catalogo
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          # Descarta o catalogo gerado neste job: ele e regerado
+          # abaixo, ja sobre a main atual.
+          git checkout -- docs/catalogo 2>$null
+          git clean -f docs/catalogo/catalogo-lote.txt docs/catalogo/catalogo-manifesto.json
+          if ($env:GITHUB_REF -eq "refs/heads/main") {
+            git fetch origin main
+            if ($LASTEXITCODE -ne 0) { throw "git fetch da main falhou" }
+            git checkout -B main origin/main
+            if ($LASTEXITCODE -ne 0) { throw "checkout da main atual falhou" }
+          }
+          $notaArquivo = "docs/notas-v${{ steps.versao.outputs.versao }}.md"
+          foreach ($arquivo in @($notaArquivo,
+              "catalogo/catalogo-jogos-v1.parte-1.txt",
+              "catalogo/catalogo-jogos-v1.parte-2.txt",
+              "catalogo/catalogo-jogos-v1.parte-3.txt",
+              "catalogo/catalogo-jogos-v1.parte-4.txt",
+              "catalogo/catalogo-jogos-v1.manifesto.json",
+              "catalogo/catalogo-jogos-v1.txt.sha256",
+              "scripts/publicar_catalogo_site.py",
+              "scripts/atualizar_site.py",
+              "modo_foco.ico.b64",
+              "docs/catalogo/ORIGEM.md")) {
+            if (-not (Test-Path $arquivo)) { throw "Pre-requisito faltando na main atual: $arquivo" }
+          }
+          $notaHash = (Get-FileHash $notaArquivo -Algorithm SHA256).Hash.ToLower()
+          if ($notaHash -ne "${{ steps.pre.outputs.nota_sha }}") {
+            throw "nota da main atual diverge da nota desta execucao: reexecute a esteira a partir da main atual"
+          }
+          $partes = Get-ChildItem catalogo/catalogo-jogos-v1.parte-*.txt | Sort-Object Name
+          if ($partes.Count -ne 4) { throw "catalogo em $($partes.Count) partes, esperado 4" }
+          $saida = [IO.File]::Create("catalogo/catalogo-jogos-v1.txt")
+          try { foreach ($parte in $partes) { $bytesParte = [IO.File]::ReadAllBytes($parte.FullName); $saida.Write($bytesParte, 0, $bytesParte.Length) } } finally { $saida.Dispose() }
+          $catalogoHash = (Get-FileHash catalogo/catalogo-jogos-v1.txt -Algorithm SHA256).Hash.ToLower()
+          if ($catalogoHash -ne "${{ steps.pre.outputs.catalogo_sha }}") {
+            throw "catalogo da main atual diverge do catalogo desta execucao: reexecute a esteira a partir da main atual"
+          }
+          # publicar_catalogo_site.py repete a conferencia inteira
+          # do trio (manifesto, .sha256, formato e contagens) antes
+          # de gerar o lote do site: truncado nao passa.
+          python scripts/publicar_catalogo_site.py
+          if ($LASTEXITCODE -ne 0) { throw "geracao do catalogo do site falhou" }
+          $hashLote = (Get-FileHash docs/catalogo/catalogo-lote.txt -Algorithm SHA256).Hash.ToLower()
+          if ($hashLote -ne $catalogoHash) { throw "lote do site difere do catalogo versionado" }
+          # Resumo do historico do site: o paragrafo-resumo que abre
+          # a nota revisada, logo depois do titulo e antes da
+          # primeira secao. E extracao declarada na propria nota,
+          # nunca texto fixo aqui nem a primeira secao por acaso.
+          $linhas = Get-Content $notaArquivo
+          $resumo = @(); $depoisTitulo = $false; $emComentario = $false
+          foreach ($linha in $linhas) {
+            if ($linha -match '^# ') { $depoisTitulo = $true; continue }
+            if ($linha -match '^## ') { break }
+            if ($depoisTitulo) {
+              $texto = $linha.Trim()
+              if ($emComentario) {
+                if ($texto -match '-->') { $emComentario = $false }
+                continue
+              }
+              if ($texto -match '^<!--') {
+                if ($texto -notmatch '-->') { $emComentario = $true }
+                continue
+              }
+              if ($texto -eq '') { if ($resumo.Count -gt 0) { break } else { continue } }
+              $resumo += $texto
+            }
+          }
+          $resumoTexto = ($resumo -join ' ') -replace '"', "'"
+          if (-not $resumoTexto) { throw "paragrafo-resumo da nota de release vazio: $notaArquivo" }
+          python scripts/atualizar_site.py "v${{ steps.versao.outputs.versao }}" $resumoTexto
+          if ($LASTEXITCODE -ne 0) { throw "atualizacao do site falhou" }
+          # README acompanha a versao publicada, sem regredir se
+          # esta for uma reexecucao de versao antiga.
+          $readme = Get-Content README.md -Raw
+          if ($readme -match 'Versão atual(?: para baixar)?: \*\*v([\d.]+)\*\*') {
+            $atual = [version]$Matches[1]
+            $nova = [version]"${{ steps.versao.outputs.versao }}"
+            if ($nova -ge $atual) {
+              $readme = $readme -replace 'Versão atual para baixar: \*\*v[\d.]+\*\* · Próxima versão, \*\*v[\d.]+\*\*, em preparação — ainda não saiu\.', "Versão atual: **v${{ steps.versao.outputs.versao }}**"
+              $readme = $readme -replace 'Versão atual: \*\*v[\d.]+\*\*', "Versão atual: **v${{ steps.versao.outputs.versao }}**"
+              [IO.File]::WriteAllText((Resolve-Path README.md), $readme, [Text.UTF8Encoding]::new($false))
+            }
+          }
+          git add docs/index.html docs/catalogo/catalogo-lote.txt docs/catalogo/catalogo-manifesto.json README.md
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Site, catalogo e README ja estavam atualizados: nada a commitar."
+            exit 0
+          }
+          git commit -m "Site atualizado ate a v${{ steps.versao.outputs.versao }}."
+          if ($LASTEXITCODE -ne 0) { throw "commit do site falhou" }
+          git push
+          if ($LASTEXITCODE -ne 0) { throw "push do site falhou: reexecutar a esteira completa sem duplicar a release" }

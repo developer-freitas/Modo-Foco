@@ -1,0 +1,64 @@
+# Testes em push na main e em pull request. Nao publica nada:
+# permissao somente leitura em todos os jobs.
+# - Testes dos scripts de publicacao (tests/).
+# - cargo test do workspace Rust no Linux (nucleo e o que nao depende
+#   da janela): pull request que quebra o nucleo fica vermelho aqui,
+#   nao so na esteira de release.
+# - cargo check no alvo Windows: codigo que so compila no Windows
+#   nao passa quebrado. Executar os testes no Windows de verdade e
+#   papel do porteiro da release (release-rust.yml, windows-latest)
+#   e do Build Windows, para nao duplicar custo em todo push.
+name: Testes
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Testes dos scripts de publicacao
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-python@v5.6.0
+        with:
+          python-version: "3.13"
+      - name: Rodar testes automatizados
+        run: python -m unittest discover -s tests -v
+
+  rust:
+    name: Testes do Rust (cargo test)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4.2.2
+      # Toolchain fixada em versao, igual a esteira de release:
+      # "stable" solto mudava o compilador sem commit nenhum.
+      - uses: dtolnay/rust-toolchain@1.85.0
+        with:
+          toolchain: "1.85.0"
+      - name: Rodar testes do workspace Rust
+        working-directory: rust
+        run: cargo test --workspace
+
+  rust-windows:
+    name: Codigo Windows compila (cargo check)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: dtolnay/rust-toolchain@1.85.0
+        with:
+          toolchain: "1.85.0"
+          targets: x86_64-pc-windows-msvc
+      - name: Conferir compilacao do codigo Windows
+        working-directory: rust
+        run: cargo check --workspace --all-targets --target x86_64-pc-windows-msvc

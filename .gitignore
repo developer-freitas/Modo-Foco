@@ -1,8 +1,45 @@
+# Saida de empacotamento e compilacao local
 __pycache__/
+*.pyc
 build/
 dist/
 *.spec
-estado.json
 *.zip
+*.exe
 *.lnk
+rust/target/
+# Icone gerado do modo_foco.ico.b64 (raiz e crate app) e metadados
+# gerados da esteira Python historica: nunca versionar o gerado.
+modo_foco.ico
+rust/crates/app/resources/modo_foco.ico
+version_info.txt
+
+# Dados do usuario (moram em %APPDATA%\ModoFoco; copia solta na pasta
+# do projeto nunca entra no repositorio)
 perfis.json
+prioridades.json
+configuracoes.json
+estado.json
+ultima-ativacao.json
+catalogo-jogos.txt
+icone-oculto.log
+win32-diagnostico.log
+mostrar-janela.txt
+modo-foco-perfis.json
+modo-foco-backup-perfis.json
+
+# Registros e saida de teste local
+*.log
+teste-geral-rust.txt
+
+# Documentos internos de revisao/analise, na raiz ou em subpasta:
+# nunca entram num git add .
+/revisao-*.md
+/analise-*.md
+/*-interno*.md
+**/revisao-*.md
+**/analise-*.md
+**/*-interno*.md
+
+# Catalogo inteiro montado das partes pela esteira
+catalogo/catalogo-jogos-v1.txt

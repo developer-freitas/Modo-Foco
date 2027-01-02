@@ -47,14 +47,33 @@ pub fn nucleos_logicos() -> Option<u32> {
 /// vazia; quem chama mantem tudo como esta, sem cair para exclusao
 /// definitiva escondida.
 pub fn enviar_para_lixeira<P: AsRef<Path>>(caminhos: &[P]) -> bool {
+    let resultado = enviar_para_lixeira_detalhado(caminhos);
+    resultado.restantes.is_empty() && !resultado.movidos.is_empty()
+}
+
+/// Resultado honesto da Lixeira: o que moveu e o que ficou.
+/// Operacao parcial (parte move, parte falha) nao vira um
+/// `false` que finge que nada aconteceu.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ResultadoLixeira {
+    pub movidos: Vec<std::path::PathBuf>,
+    pub restantes: Vec<std::path::PathBuf>,
+}
+
+/// Igual a [`enviar_para_lixeira`], declarando o parcial: cada
+/// caminho e conferido depois (sumiu = moveu; continua la =
+/// restante), um por vez, para um falhar sem esconder os outros.
+pub fn enviar_para_lixeira_detalhado<P: AsRef<Path>>(caminhos: &[P]) -> ResultadoLixeira {
     #[cfg(windows)]
     {
-        imp::enviar_para_lixeira(caminhos)
+        imp::enviar_para_lixeira_detalhado(caminhos)
     }
     #[cfg(not(windows))]
     {
-        let _ = caminhos;
-        false
+        ResultadoLixeira {
+            movidos: Vec::new(),
+            restantes: caminhos.iter().map(|c| c.as_ref().to_path_buf()).collect(),
+        }
     }
 }
 
@@ -115,9 +134,16 @@ mod imp {
         RelationProcessorCore, SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX,
     };
     use windows::Win32::System::Threading::CreateMutexW;
+    use windows::Win32::Storage::FileSystem::{
+        GetVolumeNameForVolumeMountPointW, GetVolumePathNameW,
+    };
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+        REG_VALUE_TYPE,
+    };
     use windows::Win32::UI::Shell::{
-        SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT,
-        FO_DELETE, SHFILEOPSTRUCTW,
+        SHFileOperationW, SHQueryRecycleBinW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI,
+        FOF_SILENT, FO_DELETE, SHFILEOPSTRUCTW, SHQUERYRBINFO,
     };
 
     use super::InstanciaUnica;
@@ -184,41 +210,135 @@ mod imp {
         }
     }
 
-    pub(super) fn enviar_para_lixeira<P: AsRef<Path>>(caminhos: &[P]) -> bool {
-        if caminhos.is_empty() {
+    /// O volume deste caminho recicla de verdade? Drive sem
+    /// Lixeira (rede/removivel) ou com "nao mover para a Lixeira"
+    /// (`NukeOnDelete`) faz o FOF_ALLOWUNDO apagar permanente em
+    /// silencio. Na duvida, nao recicla: quem chama avisa e nada
+    /// e apagado.
+    fn volume_recicla(caminho_absoluto: &Path) -> bool {
+        let texto = texto_largo(&caminho_absoluto.to_string_lossy());
+        let mut raiz = vec![0u16; 512];
+        // SAFETY: textos vivos; raiz recebe o ponto de montagem.
+        if unsafe { GetVolumePathNameW(pcwstr(&texto), &mut raiz) }.is_err() {
             return false;
         }
-        // Lista de caminhos absolutos separados por nulo e fechada com
-        // nulo duplo, como o Windows pede. O buffer vive ate a chamada
-        // terminar.
-        let mut origem: Vec<u16> = Vec::new();
+        let mut info = SHQUERYRBINFO {
+            cbSize: std::mem::size_of::<SHQUERYRBINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: raiz e o volume do caminho; info com cbSize.
+        let consulta_ok =
+            unsafe { SHQueryRecycleBinW(pcwstr(&raiz), &mut info) }.is_ok();
+        crate::puro::lixeira_recicla(consulta_ok, apagar_direto_ligado(&raiz))
+    }
+
+    /// `NukeOnDelete` do volume no registro do usuario: 1 = apagar
+    /// direto, sem passar pela Lixeira.
+    fn apagar_direto_ligado(raiz: &[u16]) -> bool {
+        let mut nome_volume = vec![0u16; 512];
+        // SAFETY: raiz e o ponto de montagem; buffer recebe
+        // "\\?\Volume{GUID}\".
+        if unsafe { GetVolumeNameForVolumeMountPointW(pcwstr(raiz), &mut nome_volume) }
+            .is_err()
+        {
+            return true;
+        }
+        let nome = texto_de_largo(&nome_volume);
+        let Some(guid) = nome
+            .split('{')
+            .nth(1)
+            .and_then(|resto| resto.split('}').next())
+        else {
+            return true;
+        };
+        let subchave = texto_largo(&format!(
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\{{{guid}}}"
+        ));
+        let mut chave = HKEY::default();
+        // SAFETY: subchave viva; chave recebe o handle.
+        if unsafe {
+            RegOpenKeyExW(HKEY_CURRENT_USER, pcwstr(&subchave), None, KEY_READ, &mut chave)
+        }
+        .is_err()
+        {
+            // Sem chave do volume: vale o padrao do Windows, que
+            // recicla (a consulta a Lixeira ja confirmou o volume).
+            return false;
+        }
+        let nome_valor = texto_largo("NukeOnDelete");
+        let mut tipo = REG_VALUE_TYPE::default();
+        let mut dado = [0u8; 4];
+        let mut tamanho = dado.len() as u32;
+        // SAFETY: buffers vivos do tamanho declarado.
+        let leitura = unsafe {
+            RegQueryValueExW(
+                chave,
+                pcwstr(&nome_valor),
+                None,
+                Some(&mut tipo),
+                Some(dado.as_mut_ptr()),
+                Some(&mut tamanho),
+            )
+        };
+        // SAFETY: chave aberta acima, fechada uma vez.
+        let _ = unsafe { RegCloseKey(chave) };
+        leitura.is_ok() && tamanho == 4 && u32::from_le_bytes(dado) != 0
+    }
+
+    pub(super) fn enviar_para_lixeira_detalhado<P: AsRef<Path>>(
+        caminhos: &[P],
+    ) -> super::ResultadoLixeira {
+        let mut resultado = super::ResultadoLixeira::default();
         for caminho in caminhos {
             let absoluto = match std::path::absolute(caminho.as_ref()) {
                 Ok(absoluto) => absoluto,
-                Err(_) => return false,
+                Err(_) => {
+                    resultado.restantes.push(caminho.as_ref().to_path_buf());
+                    continue;
+                }
             };
-            let texto = absoluto.to_string_lossy();
-            origem.extend(texto.encode_utf16());
-            origem.push(0);
+            // Sem reciclagem neste volume, recusar sem apagar
+            // nada: apagar permanente em silencio nunca. Esta
+            // conferencia e a guarda de verdade; FOF_WANTNUKEWARNING
+            // com FOF_NOCONFIRMATION era anulado, entao saiu.
+            if !volume_recicla(&absoluto) || !absoluto.exists() {
+                resultado.restantes.push(absoluto);
+                continue;
+            }
+            let mut origem: Vec<u16> = absoluto
+                .to_string_lossy()
+                .encode_utf16()
+                .chain([0, 0])
+                .collect();
+            let mut operacao = SHFILEOPSTRUCTW {
+                hwnd: HWND::default(),
+                wFunc: FO_DELETE,
+                pFrom: pcwstr(&origem),
+                pTo: windows::core::PCWSTR::null(),
+                // ALLOWUNDO manda para a Lixeira; o resto e nao
+                // mostrar confirmacao nem erro do Windows (quem
+                // pergunta e avisa e o Modo Foco).
+                fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI).0
+                    as u16,
+                fAnyOperationsAborted: windows::core::BOOL(0),
+                hNameMappings: std::ptr::null_mut(),
+                lpszProgressTitle: windows::core::PCWSTR::null(),
+            };
+            // SAFETY: `operacao` viva e `origem` (pFrom) viva ate a
+            // chamada terminar, fechada em nulo duplo.
+            let retorno = unsafe { SHFileOperationW(&mut operacao) };
+            let _ = &mut origem;
+            // Parcial declarado: sumiu do lugar = moveu, mesmo se
+            // a operacao reportou erro depois; continua la =
+            // restante, mesmo com retorno 0.
+            if !absoluto.exists() {
+                resultado.movidos.push(absoluto);
+            } else {
+                let _ = retorno;
+                resultado.restantes.push(absoluto);
+            }
         }
-        origem.push(0);
-        let mut operacao = SHFILEOPSTRUCTW {
-            hwnd: HWND::default(),
-            wFunc: FO_DELETE,
-            pFrom: pcwstr(&origem),
-            pTo: windows::core::PCWSTR::null(),
-            // ALLOWUNDO e o que manda para a Lixeira em vez de apagar de
-            // vez; o resto e nao mostrar confirmacao nem erro do Windows.
-            fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI).0 as u16,
-            fAnyOperationsAborted: windows::core::BOOL(0),
-            hNameMappings: std::ptr::null_mut(),
-            lpszProgressTitle: windows::core::PCWSTR::null(),
-        };
-        // SAFETY: `operacao` e a estrutura viva e `origem` (apontado por
-        // pFrom) vive ate a chamada terminar, com a lista fechada em nulo
-        // duplo como a API pede.
-        let resultado = unsafe { SHFileOperationW(&mut operacao) };
-        resultado == 0 && !operacao.fAnyOperationsAborted.as_bool()
+        resultado
     }
 
     pub(super) fn instancia_unica() -> Option<InstanciaUnica> {
@@ -263,16 +383,44 @@ mod imp {
         if caminho.is_empty() {
             return String::new();
         }
-        static CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
-        let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        // Cache com teto e chave por tamanho+modificacao: arquivo
+        // trocado no mesmo caminho nao herda editora antiga, e o
+        // cache nao cresce para sempre.
+        const TETO_CACHE: usize = 256;
+        static CACHE: OnceLock<Mutex<(Vec<String>, HashMap<String, String>)>> = OnceLock::new();
+        let cache = CACHE.get_or_init(|| Mutex::new((Vec::new(), HashMap::new())));
+        let (tamanho, modificado) = std::fs::metadata(caminho)
+            .map(|m| {
+                (
+                    m.len(),
+                    m.modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| d.as_nanos() as u64)
+                        .unwrap_or(0),
+                )
+            })
+            .unwrap_or((0, 0));
+        let chave = crate::puro_ui::chave_editora(caminho, tamanho, modificado);
         if let Ok(guard) = cache.lock() {
-            if let Some(pronto) = guard.get(caminho) {
+            if let Some(pronto) = guard.1.get(&chave) {
                 return pronto.clone();
             }
         }
         let resultado = ler_editora(caminho);
         if let Ok(mut guard) = cache.lock() {
-            guard.insert(caminho.to_string(), resultado.clone());
+            let (ordem, mapa) = &mut *guard;
+            if !mapa.contains_key(&chave) {
+                while !crate::puro_ui::cache_editora_cabe(mapa.len(), TETO_CACHE) {
+                    if ordem.is_empty() {
+                        break;
+                    }
+                    let antiga = ordem.remove(0);
+                    mapa.remove(&antiga);
+                }
+                ordem.push(chave.clone());
+            }
+            mapa.insert(chave, resultado.clone());
         }
         resultado
     }
@@ -282,7 +430,7 @@ mod imp {
         // SAFETY: `caminho_largo` vive ate a chamada terminar; sem handle
         // de saida, como no Python.
         let tamanho = unsafe { GetFileVersionInfoSizeW(pcwstr(&caminho_largo), None) };
-        if tamanho == 0 {
+        if tamanho == 0 || tamanho > 1024 * 1024 {
             return String::new();
         }
         let mut buffer = vec![0u8; tamanho as usize];
@@ -356,30 +504,107 @@ mod imp {
     }
 
     pub(super) fn abrir_caminho(caminho: &str, pasta_trabalho: Option<&Path>) -> bool {
+        abrir_caminho_modo(caminho, pasta_trabalho, "", false)
+    }
+
+    /// Relanca um executavel: `argumentos` conhecidos (ex.:
+    /// --no-startup-window do Edge) e, se `escondido`, SW_HIDE para
+    /// nascer sem janela. Aplicativo que ignora o SW_HIDE e mostra
+    /// janela mesmo assim e tratado por quem chama, vigiando e
+    /// escondendo a janela nova.
+    pub(super) fn abrir_caminho_modo(
+        caminho: &str,
+        pasta_trabalho: Option<&Path>,
+        argumentos: &str,
+        escondido: bool,
+    ) -> bool {
         use windows::Win32::UI::Shell::ShellExecuteW;
-        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNORMAL};
         if caminho.trim().is_empty() {
             return false;
         }
         let operacao = texto_largo("open");
         let alvo = texto_largo(caminho);
+        let params = if argumentos.trim().is_empty() {
+            None
+        } else {
+            Some(texto_largo(argumentos))
+        };
         let pasta = pasta_trabalho.map(|p| texto_largo(&p.to_string_lossy()));
-        // SAFETY: textos UTF-16 vivos durante a chamada; sem janela dona
-        // nem parametros, como o os.startfile do Python.
+        // SAFETY: textos UTF-16 vivos durante a chamada; sem janela dona.
         let resultado = unsafe {
             ShellExecuteW(
                 None,
                 pcwstr(&operacao),
                 pcwstr(&alvo),
-                windows::core::PCWSTR::null(),
+                params
+                    .as_ref()
+                    .map_or(windows::core::PCWSTR::null(), |p| pcwstr(p)),
                 pasta
                     .as_ref()
                     .map_or(windows::core::PCWSTR::null(), |p| pcwstr(p)),
-                SW_SHOWNORMAL,
+                if escondido { SW_HIDE } else { SW_SHOWNORMAL },
             )
         };
-        // ShellExecuteW devolve valor > 32 em caso de sucesso.
         resultado.0 as isize > 32
+    }
+
+    /// Igual a [`abrir_caminho_modo`], devolvendo tambem o pid do
+    /// processo criado (ShellExecuteEx com NOCLOSEPROCESS):
+    /// quem relanca sem janela esconde a janela desse pid, nao
+    /// a de copia nova aberta pela pessoa com o mesmo nome.
+    /// `(true, None)` = abriu mas sem processo novo identificavel
+    /// (instancia unica que recebeu o pedido, por exemplo).
+    pub(super) fn abrir_caminho_modo_com_pid(
+        caminho: &str,
+        pasta_trabalho: Option<&Path>,
+        argumentos: &str,
+        escondido: bool,
+    ) -> (bool, Option<u32>) {
+        use windows::Win32::System::Threading::GetProcessId;
+        use windows::Win32::UI::Shell::{
+            ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNORMAL};
+        if caminho.trim().is_empty() {
+            return (false, None);
+        }
+        let operacao = texto_largo("open");
+        let alvo = texto_largo(caminho);
+        let params = if argumentos.trim().is_empty() {
+            None
+        } else {
+            Some(texto_largo(argumentos))
+        };
+        let pasta = pasta_trabalho.map(|p| texto_largo(&p.to_string_lossy()));
+        let mut info = SHELLEXECUTEINFOW {
+            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_NOCLOSEPROCESS,
+            lpVerb: pcwstr(&operacao),
+            lpFile: pcwstr(&alvo),
+            lpParameters: params
+                .as_ref()
+                .map_or(windows::core::PCWSTR::null(), |p| pcwstr(p)),
+            lpDirectory: pasta
+                .as_ref()
+                .map_or(windows::core::PCWSTR::null(), |p| pcwstr(p)),
+            nShow: if escondido { SW_HIDE.0 } else { SW_SHOWNORMAL.0 },
+            ..Default::default()
+        };
+        // SAFETY: textos UTF-16 vivos durante a chamada; `info`
+        // com cbSize do tamanho real; hProcess devolvido vai ao
+        // guard e fecha uma vez.
+        let abriu = unsafe { ShellExecuteExW(&mut info) }.is_ok();
+        if !abriu {
+            return (false, None);
+        }
+        if info.hProcess.is_invalid() {
+            return (true, None);
+        }
+        let handle = crate::comum::HandleGuard(info.hProcess);
+        // SAFETY: handle vivo no guard; GetProcessId so le o pid.
+        let pid = unsafe { GetProcessId(handle.get()) };
+        (true, (pid != 0).then_some(pid))
     }
 
     pub(super) fn pasta_area_trabalho() -> Option<std::path::PathBuf> {
@@ -497,6 +722,46 @@ pub fn abrir_caminho(caminho: &str, pasta_trabalho: Option<&Path>) -> bool {
     {
         let _ = (caminho, pasta_trabalho);
         false
+    }
+}
+
+/// Relanca executavel com argumentos e, se `escondido`, pedindo
+/// nascimento sem janela (SW_HIDE).
+pub fn abrir_caminho_modo(
+    caminho: &str,
+    pasta_trabalho: Option<&Path>,
+    argumentos: &str,
+    escondido: bool,
+) -> bool {
+    #[cfg(windows)]
+    {
+        imp::abrir_caminho_modo(caminho, pasta_trabalho, argumentos, escondido)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (caminho, pasta_trabalho, argumentos, escondido);
+        false
+    }
+}
+
+/// Igual a [`abrir_caminho_modo`], devolvendo o pid criado
+/// quando o Windows o identifica: relancamento sem janela
+/// esconde a janela desse pid (e dos descendentes dele), nao a
+/// de copia nova aberta pela pessoa.
+pub fn abrir_caminho_modo_com_pid(
+    caminho: &str,
+    pasta_trabalho: Option<&Path>,
+    argumentos: &str,
+    escondido: bool,
+) -> (bool, Option<u32>) {
+    #[cfg(windows)]
+    {
+        imp::abrir_caminho_modo_com_pid(caminho, pasta_trabalho, argumentos, escondido)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (caminho, pasta_trabalho, argumentos, escondido);
+        (false, None)
     }
 }
 

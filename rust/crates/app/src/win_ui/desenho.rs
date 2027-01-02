@@ -10,9 +10,10 @@ use super::*;
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleDC, CreateDIBSection, CreateFontW, CreatePen, DeleteDC, DrawTextW, FillRect,
     GetStockObject, GetTextFaceW, IntersectClipRect, LineTo, MoveToEx, Polygon, RoundRect,
-    SelectObject, SetBkMode, SetTextColor, SRCCOPY, BITMAPINFO, BITMAPINFOHEADER, CLEARTYPE_QUALITY,
-    DEFAULT_PITCH, DIB_RGB_COLORS, DT_CALCRECT, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_TOP,
-    DT_WORDBREAK, FF_DONTCARE, HBITMAP, NULL_BRUSH, PS_SOLID, TRANSPARENT,
+    SelectObject, SetBkMode, SetTextColor, BLACK_PEN, NULL_BRUSH, SRCCOPY, SYSTEM_FONT,
+    BITMAPINFO, BITMAPINFOHEADER, CLEARTYPE_QUALITY, DEFAULT_PITCH, DIB_RGB_COLORS, DT_CALCRECT,
+    DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_TOP, DT_VCENTER, DT_WORDBREAK, FF_DONTCARE, HBITMAP, PS_SOLID,
+    TRANSPARENT,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -107,12 +108,13 @@ impl Fontes {
         self.fonte[indice_fonte(fonte)]
     }
 
-    pub(crate) fn destruir(&self) {
-        for f in self.fonte {
+    pub(crate) fn destruir(&mut self) {
+        for f in &mut self.fonte {
             if !f.is_invalid() {
                 unsafe {
-                    let _ = DeleteObject(f.into());
+                    let _ = DeleteObject((*f).into());
                 }
+                *f = HFONT::default();
             }
         }
     }
@@ -186,11 +188,19 @@ pub(crate) fn criar_fonte(escala: f32, _hdc: HDC, fonte: Fonte, familia: &str) -
 pub(crate) struct Tela {
     pub(crate) hdc: HDC,
     bmp: HBITMAP,
+    /// Bitmap que o DC tinha ao nascer: volta para ele antes de
+    /// apagar o nosso, senão o DeleteObject falha (objeto ainda
+    /// selecionado) e cada combo/diálogo vazava bitmap e fonte.
+    bmp_original: windows::Win32::Graphics::Gdi::HGDIOBJ,
     pub(crate) largura: i32,
     pub(crate) altura: i32,
     pub(crate) bits: *mut u32,
     pub(crate) fonte_atual: Option<usize>,
     pub(crate) fontes: Fontes,
+    /// DIB/DC nasceram de verdade. Falha aqui desativa o desenho
+    /// com seguranca (fundo da classe aparece), nunca desenha em
+    /// bitmap invalido.
+    pub(crate) valida: bool,
 }
 
 impl Drop for Tela {
@@ -203,27 +213,51 @@ impl Tela {
     pub(crate) fn nova(largura: i32, altura: i32, escala: f32, hdc_tela: HDC) -> Tela {
         unsafe {
             let hdc = CreateCompatibleDC(Some(hdc_tela));
-            let (bmp, bits) = criar_dib(hdc, largura.max(1), altura.max(1));
-            SelectObject(hdc, bmp.into());
+            let (bmp, bits) = if hdc.is_invalid() {
+                (HBITMAP::default(), std::ptr::null_mut())
+            } else {
+                criar_dib(hdc, largura.max(1), altura.max(1))
+            };
+            let valida = !hdc.is_invalid() && !bmp.is_invalid() && !bits.is_null();
+            let bmp_original = if valida {
+                SelectObject(hdc, bmp.into())
+            } else {
+                Default::default()
+            };
             let fontes = Fontes::criar(escala, hdc);
             Tela {
                 hdc,
                 bmp,
+                bmp_original,
                 largura,
                 altura,
                 bits,
                 fonte_atual: None,
                 fontes,
+                valida,
             }
         }
     }
 
     pub(crate) fn redimensionar(&mut self, largura: i32, altura: i32) {
-        if largura == self.largura && altura == self.altura {
+        if largura == self.largura && altura == self.altura && self.valida {
+            return;
+        }
+        if self.hdc.is_invalid() {
+            self.valida = false;
             return;
         }
         unsafe {
+            // Novo DIB primeiro: se falhar, o antigo continua
+            // selecionado e desenhando (antes o antigo era apagado
+            // e o desenho seguia em bitmap invalido).
             let (bmp, bits) = criar_dib(self.hdc, largura.max(1), altura.max(1));
+            if bmp.is_invalid() || bits.is_null() {
+                if !bmp.is_invalid() {
+                    let _ = DeleteObject(bmp.into());
+                }
+                return;
+            }
             SelectObject(self.hdc, bmp.into());
             if !self.bmp.is_invalid() {
                 let _ = DeleteObject(self.bmp.into());
@@ -232,19 +266,38 @@ impl Tela {
             self.bits = bits;
             self.largura = largura;
             self.altura = altura;
+            self.valida = true;
         }
     }
 
     pub(crate) fn destruir(&mut self) {
+        // Deseleciona tudo antes de apagar: DeleteObject de objeto
+        // ainda selecionado no DC falha em silêncio e vaza o handle
+        // (era um bitmap + uma fonte por combo/diálogo aberto).
+        // Idempotente: chamar duas vezes não apaga duas vezes.
+        unsafe {
+            if !self.hdc.is_invalid() {
+                SelectObject(self.hdc, GetStockObject(SYSTEM_FONT));
+                SelectObject(self.hdc, GetStockObject(BLACK_PEN));
+                SelectObject(self.hdc, GetStockObject(NULL_BRUSH));
+                if !self.bmp_original.is_invalid() {
+                    SelectObject(self.hdc, self.bmp_original);
+                }
+            }
+        }
         self.fontes.destruir();
         unsafe {
             if !self.bmp.is_invalid() {
                 let _ = DeleteObject(self.bmp.into());
+                self.bmp = HBITMAP::default();
             }
             if !self.hdc.is_invalid() {
                 let _ = DeleteDC(self.hdc);
+                self.hdc = HDC::default();
             }
         }
+        self.bits = std::ptr::null_mut();
+        self.fonte_atual = None;
     }
 
     /// Limpa com a cor de fundo (escrita direta no DIB: mais rápido).
@@ -257,6 +310,9 @@ impl Tela {
 
     /// Copia o buffer para a tela.
     pub(crate) fn apresentar(&self, hdc_tela: HDC) -> bool {
+        if !self.valida {
+            return false;
+        }
         unsafe {
             BitBlt(
                 hdc_tela,
@@ -446,6 +502,35 @@ impl Tela {
             );
         }
         largura
+    }
+
+    /// Texto de uma linha preso ao retangulo: o que nao cabe
+    /// recorta com reticencias dentro dele, nunca vaza para o
+    /// vizinho. `centro` centra na horizontal; vertical sempre.
+    pub(crate) fn texto_limitado(
+        &mut self,
+        fonte: Fonte,
+        texto: &str,
+        r: RECT,
+        cor: u32,
+        centro: bool,
+    ) {
+        if texto.is_empty() || largura_ret(r) <= 0 || altura_ret(r) <= 0 {
+            return;
+        }
+        self.fonte(fonte);
+        self.cor_texto(cor);
+        let mut unidades = largo_sem_zero(texto);
+        let mut saida = r;
+        let alinhamento = if centro { DT_CENTER } else { DT_LEFT };
+        unsafe {
+            DrawTextW(
+                self.hdc,
+                &mut unidades,
+                &mut saida,
+                DT_SINGLELINE | DT_NOPREFIX | DT_VCENTER | DT_END_ELLIPSIS | alinhamento,
+            );
+        }
     }
 
     /// Desenha texto com quebra de linha por palavra dentro da largura.

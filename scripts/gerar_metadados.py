@@ -1,5 +1,8 @@
-"""Gera version_info.txt para o PyInstaller gravar nome do produto,
-versao e autor nos metadados do executavel."""
+"""HISTORICO (esteira Python desarmada): gera version_info.txt para
+o PyInstaller gravar nome do produto, versao e autor nos metadados
+do executavel da v1.14. A versao Rust nao usa isto: o VERSIONINFO
+dela nasce no build.rs da crate app, conferido pela esteira de
+release. Fica so como registro, junto de .github/workflows/release.yml."""
 import sys
 
 versao = sys.argv[1].lstrip("v") if len(sys.argv) > 1 else "0.0.0.0"

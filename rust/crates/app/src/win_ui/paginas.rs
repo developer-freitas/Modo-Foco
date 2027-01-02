@@ -1,4 +1,4 @@
-//! Layout das sete abas, na ordem e com os textos do Python v1.14.0.43.
+//! Layout das nove abas, na ordem e com os textos do Python v1.14.0.43.
 //!
 //! Cada aba vira uma lista de itens (retângulo + espécie) agrupados em
 //! regiões de rolagem. Toda altura de texto é medida com a fonte real na
@@ -15,15 +15,10 @@
 use super::janela::UiEstado;
 use super::*;
 
-/// Uma linha da lista da aba Prioridade (aplicativo conhecido rodando).
-#[derive(Clone, Debug)]
-pub(crate) struct LinhaPrioridade {
-    pub nome: String,
-    pub lower: String,
-    pub editora: String,
-    pub memoria_mb: f64,
-    pub partes: usize,
-}
+/// Uma linha da lista da aba Prioridade: derivada da mesma foto da
+/// aba Foco (`ponte::linhas_prioridade_de`), conhecidos e
+/// identificados ao vivo juntos.
+pub(crate) use crate::ponte::LinhaPrioridade;
 
 /// Tudo que a página precisa desenhar, já lido da ponte.
 pub(crate) struct DadosPagina<'a> {
@@ -103,11 +98,13 @@ pub(crate) fn montar(
     let mut pag = Pagina::nova(tela, escala, largura, altura, ui);
     match aba {
         0 => foco(&mut pag, dados, ui),
-        1 => prioridade(&mut pag, dados, ui),
-        2 => limitador(&mut pag, dados, ui),
-        3 => valvula(&mut pag, dados, ui),
-        4 => configuracoes(&mut pag, dados, ui),
-        5 => novidades(&mut pag, ui),
+        1 => perfis(&mut pag, dados, ui),
+        2 => conexoes(&mut pag, dados, ui),
+        3 => prioridade(&mut pag, dados, ui),
+        4 => limitador(&mut pag, dados, ui),
+        5 => valvula(&mut pag, dados, ui),
+        6 => configuracoes(&mut pag, dados, ui),
+        7 => novidades(&mut pag, ui),
         _ => ajuda(&mut pag),
     }
     pag.finalizar(aba)
@@ -336,7 +333,7 @@ impl<'a> Pagina<'a> {
     /// Botão isolado alinhado à esquerda.
     fn botao(&mut self, id: Id, texto: &str, estilo: EstiloBotao, respiro: (i32, i32), habilitado: bool) {
         self.y += self.p(respiro.0);
-        let largura = largura_botao(self.tela, self.escala, texto, matches!(estilo, EstiloBotao::Grande(_)));
+        let largura = largura_botao_estilo(self.tela, self.escala, texto, estilo).min(self.largura_util.max(1));
         let topo = self.y;
         self.add(
             id,
@@ -364,6 +361,9 @@ impl<'a> Pagina<'a> {
         let mut pecas = pecas.into_iter().peekable();
         while let Some(peca) = pecas.next() {
             let (largura, altura) = self.medir_peca(&peca);
+            // Peça maior que a linha inteira encolhe para a
+            // largura útil (rótulo/combo recorta), nunca vaza.
+            let largura = largura.min(self.largura_util.max(1));
             if !na_linha.is_empty() && x + largura > limite {
                 // Fecha a linha atual com a altura final e desce.
                 let altura_final = altura_linha.max(altura);
@@ -402,7 +402,7 @@ impl<'a> Pagina<'a> {
                 (m.cx, m.cy)
             }
             Peca::Botao { texto, estilo, .. } => (
-                largura_botao(self.tela, self.escala, texto, matches!(estilo, EstiloBotao::Grande(_))),
+                largura_botao_estilo(self.tela, self.escala, texto, *estilo),
                 self.p(BOTAO_ALTURA),
             ),
             Peca::Combo { texto, min_chars, .. } => (
@@ -534,7 +534,6 @@ fn foco(pag: &mut Pagina, dados: &DadosPagina, ui: &UiEstado) {
     // Medidas do bloco fixo (botão + estado + registro) para reservar o
     // rodapé: ele nunca é cortado, mesmo em 520x560.
     let linha_registro = pag.linha(Fonte::Mono9);
-    let linha_estado = pag.linha(Fonte::Doze);
     let linhas_registro = if altura < px(escala, 520) { 2 } else { 4 };
     let altura_registro = linha_registro * linhas_registro + px(escala, 12);
     let altura_estado = altura_rotulo(pag.tela, Fonte::Doze, &texto_status(dados), largura - px(escala, 24)) + px(escala, 6);
@@ -616,79 +615,71 @@ fn foco(pag: &mut Pagina, dados: &DadosPagina, ui: &UiEstado) {
     pag.linha_de(0, vec![
         rotulo("Perfil:"),
         combo(Id::PerfilFoco, exibido_atual, 36),
-        botao(Id::SalvarPerfil, "Salvar perfil", EstiloBotao::Secundario),
         botao(Id::NovoPerfil, "Novo perfil", EstiloBotao::Secundario),
+        botao(Id::DuplicarPerfil, "Duplicar perfil", EstiloBotao::Secundario),
         botao(Id::ExcluirPerfil, "Excluir perfil", EstiloBotao::Secundario),
     ]);
-    pag.linha_de(0, vec![
-        botao(Id::ExportarFoco, "Exportar perfil", EstiloBotao::Secundario),
-        botao(Id::ImportarFoco, "Importar perfil", EstiloBotao::Secundario),
-    ]);
-    pag.explicacao(idx("foco_compartilhar"), texto_explicacao(idx("foco_compartilhar")), (2, 0), ui);
+    pag.texto("Marcação salva sozinha neste perfil.", EstiloTexto::Nota, pag.x, pag.largura_util);
+    pag.y += px(escala, 2);
 
-    // Vínculo: "Quando abrir:" [texto] "oferecer o perfil:" [perfil] [Vincular] [Remover vínculo]
-    let mapa_vinculo = mapa_exibicao(&nomes, 24);
-    let exibido_vinculo = mapa_vinculo
-        .iter()
-        .find(|(_, completo)| **completo == ui.vinculo_perfil)
-        .map(|(e, _)| e.clone())
-        .or_else(|| mapa_vinculo.iter().find(|(_, completo)| **completo == ponte.perfil_atual).map(|(e, _)| e.clone()))
-        .unwrap_or_default();
-    pag.linha_de(6, vec![
-        rotulo("Quando abrir:"),
-        campo(CampoId::VinculoNome, 150),
-        rotulo("oferecer o perfil:"),
-        combo(Id::VinculoPerfil, exibido_vinculo, 24),
-        botao(Id::Vincular, "Vincular", EstiloBotao::Secundario),
-        botao(Id::RemoverVinculo, "Remover vínculo", EstiloBotao::Secundario),
-    ]);
-    // Complemento do "Quando abrir": aplicativos abertos cujo nome
-    // comeca com o que foi digitado, sem importar maiuscula/minuscula.
-    // Clicar numa sugestao preenche o campo.
-    let digitado = dados.texto_campo(CampoId::VinculoNome);
-    let digitado_limpo = digitado.trim().to_lowercase();
-    if !digitado_limpo.is_empty() {
-        let sugestoes: Vec<String> = dados.foto.linhas.iter()
-            .map(|l| l.nome.clone())
-            .filter(|nome| nome.to_lowercase().starts_with(&digitado_limpo) && nome.to_lowercase() != digitado_limpo)
-            .take(6)
-            .collect();
-        if !sugestoes.is_empty() {
-            let x_sug = pag.x + pag.tela.medir(Fonte::Dez, "Quando abrir:").cx + px(escala, 6);
-            for nome in sugestoes {
-                pag.add(
-                    Id::SugestaoVinculo(nome.clone()),
-                    retangulo(x_sug, pag.y + px(escala, 2), px(escala, 240), px(escala, 26)),
-                    Especie::Botao { texto: nome, estilo: EstiloBotao::Secundario, habilitado: true },
-                );
-                pag.y += px(escala, 28);
-            }
-            pag.y += px(escala, 2);
-        }
-    }
-    let vinculados: Vec<String> = ponte
-        .vinculos
-        .iter()
-        .map(|(exe, perfil)| format!("{exe} -> {}", nome_exibicao(perfil, NOME_PERFIL_LIMITE_VINCULO)))
-        .collect();
-    let texto_vinculos = if vinculados.is_empty() {
-        "Nenhum aplicativo vinculado ainda.".to_string()
-    } else {
-        format!("Vinculados: {}", vinculados.join("; "))
-    };
-    pag.y += px(escala, 2);
-    pag.texto(&texto_vinculos, EstiloTexto::Nota, pag.x, pag.largura_util);
-    pag.y += px(escala, 2);
-    pag.explicacao(idx("foco_vinculo_processo"), texto_explicacao(idx("foco_vinculo_processo")), (0, 0), ui);
     pag.explicacao(idx("foco_pode_rodar"), texto_explicacao(idx("foco_pode_rodar")), (0, 0), ui);
+    // Pesquisa na lista de processos (pedido de Josué em 2026-12-31):
+    // mesmo campo do "Quando abrir:", filtrando a lista pelo nome
+    // digitado a cada letra, sem mexer em marcação nem prateleira.
+    let pesquisa_topo = modo_foco_core::display::normalizar_pesquisa(&dados.texto_campo(CampoId::PesquisaProcessos));
+    let total_linhas = dados.foto.linhas.len();
+    let visiveis = dados
+        .foto
+        .linhas
+        .iter()
+        .filter(|linha| linha_combina_pesquisa(linha, &pesquisa_topo))
+        .count();
+    let rotulo_ordenacao = rotulo_ordenacao(ui.ordenacao_processos);
+    pag.linha_de(6, vec![
+        rotulo("Pesquisar:"),
+        campo(CampoId::PesquisaProcessos, 200),
+        botao(Id::LimparPesquisa, "Limpar", EstiloBotao::Secundario),
+        rotulo_nota(&format!("{visiveis} de {total_linhas}")),
+        rotulo("Ordenar:"),
+        combo(Id::OrdenarProcessos, rotulo_ordenacao.to_string(), 20),
+    ]);
+    // Registro da última ativação + configurações da época.
+    let (texto_registro, tem_registro) = match &ponte.ultima_ativacao {
+        Some(ultima) => {
+            let quando = ultima.get("quando").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let perfil = ultima.get("perfil").and_then(|v| v.as_str()).unwrap_or("");
+            (
+                format!(
+                    "Registro da ativação: {} · perfil \"{}\"",
+                    crate::ponte::data_hora_local(quando),
+                    perfil
+                ),
+                true,
+            )
+        }
+        None => ("Registro da ativação: nenhuma ainda.".to_string(), false),
+    };
+    pag.linha_de(6, vec![
+        rotulo_nota(&texto_registro),
+        Peca::Botao {
+            id: Id::RegistroAtivacaoConfig,
+            texto: "Configurações".to_string(),
+            estilo: EstiloBotao::Secundario,
+            habilitado: tem_registro,
+        },
+    ]);
     pag.y += px(escala, 6);
     let altura_topo_natural = pag.y;
 
     // --- lista (fixa na tela, rolagem própria) ---
-    // Dinamica do Python (pack): topo e rodape na altura natural,
-    // a lista e a unica que estica/encolhe com o resto. Nada
-    // sobrepoe: em janela baixa a lista fica baixinha e rola.
-    let altura_topo_visivel = altura_topo_natural;
+    // Topo com teto: em janela baixa ele rola por dentro e a
+    // lista guarda altura mínima; rodapé e ATIVAR nunca ficam
+    // cobertos pelo topo.
+    let altura_topo_visivel = modo_foco_win::puro_ui::altura_topo_foco_visivel(
+        altura_topo_natural,
+        resto,
+        px(escala, 80),
+    );
     let altura_lista = (resto - altura_topo_visivel).max(0);
     let (x_lista, largura_lista) = (px(escala, 10), largura - px(escala, 20));
     let viewport_lista = retangulo(x_lista, altura_topo_visivel, largura_lista, altura_lista);
@@ -704,7 +695,55 @@ fn foco(pag: &mut Pagina, dados: &DadosPagina, ui: &UiEstado) {
         Especie::Moldura,
     );
     let linha_lista = pag.linha(Fonte::Dez).max(px(escala, 20));
-    for linha in &dados.foto.linhas {
+    let pesquisa = modo_foco_core::display::normalizar_pesquisa(&dados.texto_campo(CampoId::PesquisaProcessos));
+    let mut mostrou_algum = false;
+    let mut prateleira_atual: Option<u8> = None;
+    // Ordenação só de exibição, dentro de cada prateleira: clicar de
+    // novo no mesmo botão volta à ordem padrão.
+    let mut linhas_ordenadas: Vec<&crate::ponte::LinhaAplicativo> = dados.foto.linhas.iter().collect();
+    match ui.ordenacao_processos {
+        1 => linhas_ordenadas.sort_by(|a, b| {
+            a.prateleira.cmp(&b.prateleira)
+                .then(modo_foco_core::display::normalizar_pesquisa(&a.nome).cmp(&modo_foco_core::display::normalizar_pesquisa(&b.nome)))
+        }),
+        2 => linhas_ordenadas.sort_by(|a, b| {
+            a.prateleira.cmp(&b.prateleira)
+                .then(modo_foco_core::display::normalizar_pesquisa(&b.nome).cmp(&modo_foco_core::display::normalizar_pesquisa(&a.nome)))
+        }),
+        3 => linhas_ordenadas.sort_by(|a, b| {
+            a.prateleira.cmp(&b.prateleira)
+                .then(b.memoria_mb.partial_cmp(&a.memoria_mb).unwrap_or(std::cmp::Ordering::Equal))
+        }),
+        4 => linhas_ordenadas.sort_by(|a, b| {
+            a.prateleira.cmp(&b.prateleira)
+                .then(a.memoria_mb.partial_cmp(&b.memoria_mb).unwrap_or(std::cmp::Ordering::Equal))
+        }),
+        _ => {}
+    }
+    for linha in linhas_ordenadas {
+        if !linha_combina_pesquisa(linha, &pesquisa) {
+            continue;
+        }
+        mostrou_algum = true;
+        if prateleira_atual != Some(linha.prateleira) {
+            prateleira_atual = Some(linha.prateleira);
+            let titulo = if linha.prateleira == 0 {
+                "Conhecidos — marque o que pode rodar"
+            } else {
+                "Desconhecidos — marque o que quer fechar"
+            };
+            pag.texto(titulo, EstiloTexto::Nota, pag.x + px(escala, 4), pag.largura_util);
+            pag.y += px(escala, 2);
+            if linha.prateleira != 0 {
+                pag.texto(
+                    "Não sei o que são nem se são seguros. Marque só o que você conhece.",
+                    EstiloTexto::Nota,
+                    pag.x + px(escala, 4),
+                    pag.largura_util,
+                );
+                pag.y += px(escala, 2);
+            }
+        }
         let topo = pag.y;
         let tem_filhos = !linha.filhos.is_empty();
         let x_seta = pag.x;
@@ -714,14 +753,30 @@ fn foco(pag: &mut Pagina, dados: &DadosPagina, ui: &UiEstado) {
                 Id::FocoSeta(linha.lower.clone()),
                 retangulo(x_seta, topo, px(escala, 18), linha_lista),
                 Especie::Seta {
-                    titulo: String::new(),
+                    // Nome da setinha (tooltip no mouse por cima):
+                    // sem título desenhado, o texto é o nome dela.
+                    titulo: if ui.filhos_abertos.contains(&linha.lower) {
+                        format!("Esconder ajudantes de {}", linha.nome)
+                    } else {
+                        format!("Mostrar ajudantes de {}", linha.nome)
+                    },
                     aberta: ui.filhos_abertos.contains(&linha.lower),
                     estilo_titulo: EstiloTexto::Corpo,
                     sem_titulo: true,
                 },
             );
         }
-        let rotulo = rotulo_foco(linha);
+        let mut rotulo = if linha.selo.is_empty() {
+            rotulo_foco(linha)
+        } else {
+            format!("{}  -  {}", rotulo_foco(linha), linha.selo)
+        };
+        if linha.travado {
+            // Ajudante de aplicativo marcado: fica rodando junto com
+            // ele. Escrito na linha, sem caixinha opaca sem motivo;
+            // clicar marca o ajudante também.
+            rotulo.push_str("  -  ajudante de aplicativo marcado; fica aberto junto (clique para marcar também)");
+        }
         let altura_rotulo = altura_rotulo(pag.tela, Fonte::Dez, &rotulo, (pag.largura_util - px(escala, 46)).max(1));
         let altura = altura_rotulo.max(linha_lista);
         pag.add(
@@ -742,15 +797,41 @@ fn foco(pag: &mut Pagina, dados: &DadosPagina, ui: &UiEstado) {
             }
         }
     }
+    if !pesquisa.is_empty() && !mostrou_algum {
+        pag.texto("Nenhum aplicativo com esse nome. Limpe a pesquisa para ver todos.", EstiloTexto::Nota, pag.x + px(escala, 4), pag.largura_util);
+    }
     let indice_lista = pag.regiao;
     pag.regioes[indice_lista].altura = pag.y.max(altura_lista);
     pag.voltar_regiao(0, x_rodape, altura, largura_rodape);
 }
 
+
+/// Linha combina com a pesquisa (já normalizada): mesma regra da
+/// Prioridade, editora incluída (regra única na ponte).
+fn linha_combina_pesquisa(linha: &crate::ponte::LinhaAplicativo, pesquisa: &str) -> bool {
+    linha.combina_pesquisa(pesquisa)
+}
+
+/// Rótulo da ordenação das listas (Foco e Prioridade, um só).
+fn rotulo_ordenacao(ordenacao: u8) -> &'static str {
+    match ordenacao {
+        1 => "Nome (A-Z)",
+        2 => "Nome (Z-A)",
+        3 => "RAM (maior primeiro)",
+        4 => "RAM (menor primeiro)",
+        _ => "Padrão",
+    }
+}
+
 /// Rodapé da lista: quantos podem fechar, soma e o que ativar libera.
 fn texto_status(dados: &DadosPagina) -> String {
     let foto = dados.foto;
-    crate::exibicao::texto_status(foto.linhas.len(), foto.total_mb, foto.livre_mb, foto.oculto_mb)
+    let base = crate::exibicao::texto_status(foto.linhas.len(), foto.total_mb, foto.livre_mb, foto.oculto_mb);
+    if foto.desempenho.is_empty() {
+        base
+    } else {
+        format!("{base}  -  {}", foto.desempenho)
+    }
 }
 
 // ---- aba Prioridade -----------------------------------------------------
@@ -771,15 +852,11 @@ fn prioridade(pag: &mut Pagina, dados: &DadosPagina, ui: &UiEstado) {
     pag.linha_de(0, vec![
         rotulo("Perfil de prioridade:"),
         combo(Id::PrioridadePerfil, exibido, 27),
-        botao(Id::SalvarPrioridade, "Salvar perfil", EstiloBotao::Secundario),
         botao(Id::NovaPrioridade, "Novo perfil", EstiloBotao::Secundario),
         botao(Id::ExcluirPrioridade, "Excluir perfil", EstiloBotao::Secundario),
     ]);
-    pag.linha_de(4, vec![
-        botao(Id::ExportarPrioridade, "Exportar perfil", EstiloBotao::Secundario),
-        botao(Id::ImportarPrioridade, "Importar perfil", EstiloBotao::Secundario),
-    ]);
-    pag.explicacao(idx("prioridade_compartilhar"), texto_explicacao(idx("prioridade_compartilhar")), (2, 0), ui);
+    pag.y += px(escala, 4);
+    pag.texto("Marcação e nível salvos sozinhos neste perfil.", EstiloTexto::Nota, pag.x, pag.largura_util);
     pag.explicacao(idx("prioridade_perfis_ligados"), texto_explicacao(idx("prioridade_perfis_ligados")), (8, 0), ui);
 
     // Ligações: uma caixinha por perfil de foco (nome cortado em 30).
@@ -809,11 +886,30 @@ fn prioridade(pag: &mut Pagina, dados: &DadosPagina, ui: &UiEstado) {
     }
     pag.y = y + linha_ligacao + pag.p(2);
 
-    pag.linha_de(6, vec![botao(Id::AplicarPrioridade, "Aplicar prioridade", EstiloBotao::Primario)]);
+    pag.linha_de(6, vec![botao(Id::AplicarPrioridade, "Aplicar agora aos marcados", EstiloBotao::Primario)]);
     pag.y += pag.p(10);
 
-    // Lista: uma linha por aplicativo conhecido rodando, mais a escolha
-    // do nível; altura restante da página, no mínimo 120.
+    // Mesma pesquisa e ordenação da aba Foco (pedido de Josué em
+    // 2026-12-31): filtrar não mexe em marcação nem nível.
+    let pesquisa_prio = modo_foco_core::display::normalizar_pesquisa(&dados.texto_campo(CampoId::PesquisaPrioridade));
+    // Mesma pesquisa do Foco, caminho incluído: "assetto" acha o
+    // jogo pelo nome e pela pasta (etapas 14 e 15).
+    let combina_prio = |linha: &LinhaPrioridade| linha.combina_pesquisa(&pesquisa_prio);
+    let visiveis_prio = dados.prioridade.iter().filter(|l| combina_prio(l)).count();
+    let rotulo_ordenacao_prio = rotulo_ordenacao(ui.ordenacao_prioridade);
+    pag.linha_de(0, vec![
+        rotulo("Pesquisar:"),
+        campo(CampoId::PesquisaPrioridade, 200),
+        botao(Id::LimparPesquisaPrioridade, "Limpar", EstiloBotao::Secundario),
+        rotulo_nota(&format!("{visiveis_prio} de {}", dados.prioridade.len())),
+        rotulo("Ordenar:"),
+        combo(Id::OrdenarPrioridade, rotulo_ordenacao_prio.to_string(), 20),
+    ]);
+    pag.y += pag.p(6);
+
+    // Lista: os mesmos aplicativos da aba Foco (conhecidos e
+    // identificados ao vivo), mais a escolha do nível; altura
+    // restante da página, no mínimo 120.
     let altura_lista = (pag.altura - pag.y - px(escala, 10)).max(px(escala, 56));
     let viewport = retangulo(px(escala, 10), pag.y, pag.largura - px(escala, 20), altura_lista);
     pag.add(Id::Nenhum, viewport, Especie::Moldura);
@@ -829,8 +925,31 @@ fn prioridade(pag: &mut Pagina, dados: &DadosPagina, ui: &UiEstado) {
     pag.y = 0;
     pag.largura_util = largura_ret(interno);
     let largura_nivel = chars(escala, 18);
-    let mut linhas: Vec<&LinhaPrioridade> = dados.prioridade.iter().collect();
-    linhas.sort_by(|a, b| b.memoria_mb.partial_cmp(&a.memoria_mb).unwrap_or(std::cmp::Ordering::Equal));
+    let mut linhas: Vec<&LinhaPrioridade> = dados.prioridade.iter().filter(|l| combina_prio(l)).collect();
+    // Mesma ordem do Foco: padrão é a ordem da foto (conhecidos,
+    // depois identificados); ordenar mexe só dentro da prateleira.
+    match ui.ordenacao_prioridade {
+        1 => linhas.sort_by(|a, b| {
+            a.prateleira.cmp(&b.prateleira)
+                .then(modo_foco_core::display::normalizar_pesquisa(&a.nome).cmp(&modo_foco_core::display::normalizar_pesquisa(&b.nome)))
+        }),
+        2 => linhas.sort_by(|a, b| {
+            a.prateleira.cmp(&b.prateleira)
+                .then(modo_foco_core::display::normalizar_pesquisa(&b.nome).cmp(&modo_foco_core::display::normalizar_pesquisa(&a.nome)))
+        }),
+        3 => linhas.sort_by(|a, b| {
+            a.prateleira.cmp(&b.prateleira)
+                .then(b.memoria_mb.partial_cmp(&a.memoria_mb).unwrap_or(std::cmp::Ordering::Equal))
+        }),
+        4 => linhas.sort_by(|a, b| {
+            a.prateleira.cmp(&b.prateleira)
+                .then(a.memoria_mb.partial_cmp(&b.memoria_mb).unwrap_or(std::cmp::Ordering::Equal))
+        }),
+        _ => {}
+    }
+    if linhas.is_empty() && !pesquisa_prio.is_empty() {
+        pag.texto("Nenhum aplicativo com esse nome. Limpe a pesquisa para ver todos.", EstiloTexto::Nota, px(escala, 4), pag.largura_util);
+    }
     let linha_lista = pag.linha(Fonte::Dez).max(px(escala, 30));
     for linha in linhas {
         let editora = if linha.editora.is_empty() {
@@ -838,14 +957,31 @@ fn prioridade(pag: &mut Pagina, dados: &DadosPagina, ui: &UiEstado) {
         } else {
             format!("  -  {}", linha.editora)
         };
+        // Identificado ao vivo mostra nome de verdade e executável
+        // ("Assetto Corsa (acs.exe)"), com o mesmo selo do Foco.
+        let executavel = if linha.prateleira == 1 && linha.nome != linha.lower {
+            format!(" ({})", linha.lower)
+        } else {
+            String::new()
+        };
+        let selo = if linha.selo.is_empty() {
+            String::new()
+        } else {
+            format!("  -  {}", linha.selo)
+        };
         let texto = format!(
-            "{}{}  -  {}  ({} parte(s) aberta(s))",
+            "{}{}{}  -  {}  -  {}{}",
             linha.nome,
+            executavel,
             editora,
             mb(linha.memoria_mb),
-            linha.partes
+            crate::ponte::plural(linha.partes, "parte", "partes"),
+            selo
         );
-        let largura_rotulo = pag.largura_util - largura_nivel - px(escala, 8);
+        // Combo do nível sempre rotulado: "Nível:" ao lado dele.
+        let largura_rotulo_nivel = pag.tela.medir(Fonte::Dez, "Nível:").cx + px(escala, 6);
+        let largura_rotulo =
+            pag.largura_util - largura_nivel - largura_rotulo_nivel - px(escala, 8);
         let altura_rotulo = altura_rotulo(pag.tela, Fonte::Dez, &texto, (largura_rotulo - px(escala, 24)).max(1));
         let altura = altura_rotulo.max(linha_lista);
         let topo = pag.y;
@@ -864,6 +1000,13 @@ fn prioridade(pag: &mut Pagina, dados: &DadosPagina, ui: &UiEstado) {
             .get(&linha.lower)
             .cloned()
             .unwrap_or_else(|| "Alta".to_string());
+        let altura_linha = pag.linha(Fonte::Dez);
+        pag.rotulo(
+            "Nível:",
+            EstiloTexto::Corpo,
+            pag.largura_util - largura_nivel - largura_rotulo_nivel,
+            topo + (altura - altura_linha) / 2,
+        );
         pag.add(
             Id::PrioNivel(linha.lower.clone()),
             retangulo(pag.largura_util - largura_nivel, topo + (altura - px(escala, COMBO_ALTURA)) / 2, largura_nivel, px(escala, COMBO_ALTURA)),
@@ -895,14 +1038,14 @@ fn limitador(pag: &mut Pagina, dados: &DadosPagina, ui: &UiEstado) {
     pag.caixa(Id::LimitadorLigado, "Ligar o limitador de CPU durante o foco", ponte.limitador_ligado(), false, (14, 2));
     pag.explicacao(idx("cpu_desligado_padrao"), texto_explicacao(idx("cpu_desligado_padrao")), (0, 0), ui);
 
-    let (opcao, _teto, personalizado) = ponte.teto_limitador();
+    let (opcao, teto, personalizado) = ponte.teto_limitador();
     let mut pecas = vec![
         rotulo("Limite por aplicativo:"),
         combo(Id::LimitadorOpcao, opcao.clone(), 16),
     ];
     if opcao == "Personalizado" {
         pecas.push(campo(CampoId::CpuPersonalizado, 56));
-        pecas.push(rotulo_nota("% do processador"));
+        pecas.push(rotulo_nota("% da CPU inteira"));
     }
     pag.linha_de(14, pecas);
     pag.explicacao(idx("cpu_limite_aplicativo"), texto_explicacao(idx("cpu_limite_aplicativo")), (2, 0), ui);
@@ -910,14 +1053,24 @@ fn limitador(pag: &mut Pagina, dados: &DadosPagina, ui: &UiEstado) {
     let fisicos = modo_foco_win::nucleos_fisicos().unwrap_or(0);
     let logicos = modo_foco_win::nucleos_logicos().unwrap_or(0);
     let texto_personalizado = dados.texto_campo(CampoId::CpuPersonalizado);
+    // Etapa 20: o número mostrado é o teto real da opção
+    // escolhida (antes, preset qualquer mostrava "um núcleo"),
+    // em % da CPU inteira, igual ao Gerenciador de Tarefas.
     let percent = if opcao == "Personalizado" {
         parse_percent(&texto_personalizado, personalizado)
     } else {
-        cpu_cap_percent(ponte.nucleos_fisicos(), 1.0)
+        teto
     };
-    let mut texto_maquina = texto_teto_percent(percent, fisicos, logicos);
+    let texto_maquina = texto_teto_percent(percent, fisicos, logicos);
     if opcao == "Personalizado" {
-        texto_maquina.push_str(" Você pode escrever de 0,1 a 100, com vírgula ou ponto.");
+        // Faixa visível sem abrir explicação nenhuma.
+        pag.y += px(escala, 2);
+        pag.texto(
+            "Escreva de 0,1 a 100 (% da CPU inteira), com vírgula ou ponto.",
+            EstiloTexto::Nota,
+            pag.x,
+            pag.largura_util,
+        );
     }
     pag.explicacao(idx("cpu_quanto_nesta_maquina"), &texto_maquina, (0, 0), ui);
     pag.explicacao(idx("cpu_ajuste_media"), &texto_compensacao_teto(percent), (0, 0), ui);
@@ -940,20 +1093,24 @@ fn limitador(pag: &mut Pagina, dados: &DadosPagina, ui: &UiEstado) {
     pag.rotulo("segundos", EstiloTexto::Nota, x_segundos, topo_linha + (px(escala, BOTAO_ALTURA) - altura_dez) / 2);
     pag.explicacao(idx("cpu_esperar"), texto_explicacao(idx("cpu_esperar")), (0, 0), ui);
 
-    pag.secao("Núcleos e disco do fundo");
-    pag.caixa(Id::AfinidadeLigado, "Mandar o fundo para poucos núcleos durante o foco", ponte.afinidade_ligada(), false, (6, 2));
+    pag.secao("Núcleos e disco dos aplicativos de fundo");
+    pag.caixa(Id::AfinidadeLigado, "Mandar os aplicativos de fundo para poucos núcleos durante o foco", ponte.afinidade_ligada(), false, (6, 2));
     let nucleos = ponte.nucleos_fundo();
     let texto_nucleos = format!(
-        "esta máquina tem {} núcleos; o resto fica para o jogo",
-        fisicos.max(ponte.nucleos_fisicos())
+        "esta máquina tem {}; o resto fica para o jogo",
+        crate::ponte::plural(
+            fisicos.max(ponte.nucleos_fisicos()) as usize,
+            "núcleo",
+            "núcleos",
+        )
     );
     pag.linha_de(4, vec![
-        rotulo("Núcleos para o fundo:"),
+        rotulo("Núcleos para os aplicativos de fundo:"),
         combo(Id::NucleosFundo, nucleos.to_string(), 6),
         rotulo_nota(&texto_nucleos),
     ]);
     pag.explicacao(idx("cpu_afinidade"), texto_explicacao(idx("cpu_afinidade")), (0, 0), ui);
-    pag.caixa(Id::DiscoLigado, "Baixar a prioridade de disco do fundo", ponte.disco_ligado(), false, (10, 2));
+    pag.caixa(Id::DiscoLigado, "Baixar a prioridade de disco dos aplicativos de fundo", ponte.disco_ligado(), false, (10, 2));
     pag.explicacao(idx("cpu_prioridade_disco"), texto_explicacao(idx("cpu_prioridade_disco")), (0, 0), ui);
 
     pag.secao("Limitados nesta ativação do foco");
@@ -974,7 +1131,7 @@ fn valvula(pag: &mut Pagina, dados: &DadosPagina, ui: &UiEstado) {
     if !ponte.valvula_ligada() {
         pag.y += px(escala, 2);
         pag.texto(
-            "A válvula está desligada por você: nenhuma proteção dela vai agir.",
+            "A válvula está desligada: ela não vai agir.",
             EstiloTexto::Aviso,
             pag.x,
             pag.largura_util,
@@ -988,7 +1145,7 @@ fn valvula(pag: &mut Pagina, dados: &DadosPagina, ui: &UiEstado) {
     pag.linha_de(12, vec![
         rotulo("Limite do peso do próprio Modo Foco:"),
         campo(CampoId::ValvulaLimite, 56),
-        rotulo("% do processador"),
+        rotulo("% da CPU inteira"),
     ]);
     for chave in ["valvula_cpu_propria", "valvula_fechamento_fora", "valvula_registro"] {
         let i = idx(chave);
@@ -1008,7 +1165,7 @@ fn configuracoes(pag: &mut Pagina, dados: &DadosPagina, ui: &UiEstado) {
     pag.largura_util = (pag.largura - px(escala, 22) - px(escala, 14)).max(1);
     pag.titulo("Configurações");
 
-    pag.caixa(Id::CfgReabrir, "Reabrir aplicações fechadas ao desativar o modo foco", ponte.config_bool("reabrir_fechadas", true), false, (6, 2));
+    pag.caixa(Id::CfgReabrir, "Reabrir aplicativos fechados ao desativar o foco", ponte.config_bool("reabrir_fechadas", false), false, (6, 2));
     pag.explicacao(idx("config_reabrir"), texto_explicacao(idx("config_reabrir")), (0, 0), ui);
 
     pag.caixa(Id::CfgFecharVinculado, "Desativar o foco sozinho quando o aplicativo vinculado fechar", ponte.config_bool("restaurar_ao_fechar_jogo", false), false, (10, 2));
@@ -1034,19 +1191,16 @@ fn configuracoes(pag: &mut Pagina, dados: &DadosPagina, ui: &UiEstado) {
         pag.linha_de(10, pecas);
     }
 
-    let texto_ram = "Fechar de novo quem reabrir durante o foco";
-    pag.y += px(escala, 14);
-    pag.texto(texto_ram, EstiloTexto::Corpo, pag.x, pag.largura_util);
     pag.y += px(escala, 14);
 
-    let mb_limite = ponte.config.get("limitador_ram_mb").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let mb_limite = ponte.config.get("limitador_ram_mb").and_then(|v| v.as_f64()).unwrap_or(1.0);
     let rotulo_ram = crate::exibicao::OPCOES_RAM
         .iter()
         .find(|(_, valor)| (*valor - mb_limite).abs() < f64::EPSILON)
         .map(|(nome, _)| nome.to_string())
         .unwrap_or_else(|| "Personalizado".to_string());
     let ram_personalizado = ui.ram_personalizado || rotulo_ram == "Personalizado";
-    let mut pecas = vec![rotulo("Fechar quem voltar com mais de"), combo(Id::RamOpcao, rotulo_ram.to_string(), 14)];
+    let mut pecas = vec![rotulo("Fechar quem voltar durante o foco com mais de"), combo(Id::RamOpcao, rotulo_ram.to_string(), 14)];
     if ram_personalizado {
         pecas.push(campo(CampoId::RamCustom, 64));
     }
@@ -1058,13 +1212,13 @@ fn configuracoes(pag: &mut Pagina, dados: &DadosPagina, ui: &UiEstado) {
     pag.explicacao(idx("config_jogo_abrir"), texto_explicacao(idx("config_jogo_abrir")), (0, 0), ui);
 
     let (minimizar_ocultos, fechar_ocultos) = ponte.comportamento_janela();
-    pag.caixa(Id::CfgFecharOcultos, "Fechar vai para os ícones ocultos", fechar_ocultos, false, (14, 2));
-    pag.caixa(Id::CfgMinimizarOcultos, "Minimizar para os ícones ocultos", minimizar_ocultos, false, (6, 2));
+    pag.caixa(Id::CfgFecharOcultos, "Fechar no X vai para os ícones ocultos (continua rodando)", fechar_ocultos, false, (14, 2));
+    pag.caixa(Id::CfgMinimizarOcultos, "Minimizar vai para os ícones ocultos (continua rodando)", minimizar_ocultos, false, (6, 2));
     pag.explicacao(idx("config_icones_ocultos"), texto_explicacao(idx("config_icones_ocultos")), (0, 0), ui);
 
     pag.botao(Id::CfgAssistente, "Reabrir o assistente inicial", EstiloBotao::Secundario, (14, 2), true);
     pag.explicacao(idx("config_assistente"), texto_explicacao(idx("config_assistente")), (0, 0), ui);
-    pag.botao(Id::CfgCopias, "Limpar cópias antigas da pasta", EstiloBotao::Secundario, (14, 2), true);
+    pag.botao(Id::CfgCopias, "Mandar cópias antigas para a Lixeira", EstiloBotao::Secundario, (14, 2), true);
     pag.explicacao(idx("config_copias_antigas"), texto_explicacao(idx("config_copias_antigas")), (0, 0), ui);
     pag.botao(Id::CfgLimpar, "Limpar perfis e configurações", EstiloBotao::Perigo, (18, 2), true);
     pag.explicacao(idx("config_limpar_dados"), texto_explicacao(idx("config_limpar_dados")), (0, 0), ui);
@@ -1121,6 +1275,120 @@ fn novidades(pag: &mut Pagina, ui: &UiEstado) {
     pag.y += altura + px(escala, 14);
 }
 
+// ---- aba Conexões -------------------------------------------------------
+//
+// As ligações entre perfis num lugar só (pedido de Josué em
+// 2026-12-31): o que ativa junto com cada perfil de foco, criar
+// ligação nova e desfazer. Mesmo modelo de dados de sempre
+// (configuracoes.json + links de prioridade); nada muda no arquivo.
+
+fn conexoes(pag: &mut Pagina, dados: &DadosPagina, ui: &UiEstado) {
+    let ponte = dados.ponte;
+    let escala = pag.escala;
+    pag.x = px(escala, 22);
+    pag.largura_util = (pag.largura - px(escala, 22) - px(escala, 14)).max(1);
+    pag.titulo("Conexões");
+    pag.texto(
+        "Perfil ligado a um perfil de foco entra valendo junto ao ativar esse foco.",
+        EstiloTexto::Nota,
+        pag.x,
+        pag.largura_util,
+    );
+
+    pag.secao("Ligações atuais");
+    let mut alguma = false;
+    for foco in ponte.nomes_perfis() {
+        let cpu = ponte.ligado_ao_foco("cpu", &foco);
+        let cfg = ponte.ligado_ao_foco("configuracao", &foco);
+        let prios = crate::ponte::prioridades_do_perfil(&ponte.dados_prioridade, &foco);
+        if cpu.is_none() && cfg.is_none() && prios.is_empty() {
+            continue;
+        }
+        alguma = true;
+        let com_pasta = match ponte.pasta_do_perfil(&foco) {
+            Some(pasta) => format!("{foco} ({pasta})"),
+            None => foco.clone(),
+        };
+        pag.y += px(escala, 6);
+        pag.texto(&com_pasta, EstiloTexto::Secao, pag.x, pag.largura_util);
+        if let Some(cpu) = &cpu {
+            pag.linha_de(2, vec![
+                rotulo(&format!("CPU: {cpu}")),
+                botao(
+                    Id::DesfazerConexao("cpu".to_string(), foco.clone(), cpu.clone()),
+                    "Desfazer ligação de CPU",
+                    EstiloBotao::Secundario,
+                ),
+            ]);
+        }
+        if let Some(cfg) = &cfg {
+            pag.linha_de(2, vec![
+                rotulo(&format!("Configuração: {cfg}")),
+                botao(
+                    Id::DesfazerConexao("configuracao".to_string(), foco.clone(), cfg.clone()),
+                    "Desfazer ligação de configuração",
+                    EstiloBotao::Secundario,
+                ),
+            ]);
+        }
+        for prio in &prios {
+            pag.linha_de(2, vec![
+                rotulo(&format!("Prioridade: {prio}")),
+                botao(
+                    Id::DesfazerConexao("prioridade".to_string(), foco.clone(), prio.clone()),
+                    "Desfazer ligação de prioridade",
+                    EstiloBotao::Secundario,
+                ),
+            ]);
+        }
+    }
+    if !alguma {
+        pag.texto(
+            "Nenhuma ligação ainda. Crie a primeira aqui embaixo.",
+            EstiloTexto::Nota,
+            pag.x,
+            pag.largura_util,
+        );
+        pag.y += px(escala, 2);
+    }
+
+    pag.secao("Criar ligação");
+    let foco_escolhido = if ponte.nomes_perfis().iter().any(|n| *n == ui.conexao_foco) {
+        ui.conexao_foco.clone()
+    } else {
+        ponte.perfil_atual.clone()
+    };
+    pag.linha_de(4, vec![
+        rotulo("Perfil de foco:"),
+        combo(Id::ConexaoFoco, foco_escolhido, 30),
+    ]);
+    pag.linha_de(4, vec![
+        rotulo("Perfil de CPU:"),
+        combo(Id::ConexaoCpu, ui.conexao_cpu.clone(), 30),
+    ]);
+    pag.linha_de(4, vec![
+        rotulo("Perfil de configuração:"),
+        combo(Id::ConexaoConfiguracao, ui.conexao_configuracao.clone(), 30),
+    ]);
+    pag.linha_de(4, vec![
+        rotulo("Perfil de prioridade:"),
+        combo(Id::ConexaoPrioridade, ui.conexao_prioridade.clone(), 30),
+    ]);
+    pag.linha_de(8, vec![botao(
+        Id::CriarConexao,
+        "Criar ligação",
+        EstiloBotao::Primario,
+    )]);
+    pag.y += px(escala, 4);
+    pag.texto(
+        "\"Não ligar\" não cria nem desfaz ligação. Para desfazer, use o botão da ligação aqui em cima.",
+        EstiloTexto::Nota,
+        pag.x,
+        pag.largura_util,
+    );
+    pag.y += px(escala, 12);
+}
+
 // ---- aba Ajuda ----------------------------------------------------------
 
 fn ajuda(pag: &mut Pagina) {
@@ -1157,3 +1425,428 @@ fn ajuda(pag: &mut Pagina) {
     }
 }
 
+
+// ---- aba Perfis ---------------------------------------------------------
+//
+// Tela única de perfis: foco (em pastas recolhíveis), prioridade, CPU
+// e configuração do app. Marcar seleciona (azul) para exportar e para
+// agrupar; botão direito abre Marcar/Desmarcar, Detalhes, Duplicar,
+// Renomear e Exportar este perfil. Perfil de foco ligado a CPU ou
+// configuração marca o ligado junto, e o nome ligado aparece ao lado
+// do perfil de CPU/configuração com a pasta entre parênteses.
+
+fn linha_perfil(pag: &mut Pagina, ui: &UiEstado, tipo: &str, nome: &str, rotulo: String, recuo: i32) {
+    let escala = pag.escala;
+    let marcado = ui
+        .perfis_selecionados
+        .contains(&(tipo.to_string(), nome.to_string()));
+    let altura_rotulo = altura_rotulo(
+        pag.tela,
+        Fonte::Dez,
+        &rotulo,
+        (pag.largura_util - px(escala, recuo + 30)).max(1),
+    );
+    let altura = altura_rotulo.max(pag.linha(Fonte::Dez)).max(px(escala, 22));
+    let topo = pag.y;
+    pag.add(
+        Id::PerfilLinha(tipo.to_string(), nome.to_string()),
+        retangulo(
+            pag.x + px(escala, recuo),
+            topo,
+            pag.largura_util - px(escala, recuo),
+            altura,
+        ),
+        Especie::PerfilLinha {
+            texto: rotulo,
+            marcado,
+        },
+    );
+    pag.y += altura + px(escala, 2);
+}
+
+fn rotulo_foco_perfil(ponte: &EstadoPonte, nome: &str, sem_grupo: bool) -> String {
+    let mut rotulo = format!(
+        "{} · {}",
+        nome,
+        crate::ponte::plural(
+            ponte.aplicativos_do_perfil(nome).len(),
+            "aplicativo fica aberto",
+            "aplicativos ficam abertos",
+        )
+    );
+    if sem_grupo {
+        rotulo.push_str(" · sem pasta");
+    }
+    if let Some(cpu) = ponte.ligado_ao_foco("cpu", nome) {
+        rotulo.push_str(&format!(" · CPU: {cpu}"));
+    }
+    if let Some(cfg) = ponte.ligado_ao_foco("configuracao", nome) {
+        rotulo.push_str(&format!(" · Configuração: {cfg}"));
+    }
+    rotulo
+}
+
+/// "Limitador 5% - Assetto Corsa (Jogos) - Estudo (Geral)".
+fn rotulo_ligado(ponte: &EstadoPonte, tipo: &str, nome: &str) -> String {
+    let mut rotulo = nome.to_string();
+    for (foco, pasta) in ponte.focos_ligados(tipo, nome) {
+        match pasta {
+            Some(pasta) => rotulo.push_str(&format!(" - {foco} ({pasta})")),
+            None => rotulo.push_str(&format!(" - {foco}")),
+        }
+    }
+    rotulo
+}
+
+fn perfis(pag: &mut Pagina, dados: &DadosPagina, ui: &UiEstado) {
+    if let Some((tipo, nome)) = &ui.detalhes_perfil {
+        detalhes_perfil(pag, dados, ui, tipo, nome);
+        return;
+    }
+    let ponte = dados.ponte;
+    let escala = pag.escala;
+    pag.x = px(escala, 22);
+    pag.largura_util = (pag.largura - px(escala, 22) - px(escala, 14)).max(1);
+    pag.titulo("Perfis");
+    pag.texto(
+        "Selecione perfis para exportar ou agrupar. Botão direito num perfil abre Detalhes, Duplicar, Renomear e Exportar este perfil.",
+        EstiloTexto::Nota,
+        pag.x,
+        pag.largura_util,
+    );
+    let selecionados = ui.perfis_selecionados.len();
+    pag.linha_de(10, vec![
+        botao(
+            Id::ExportarSelecionados,
+            &format!("Exportar selecionados ({selecionados})"),
+            EstiloBotao::Primario,
+        ),
+        botao(Id::ImportarPerfis, "Importar perfis…", EstiloBotao::Secundario),
+        botao(
+            Id::AgruparDesagrupar,
+            if ui.agrupado { "Desagrupar marcados" } else { "Agrupar marcados em pasta" },
+            EstiloBotao::Secundario,
+        ),
+        botao(Id::BackupPerfis, "Exportar backup de tudo", EstiloBotao::Secundario),
+    ]);
+
+    // "Quando abrir jogo/aplicativo, oferecer perfil" mora aqui na
+    // aba Perfis (pedido de Josué em 2026-12-31), não mais no Foco.
+    pag.secao("Quando abrir um aplicativo");
+    let nomes = ponte.nomes_perfis();
+    // Vínculo: "Quando abrir:" [texto] "oferecer o perfil:" [perfil] [Vincular] [Remover vínculo]
+    let mapa_vinculo = mapa_exibicao(&nomes, 24);
+    let exibido_vinculo = mapa_vinculo
+        .iter()
+        .find(|(_, completo)| **completo == ui.vinculo_perfil)
+        .map(|(e, _)| e.clone())
+        .or_else(|| mapa_vinculo.iter().find(|(_, completo)| **completo == ponte.perfil_atual).map(|(e, _)| e.clone()))
+        .unwrap_or_default();
+    pag.linha_de(6, vec![
+        rotulo("Quando abrir:"),
+        campo(CampoId::VinculoNome, 150),
+        rotulo("oferecer o perfil:"),
+        combo(Id::VinculoPerfil, exibido_vinculo, 24),
+        botao(Id::Vincular, "Vincular", EstiloBotao::Secundario),
+        botao(Id::RemoverVinculo, "Remover vínculo deste aplicativo", EstiloBotao::Secundario),
+    ]);
+    // Complemento do "Quando abrir": aplicativos abertos cujo nome
+    // comeca com o que foi digitado, sem importar maiuscula/minuscula.
+    // Clicar numa sugestao preenche o campo.
+    let digitado = dados.texto_campo(CampoId::VinculoNome);
+    let digitado_limpo = digitado.trim().to_lowercase();
+    if !digitado_limpo.is_empty() {
+        // Sugestao mostra o nome identificado ("Assetto Corsa")
+        // mas preenche o executavel filho (acs.exe).
+        let sugestoes: Vec<(String, String)> = dados.foto.linhas.iter()
+            .filter(|l| (l.nome.to_lowercase().starts_with(&digitado_limpo)
+                || l.lower.starts_with(&digitado_limpo))
+                && l.lower != digitado_limpo)
+            .map(|l| (l.nome.clone(), l.lower.clone()))
+            .take(6)
+            .collect();
+        if !sugestoes.is_empty() {
+            let x_sug = pag.x + pag.tela.medir(Fonte::Dez, "Quando abrir:").cx + px(escala, 6);
+            for (nome, exe) in sugestoes {
+                pag.add(
+                    Id::SugestaoVinculo(exe),
+                    retangulo(x_sug, pag.y + px(escala, 2), px(escala, 240), px(escala, 26)),
+                    Especie::Botao { texto: nome, estilo: EstiloBotao::Secundario, habilitado: true },
+                );
+                pag.y += px(escala, 28);
+            }
+            pag.y += px(escala, 2);
+        }
+    }
+    let vinculados: Vec<String> = ponte
+        .vinculos
+        .iter()
+        .map(|(exe, perfil)| format!("{exe} oferece {}", nome_exibicao(perfil, NOME_PERFIL_LIMITE_VINCULO)))
+        .collect();
+    let texto_vinculos = if vinculados.is_empty() {
+        "Nenhum aplicativo vinculado ainda.".to_string()
+    } else {
+        format!("Vinculados: {}", vinculados.join("; "))
+    };
+    pag.y += px(escala, 2);
+    pag.texto(&texto_vinculos, EstiloTexto::Nota, pag.x, pag.largura_util);
+    pag.y += px(escala, 2);
+    pag.explicacao(idx("foco_vinculo_processo"), texto_explicacao(idx("foco_vinculo_processo")), (0, 0), ui);
+
+    pag.secao("Perfis de foco");
+    let grupos = ponte.grupos_perfis();
+    let agrupados: BTreeSet<String> = grupos
+        .iter()
+        .flat_map(|(_, membros)| membros.iter().cloned())
+        .collect();
+    for (pasta, membros) in &grupos {
+        let recolhido = ui.grupos_recolhidos.contains(pasta);
+        let todos_marcados = membros.iter().all(|m| {
+            ui.perfis_selecionados
+                .contains(&("foco".to_string(), m.clone()))
+        });
+        let topo = pag.y;
+        let altura = pag.linha(Fonte::Dez).max(px(escala, 24));
+        pag.add(
+            Id::GrupoSeta(pasta.clone()),
+            retangulo(pag.x, topo, px(escala, 20), altura),
+            Especie::Seta {
+                titulo: if recolhido {
+                    format!("Mostrar perfis da pasta {pasta}")
+                } else {
+                    format!("Esconder perfis da pasta {pasta}")
+                },
+                aberta: !recolhido,
+                estilo_titulo: EstiloTexto::Corpo,
+                sem_titulo: true,
+            },
+        );
+        pag.add(
+            Id::GrupoCabecalho(pasta.clone()),
+            retangulo(pag.x + px(escala, 20), topo, pag.largura_util - px(escala, 20), altura),
+            Especie::PerfilLinha {
+                texto: format!("{} · {}", pasta, crate::ponte::plural(membros.len(), "perfil", "perfis")),
+                marcado: todos_marcados,
+            },
+        );
+        pag.y += altura + px(escala, 2);
+        if !recolhido {
+            for nome in membros {
+                let rotulo = rotulo_foco_perfil(ponte, nome, false);
+                linha_perfil(pag, ui, "foco", nome, rotulo, 24);
+            }
+        }
+    }
+    for nome in ponte.nomes_perfis() {
+        if !agrupados.contains(&nome) {
+            let rotulo = rotulo_foco_perfil(ponte, &nome, !grupos.is_empty());
+            linha_perfil(pag, ui, "foco", &nome, rotulo, 0);
+        }
+    }
+
+    pag.secao("Perfis de CPU");
+    let cpus = ponte.nomes_ajustes("cpu");
+    if cpus.is_empty() {
+        pag.texto(
+            "Nenhum ainda. Crie um das configurações atuais do limitador e ligue a um perfil de foco nos Detalhes.",
+            EstiloTexto::Nota,
+            pag.x,
+            pag.largura_util,
+        );
+        pag.y += px(escala, 2);
+    }
+    for nome in &cpus {
+        let rotulo = rotulo_ligado(ponte, "cpu", nome);
+        linha_perfil(pag, ui, "cpu", nome, rotulo, 0);
+    }
+    pag.linha_de(6, vec![botao(
+        Id::NovoPerfilCpu,
+        "Novo perfil de CPU das configurações atuais",
+        EstiloBotao::Secundario,
+    )]);
+
+    pag.secao("Perfis de configuração");
+    let configs = ponte.nomes_ajustes("configuracao");
+    if configs.is_empty() {
+        pag.texto(
+            "Nenhum ainda. Crie um das configurações atuais e ligue a um perfil de foco nos Detalhes.",
+            EstiloTexto::Nota,
+            pag.x,
+            pag.largura_util,
+        );
+        pag.y += px(escala, 2);
+    }
+    for nome in &configs {
+        let rotulo = rotulo_ligado(ponte, "configuracao", nome);
+        linha_perfil(pag, ui, "configuracao", nome, rotulo, 0);
+    }
+    pag.linha_de(6, vec![botao(
+        Id::NovoPerfilConfiguracao,
+        "Novo perfil de configuração das atuais",
+        EstiloBotao::Secundario,
+    )]);
+
+    pag.secao("Perfis de prioridade");
+    for nome in ponte.nomes_prioridade() {
+        let niveis = ponte
+            .dados_prioridade
+            .get("profiles")
+            .and_then(|p| p.get(&nome))
+            .and_then(|v| v.as_object())
+            .map(|o| o.len())
+            .unwrap_or(0);
+        linha_perfil(
+            pag,
+            ui,
+            "prioridade",
+            &nome,
+            format!("{nome} · {}", crate::ponte::plural(niveis, "aplicativo", "aplicativos")),
+            0,
+        );
+    }
+    pag.y += px(escala, 12);
+}
+
+/// Detalhes de um perfil: setinha de voltar no canto superior
+/// esquerdo e as configurações reais dele, linha por linha.
+fn detalhes_perfil(pag: &mut Pagina, dados: &DadosPagina, _ui: &UiEstado, tipo: &str, nome: &str) {
+    let ponte = dados.ponte;
+    let escala = pag.escala;
+    pag.x = px(escala, 22);
+    pag.largura_util = (pag.largura - px(escala, 22) - px(escala, 14)).max(1);
+    pag.y += px(escala, 10);
+    pag.add(
+        Id::DetalhesVoltar,
+        retangulo(pag.x, pag.y, px(escala, 110), px(escala, BOTAO_ALTURA)),
+        Especie::Botao {
+            texto: "← Voltar".to_string(),
+            estilo: EstiloBotao::Secundario,
+            habilitado: true,
+        },
+    );
+    pag.y += px(escala, BOTAO_ALTURA);
+    let rotulo_tipo = match tipo {
+        "foco" => "perfil de foco",
+        "cpu" => "perfil de CPU",
+        "configuracao" => "perfil de configuração",
+        _ => "perfil de prioridade",
+    };
+    pag.titulo(&format!("Detalhes — {nome}"));
+    pag.texto(
+        &format!("Tipo: {rotulo_tipo}"),
+        EstiloTexto::Nota,
+        pag.x,
+        pag.largura_util,
+    );
+    pag.y += px(escala, 8);
+    let mut linhas: Vec<String> = Vec::new();
+    match tipo {
+        "foco" => {
+            let aplicativos = ponte.aplicativos_do_perfil(nome);
+            linhas.push(format!(
+                "Pasta: {}",
+                ponte.pasta_do_perfil(nome).unwrap_or_else(|| "sem pasta".to_string())
+            ));
+            linhas.push(crate::ponte::plural(
+                aplicativos.len(),
+                "aplicativo fica aberto",
+                "aplicativos ficam abertos",
+            ));
+            if aplicativos.is_empty() {
+                linhas.push("Nenhum aplicativo marcado neste perfil.".to_string());
+            } else {
+                linhas.push(aplicativos.join(", "));
+            }
+            let prioridades = crate::ponte::prioridades_do_perfil(&ponte.dados_prioridade, nome);
+            linhas.push(format!(
+                "Prioridade ligada: {}",
+                if prioridades.is_empty() {
+                    "nenhuma".to_string()
+                } else {
+                    prioridades.join(", ")
+                }
+            ));
+        }
+        "cpu" => {
+            let ajustes = ponte.ajustes_do_perfil("cpu", nome);
+            if ajustes.as_object().map(|o| o.is_empty()).unwrap_or(true) {
+                linhas.push("Nenhum ajuste guardado neste perfil: ligar não muda nada.".to_string());
+            } else {
+                linhas.extend(crate::ponte::linhas_ajustes_cpu(&ajustes));
+            }
+            linhas.push(format!("Ligado a: {}", ligados_texto(ponte, "cpu", nome)));
+        }
+        "configuracao" => {
+            let ajustes = ponte.ajustes_do_perfil("configuracao", nome);
+            if ajustes.as_object().map(|o| o.is_empty()).unwrap_or(true) {
+                linhas.push("Nenhum ajuste guardado neste perfil: ligar não muda nada.".to_string());
+            } else {
+                linhas.extend(crate::ponte::linhas_ajustes_configuracao(&ajustes));
+            }
+            linhas.push(format!("Ligado a: {}", ligados_texto(ponte, "configuracao", nome)));
+        }
+        _ => {
+            let niveis = ponte
+                .dados_prioridade
+                .get("profiles")
+                .and_then(|p| p.get(nome))
+                .and_then(|v| v.as_object())
+                .map(|o| {
+                    o.iter()
+                        .map(|(exe, nivel)| format!("{exe}: {}", nivel.as_str().unwrap_or("")))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            linhas.push(crate::ponte::plural(
+                niveis.len(),
+                "aplicativo com nível",
+                "aplicativos com nível",
+            ));
+            linhas.extend(niveis);
+        }
+    }
+    for linha in &linhas {
+        pag.texto(linha, EstiloTexto::Corpo, pag.x, pag.largura_util);
+        pag.y += px(escala, 4);
+    }
+    if tipo == "foco" {
+        // Ligar/desligar CPU e configuração deste perfil de foco.
+        pag.secao("Ligar a este perfil");
+        let cpu_atual = ponte
+            .ligado_ao_foco("cpu", nome)
+            .unwrap_or_else(|| "Não ligar".to_string());
+        pag.linha_de(4, vec![
+            rotulo("Perfil de CPU:"),
+            combo(Id::DetalheCpuLigada, cpu_atual, 24),
+        ]);
+        let cfg_atual = ponte
+            .ligado_ao_foco("configuracao", nome)
+            .unwrap_or_else(|| "Não ligar".to_string());
+        pag.linha_de(4, vec![
+            rotulo("Perfil de configuração:"),
+            combo(Id::DetalheConfigLigada, cfg_atual, 24),
+        ]);
+        pag.texto(
+            "Perfil ligado entra valendo ao ativar este foco. Sem ligação, nada muda.",
+            EstiloTexto::Nota,
+            pag.x,
+            pag.largura_util,
+        );
+    }
+    pag.y += px(escala, 12);
+}
+
+fn ligados_texto(ponte: &EstadoPonte, tipo: &str, nome: &str) -> String {
+    let ligados = ponte.focos_ligados(tipo, nome);
+    if ligados.is_empty() {
+        return "nenhum perfil de foco".to_string();
+    }
+    ligados
+        .iter()
+        .map(|(foco, pasta)| match pasta {
+            Some(pasta) => format!("{foco} ({pasta})"),
+            None => foco.clone(),
+        })
+        .collect::<Vec<_>>()
+        .join(" - ")
+}

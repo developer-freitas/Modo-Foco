@@ -23,7 +23,7 @@ pub(crate) use modo_foco_core::display::{
     NOME_PERFIL_LIMITE_PRIORIDADE, NOME_PERFIL_LIMITE_VINCULO,
 };
 pub(crate) use modo_foco_core::limiter::{
-    cpu_cap_percent, formatar_percent, parse_percent,
+    formatar_percent, parse_percent,
     texto_compensacao_teto,
 };
 pub(crate) use modo_foco_core::version::{
@@ -76,6 +76,7 @@ pub(crate) const COR_VERDE: u32 = 0x0050_b93f; // #3fb950
 pub(crate) const COR_AMARELO: u32 = 0x0022_99d2; // #d29922
 pub(crate) const COR_ERRO: u32 = 0x00ff_9492; // #ff9492 (GitHub danger fg)
 pub(crate) const COR_BRANCO: u32 = 0x00ff_ffff; // #ffffff
+pub(crate) const COR_SELECAO: u32 = 0x005e_3614; // #14365e (linha selecionada, azul)
 
 // Mensagens sem constante na crate (valores do SDK).
 pub(crate) const WM_ERASEBKGND: u32 = 0x0014;
@@ -87,6 +88,7 @@ pub(crate) const WM_DESTROY: u32 = 0x0002;
 pub(crate) const WM_MOUSEMOVE: u32 = 0x0200;
 pub(crate) const WM_LBUTTONDOWN: u32 = 0x0201;
 pub(crate) const WM_LBUTTONUP: u32 = 0x0202;
+pub(crate) const WM_RBUTTONDOWN: u32 = 0x0204;
 pub(crate) const WM_MOUSEWHEEL: u32 = 0x020A;
 pub(crate) const WM_KEYDOWN: u32 = 0x0100;
 pub(crate) const WM_CHAR: u32 = 0x0102;
@@ -97,6 +99,7 @@ pub(crate) const WM_GETMINMAXINFO: u32 = 0x0024;
 pub(crate) const WM_SYSCOMMAND: u32 = 0x0112;
 pub(crate) const WM_DPICHANGED: u32 = 0x02E0;
 pub(crate) const WM_CAPTURECHANGED: u32 = 0x0215;
+pub(crate) const WM_GETOBJECT: u32 = 0x003D;
 pub(crate) const WM_CTLCOLORSTATIC: u32 = 0x0138;
 pub(crate) const WM_CTLCOLOREDIT: u32 = 0x0133;
 pub(crate) const WM_KILLFOCUS: u32 = 0x0008;
@@ -117,9 +120,12 @@ pub(crate) const VK_LEFT: usize = 0x25;
 pub(crate) const VK_RIGHT: usize = 0x27;
 pub(crate) const VK_PRIOR: usize = 0x21;
 pub(crate) const VK_NEXT: usize = 0x22;
+pub(crate) const VK_END: usize = 0x23;
+pub(crate) const VK_HOME: usize = 0x24;
 
 pub(crate) const TIMER_PRINCIPAL: usize = 1;
 
+mod acessivel;
 mod acoes;
 mod campo;
 mod cartao;
@@ -141,7 +147,7 @@ use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
 /// Erro fatal sem console: caixinha simples em português.
 pub(crate) fn avisar_erro(erro: &str) {
     unsafe {
-        MessageBoxW(None, pcwstr(&largo(erro)), pcwstr(&largo("Modo Foco")), MB_OK | MB_ICONERROR);
+        MessageBoxW(None, pcwstr(&largo(erro)), pcwstr(&largo("Abrir o Modo Foco")), MB_OK | MB_ICONERROR);
     }
 }
 pub(crate) static ICONE_BYTES: &[u8] = include_bytes!("../../resources/modo_foco.ico");
@@ -152,20 +158,41 @@ pub(crate) static ICONE_BYTES: &[u8] = include_bytes!("../../resources/modo_foco
 pub(crate) fn diagnostico(marca: &str, detalhe: &str) {
     use std::fmt::Write as _;
     use std::io::Write as _;
+    // Teto de 1 MiB com rotacao simples (.1): log nao cresce
+    // para sempre. Trava serializa linhas de threads diferentes.
+    const TETO_LOG: u64 = 1024 * 1024;
     static INICIO: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    static TRAVA: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    static TAMANHO: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
     let inicio = *INICIO.get_or_init(std::time::Instant::now);
     let Some(pasta) = pasta_dados_diagnostico() else {
         return;
     };
+    let _guarda = TRAVA.lock();
     let _ = std::fs::create_dir_all(&pasta);
+    let caminho = pasta.join("win32-diagnostico.log");
+    let mut tamanho = TAMANHO.load(std::sync::atomic::Ordering::Relaxed);
+    if tamanho == u64::MAX {
+        tamanho = std::fs::metadata(&caminho).map(|m| m.len()).unwrap_or(0);
+    }
+    if modo_foco_win::puro_ui::log_deve_rotacionar(tamanho, TETO_LOG) {
+        let antigo = pasta.join("win32-diagnostico.log.1");
+        let _ = std::fs::remove_file(&antigo);
+        let _ = std::fs::rename(&caminho, &antigo);
+        tamanho = 0;
+    }
     let mut linha = format!("[{:8.3}s] {marca}", inicio.elapsed().as_secs_f32());
     if !detalhe.is_empty() {
+        let detalhe: String = detalhe.chars().take(512).collect();
         let _ = write!(linha, ": {detalhe}");
     }
     linha.push('\n');
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(pasta.join("win32-diagnostico.log")) {
-        let _ = f.write_all(linha.as_bytes());
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&caminho) {
+        if f.write_all(linha.as_bytes()).is_ok() {
+            tamanho += linha.len() as u64;
+        }
     }
+    TAMANHO.store(tamanho, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Instala o registro de pânico: um defeito interno fica escrito no log
@@ -199,6 +226,8 @@ fn pasta_dados_diagnostico() -> Option<std::path::PathBuf> {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum CampoId {
     VinculoNome,
+    PesquisaProcessos,
+    PesquisaPrioridade,
     CpuPersonalizado,
     CpuEspera,
     ValvulaLimite,
@@ -211,6 +240,8 @@ impl CampoId {
         match self {
             // Nome de aplicativo: texto livre sem quebra de linha.
             CampoId::VinculoNome => TipoCaixa::NomeAplicativo,
+            // Pesquisa na lista de processos: texto livre, igual ao vínculo.
+            CampoId::PesquisaProcessos | CampoId::PesquisaPrioridade => TipoCaixa::NomeAplicativo,
             // Porcentagem do processador, 0,1 a 100.
             CampoId::CpuPersonalizado => TipoCaixa::Percentual { min: 0.1, max: 100.0 },
             // Esperar antes de limitar: 0 a 30 segundos.
@@ -232,12 +263,40 @@ pub(crate) enum Id {
     Nenhum,
     Aba(usize),
     PerfilFoco,
+    #[allow(dead_code)] // redundância declarada: salvar é automático
     SalvarPerfil,
     NovoPerfil,
+    DuplicarPerfil,
     ExcluirPerfil,
-    ExportarFoco,
-    ImportarFoco,
     VinculoNome,
+    PesquisaProcessos,
+    LimparPesquisa,
+    OrdenarProcessos,
+    PesquisaPrioridade,
+    LimparPesquisaPrioridade,
+    OrdenarPrioridade,
+    // Aba Conexões
+    ConexaoFoco,
+    ConexaoCpu,
+    ConexaoConfiguracao,
+    ConexaoPrioridade,
+    CriarConexao,
+    /// Desfazer ligação: (tipo, perfil de foco, alvo).
+    DesfazerConexao(String, String, String),
+    RegistroAtivacaoConfig,
+    // Aba Perfis
+    PerfilLinha(String, String),
+    GrupoCabecalho(String),
+    GrupoSeta(String),
+    ExportarSelecionados,
+    ImportarPerfis,
+    AgruparDesagrupar,
+    BackupPerfis,
+    NovoPerfilCpu,
+    NovoPerfilConfiguracao,
+    DetalhesVoltar,
+    DetalheCpuLigada,
+    DetalheConfigLigada,
     SugestaoVinculo(String),
     VinculoPerfil,
     Vincular,
@@ -246,11 +305,10 @@ pub(crate) enum Id {
     FocoSeta(String),
     FocoCaixa(String),
     PrioridadePerfil,
+    #[allow(dead_code)] // redundância declarada: salvar é automático
     SalvarPrioridade,
     NovaPrioridade,
     ExcluirPrioridade,
-    ExportarPrioridade,
-    ImportarPrioridade,
     AplicarPrioridade,
     PrioCaixa(String),
     PrioNivel(String),
@@ -414,6 +472,11 @@ pub(crate) enum Especie {
         texto: String,
         habilitado: bool,
     },
+    /// Linha de perfil na aba Perfis: selecionada fica azul.
+    PerfilLinha {
+        texto: String,
+        marcado: bool,
+    },
     /// Rótulo + caixa de escolha embutida (ligações de prioridade).
     Ligacao {
         texto: String,
@@ -483,11 +546,11 @@ pub(crate) fn deslocar(r: RECT, dx: i32, dy: i32) -> RECT {
     }
 }
 
-/// Janela: 640x720 de abrir, mínimo 520x560 (igual ao Python).
-pub(crate) const JANELA_LARGURA: i32 = 640;
-pub(crate) const JANELA_ALTURA: i32 = 720;
-pub(crate) const JANELA_LARGURA_MINIMA: i32 = 600;
-pub(crate) const JANELA_ALTURA_MINIMA: i32 = 740;
+/// Janela: abertura e mínimo moram em `exibicao` (testável fora do
+/// Windows); o mínimo nunca passa da abertura.
+pub(crate) use crate::exibicao::{
+    JANELA_ALTURA, JANELA_ALTURA_MINIMA, JANELA_LARGURA, JANELA_LARGURA_MINIMA,
+};
 
 /// Família de texto: "Segoe UI Variable Text" quando existe (Windows 11),
 /// caindo para "Segoe UI". Conferida de verdade ao criar (GetTextFaceW).

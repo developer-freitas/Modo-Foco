@@ -23,28 +23,41 @@ mod ajustes;
 mod bandeja;
 #[cfg(windows)]
 mod comum;
+mod identificacao;
 mod janelas;
 mod job;
 mod processos;
+pub mod puro_ui;
 mod rede;
 mod sistema;
 
 pub use ajustes::{
-    afinidade_atual, barra_tarefas_quieta, definir_afinidade, definir_plano_energia,
-    definir_prioridade_disco, definir_prioridade_processo, plano_energia_atual,
+    afinidade_atual, barra_tarefas_quieta, ler_barra_tarefas, definir_afinidade, definir_afinidade_identidade,
+    definir_plano_energia, definir_prioridade_disco, definir_prioridade_disco_identidade,
+    definir_prioridade_processo, definir_prioridade_processo_identidade, plano_energia_atual,
     prioridade_disco_atual, prioridade_processo_atual, restaurar_barra_tarefas,
+    restaurar_barra_tarefas_estado,
 };
 pub use bandeja::{AtalhoGlobal, Bandeja, EventoBandeja};
-pub use janelas::{fechar_educado, janelas_visiveis};
-pub use job::JobCpu;
+pub use identificacao::{
+    manifestos_ea_instalados, pids_servicos, pids_servicos_identidade, pids_servicos_validado,
+    steam_app_rodando, titulos_janelas,
+};
+pub use janelas::{
+    esconder_janelas_do_executavel, esconder_janelas_dos_pids, fechar_educado,
+    fechar_educado_identidade, janelas_visiveis,
+};
+pub use job::{esperar_processo, esperar_processo_criado, limpar_teto_orfao, JobCpu};
 pub use processos::{
-    caminho_processo, cpu_segundos_processo, encerrar, linha_comando_processo, listar_processos,
+    caminho_processo, conferir_identidade, cpu_segundos_processo, encerrar,
+    encerrar_identidade, linha_comando_processo, listar_processos, listar_processos_validado,
     memoria_processo_mb, processo_e_sistema, sessao_processo,
 };
-pub use rede::baixar_https;
+pub use rede::{baixar_https, baixar_https_com_timeout};
 pub use sistema::{
-    abrir_caminho, editora_de, enviar_para_lixeira, instancia_unica, nucleos_fisicos,
-    nucleos_logicos, pasta_area_trabalho, pasta_atalhos_fixados, ram_status, InstanciaUnica,
+    abrir_caminho, abrir_caminho_modo, abrir_caminho_modo_com_pid, editora_de, enviar_para_lixeira,
+    enviar_para_lixeira_detalhado, instancia_unica, nucleos_fisicos, nucleos_logicos,
+    pasta_area_trabalho, pasta_atalhos_fixados, ram_status, InstanciaUnica, ResultadoLixeira,
 };
 
 /// GUID do plano de energia "Alto desempenho" (o mesmo `HIGH_PERFORMANCE`
@@ -81,10 +94,16 @@ pub struct Processo {
     /// o dono do WebView2), igual ao Python; nos demais vem vazia. Para ler
     /// de qualquer processo, use [`linha_comando_processo`].
     pub linha_comando: String,
-    /// Memoria residente (working set) em MiB; 0 quando nao deu para ler.
+    /// Memoria privada residente em MiB (private working set, a
+    /// coluna Memoria do Gerenciador de Tarefas); 0 sem leitura.
     pub memoria_mb: f64,
     /// Tempo de CPU acumulado (kernel + usuario) em segundos.
     pub cpu_segundos: Option<f64>,
+    /// Hora de criacao (FILETIME bruto); pid reusado tem outra.
+    pub criado_em: Option<u64>,
+    /// `Some(true)` = processo de servico; `None` = nao deu para
+    /// confirmar a lista de servicos (desconhecido nao e seguro).
+    pub servico: Option<bool>,
 }
 
 impl Processo {
@@ -154,6 +173,19 @@ impl PrioridadeProcesso {
 /// Valores antigos da barra de tarefas, guardados por
 /// [`barra_tarefas_quieta`] para [`restaurar_barra_tarefas`] devolver
 /// exatamente como estava. `None` = o valor nao existia no registro.
+/// Leitura de um valor da barra distinguindo ausente de ilegive:
+/// ausente restaura apagando; ilegive nao se mexe (nem apaga).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EstadoValorBarra {
+    Ausente,
+    Valor(u32),
+    Ilegivel,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LeituraBarraTarefas {
+    pub pesquisa: EstadoValorBarra,
+    pub widgets: EstadoValorBarra,
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ValoresBarraTarefas {
     /// `SearchboxTaskbarMode` (caixa de pesquisa).
@@ -166,6 +198,21 @@ pub struct ValoresBarraTarefas {
 /// Windows ela so e usada pelos testes, dai o `allow(dead_code)`.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) mod puro {
+    /// Etapa 19: escolhe a memoria honesta em MiB. Prefere o
+    /// conjunto de trabalho privado (coluna Memoria do Gerenciador
+    /// de Tarefas); sem ele, a memoria privada comprometida. Nunca
+    /// o working set total, que soma pagina compartilhada.
+    pub(crate) fn memoria_privada_mb(
+        conjunto_privado: Option<usize>,
+        privada_comprometida: Option<usize>,
+    ) -> f64 {
+        let bytes = match conjunto_privado {
+            Some(v) if v > 0 => v,
+            _ => privada_comprometida.unwrap_or(0),
+        };
+        bytes as f64 / (1024.0 * 1024.0)
+    }
+
     /// `CpuRate` do Job Object: percentual x 100 (10000 = 100%), preso
     /// entre 1 e 10000. Mesmo `cpu_rate_value` do Python.
     pub(crate) fn cpu_rate_value(percent: f64) -> u32 {
@@ -257,6 +304,71 @@ pub(crate) mod puro {
         )
     }
 
+    /// Identidade esperada confere com a atual? Nome e caminho
+    /// iguais (sem caixa) e, quando a esperada tem hora de
+    /// criacao, a atual tem que ter a mesma.
+    pub(crate) fn identidade_confere(
+        lower_esperado: &str,
+        caminho_esperado: &str,
+        criado_esperado: Option<u64>,
+        caminho_atual: &str,
+        criado_atual: Option<u64>,
+    ) -> bool {
+        if caminho_atual.is_empty() {
+            return false;
+        }
+        let normalizar = |p: &str| p.replace('/', "\\").to_lowercase();
+        let atual = normalizar(caminho_atual);
+        if atual.rsplit('\\').next().unwrap_or("") != lower_esperado.to_lowercase() {
+            return false;
+        }
+        if atual != normalizar(caminho_esperado) {
+            return false;
+        }
+        match (criado_esperado, criado_atual) {
+            (Some(esperado), Some(agora)) => esperado == agora,
+            (Some(_), None) => false,
+            _ => true,
+        }
+    }
+
+    /// Sessao do processo aceita para agir nele: a propria ou a 0
+    /// (servicos; servico de launcher nao fecha, mas limita e
+    /// prioriza, decisao do dono). Sessao de outro usuario logado
+    /// nunca: identidade forte nao atravessa usuario. Sessao
+    /// desconhecida tambem nao.
+    pub(crate) fn sessao_aceita(sessao_processo: Option<u32>, sessao_propria: Option<u32>) -> bool {
+        match (sessao_processo, sessao_propria) {
+            (Some(0), _) => true,
+            (Some(s), Some(propria)) => s == propria,
+            _ => false,
+        }
+    }
+
+    /// Mascara de afinidade de um `usize` so alcanca um grupo de
+    /// ate 64 processadores logicos. Acima disso, aplicar a mascara
+    /// prenderia o processo no grupo errado: melhor nao aplicar
+    /// afinidade nenhuma do que aplicar torto.
+    pub(crate) fn mascara_afinidade_suportada(processadores_logicos: u32) -> bool {
+        (1..=64).contains(&processadores_logicos)
+    }
+
+    /// A Lixeira recicla de verdade neste volume? Sem Lixeira no
+    /// drive (rede, removivel sem reciclagem) ou com "apagar
+    /// direto" ligado (`NukeOnDelete`), o `FOF_ALLOWUNDO` apaga
+    /// permanente em silencio: recusar antes, sem apagar nada.
+    pub(crate) fn lixeira_recicla(consulta_ok: bool, apagar_direto: bool) -> bool {
+        consulta_ok && !apagar_direto
+    }
+
+    /// Enumeracao de servicos valida: tamanho pedido, itens
+    /// devolvidos e nada sobrando para retomar. Qualquer desvio e
+    /// falha de leitura, nunca "ninguem e servico".
+    pub(crate) fn enum_servicos_valida(necessarios: u32, devolvidos: u32, retomar: u32) -> bool {
+        necessarios > 0 && devolvidos > 0 && retomar == 0
+    }
+
+
     #[cfg(test)]
     mod testes {
         use super::*;
@@ -298,6 +410,77 @@ pub(crate) mod puro {
             assert!(!sid_e_sistema(&outro));
             assert!(!sid_e_sistema(&[]));
         }
+
+        #[test]
+        fn identidade_confere_nome_caminho_e_criacao() {
+            assert!(identidade_confere(
+                "chrome.exe", "C:\\Apps\\chrome.exe", Some(42),
+                "c:\\apps\\CHROME.EXE", Some(42)
+            ));
+            assert!(!identidade_confere(
+                "chrome.exe", "C:\\Apps\\chrome.exe", Some(42),
+                "C:\\Apps\\chrome.exe", Some(43)
+            ), "pid reusado");
+            assert!(!identidade_confere(
+                "chrome.exe", "C:\\Apps\\chrome.exe", Some(42),
+                "C:\\Apps\\chrome.exe", None
+            ));
+            assert!(!identidade_confere(
+                "chrome.exe", "C:\\Apps\\chrome.exe", None,
+                "D:\\Outro\\chrome.exe", None
+            ));
+            assert!(!identidade_confere(
+                "chrome.exe", "C:\\Apps\\chrome.exe", None, "", None
+            ));
+        }
+
+        #[test]
+        fn memoria_honesta_e_conjunto_privado() {
+            // 18,1 MB privados com 80 MB de working set total: vale
+            // o privado, igual ao Gerenciador de Tarefas.
+            let privado = (18.1 * 1024.0 * 1024.0) as usize;
+            assert!((memoria_privada_mb(Some(privado), Some(90 * 1024 * 1024)) - 18.1).abs() < 0.01);
+            // Sem EX2, cai para a privada comprometida, nunca para
+            // o total compartilhado.
+            assert_eq!(memoria_privada_mb(None, Some(20 * 1024 * 1024)), 20.0);
+            assert_eq!(memoria_privada_mb(Some(0), Some(20 * 1024 * 1024)), 20.0);
+            assert_eq!(memoria_privada_mb(None, None), 0.0);
+        }
+
+        #[test]
+        fn sessao_de_outro_usuario_nao_aceita() {
+            assert!(sessao_aceita(Some(1), Some(1)));
+            // Servico (sessao 0) limita/prioriza, nao fecha.
+            assert!(sessao_aceita(Some(0), Some(1)));
+            assert!(!sessao_aceita(Some(2), Some(1)), "outro usuario logado");
+            assert!(!sessao_aceita(None, Some(1)));
+            assert!(!sessao_aceita(Some(1), None));
+        }
+
+        #[test]
+        fn mascara_so_ate_64_logicos() {
+            assert!(mascara_afinidade_suportada(16));
+            assert!(mascara_afinidade_suportada(64));
+            assert!(!mascara_afinidade_suportada(65));
+            assert!(!mascara_afinidade_suportada(128));
+            assert!(!mascara_afinidade_suportada(0));
+        }
+
+        #[test]
+        fn lixeira_sem_reciclagem_recusa() {
+            assert!(lixeira_recicla(true, false));
+            assert!(!lixeira_recicla(false, false), "drive sem Lixeira");
+            assert!(!lixeira_recicla(true, true), "apagar direto ligado");
+        }
+
+        #[test]
+        fn enum_de_servicos_falha_nao_vira_vazio() {
+            assert!(enum_servicos_valida(4096, 120, 0));
+            assert!(!enum_servicos_valida(0, 0, 0));
+            assert!(!enum_servicos_valida(4096, 0, 0));
+            assert!(!enum_servicos_valida(4096, 120, 7), "sobrou para retomar");
+        }
+
 
         #[test]
         fn guid_ida_e_volta() {
